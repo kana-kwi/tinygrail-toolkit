@@ -2,20 +2,38 @@
 
 Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。一个浮窗里完成选塔、查仓、收藏、道具、ICO、账本和个人页圣殿排序。
 
-- 当前版本：**2.3.96**
+- 当前版本：**2.9.53**
 - 主文件：[`tinygrail-toolkit.component.js`](./tinygrail-toolkit.component.js)（单文件，无外部依赖）
+- 油猴版：[`dist/tinygrail-toolkit.user.js`](./dist/tinygrail-toolkit.user.js)（小圣杯独立站 tinygrail.com 专用，同一份代码 + 油猴元数据）
 - 开源协议：MIT
 
 ## 安装
 
 1. 打开 Bangumi 的「超合金组件」页面，新建 / 编辑组件；
-2. 添加新版本，版本号填 `2.3.96`（每次升级 +0.0.1，不能重复）；
+2. 添加新版本，版本号填 `2.9.53`（每次升级 +0.0.1，不能重复）；
 3. 把 `tinygrail-toolkit.component.js` 的全部内容粘进「脚本」框，创建；
    > 嫌长的话可以改用 [`dist/tinygrail-toolkit.component.paste.js`](./dist/tinygrail-toolkit.component.paste.js)：
    > 同一份代码，只是去掉了注释和空行（22,803 行 → 19,909 行），粘贴、审核都轻一些。
 4. 启用组件，刷新小圣杯页面，右下角出现「工具箱」浮窗（快捷键 `Alt+T`）。
 
-> 兼容旧版 / 新版小圣杯及 iframe 嵌入页面。停用组件会清掉云设置里的那份数据，重要配置建议另存一份同步码。
+> 兼容旧版 / 新版小圣杯及 iframe 嵌入页面。停用组件会清掉云设置里的那份数据，重要配置建议另存一份同步码，或用「跨设备同步」的 URL / 私密 Gist 自动同步（组件版与油猴版通用）。
+
+### 油猴版（小圣杯独立站）
+
+小圣杯已有自己的网页 `https://tinygrail.com/`，该站不能用 Bangumi 超合金组件，所以同一份代码另提供油猴脚本：
+
+1. 安装 Tampermonkey / Violentmonkey；
+2. 安装 `dist/tinygrail-toolkit.user.js`：打开油猴面板「添加新脚本」粘贴全文，或打开 raw 地址直接安装；
+   - 固定安装/自动更新地址：`https://raw.githubusercontent.com/kana-kwi/tinygrail-toolkit/main/dist/tinygrail-toolkit.user.js`
+   - Greasy Fork 上架后可搜索「小圣杯工具箱（油猴版）」，并在 Greasy Fork 后台把 Sync URL 填成上面的 raw 地址即可随仓库更新自动同步；
+3. 只匹配 `https://tinygrail.com/*`，右下角「工具箱」/ `Alt+T`，功能与组件版一致。
+
+## 近期更新（2.3.96 → 2.9.53）
+
+- **圣殿置顶 / 置底**：按名单顺序排在第一页最前、置底放最后；支持拖拽调序、临时定位、每行 4/5/6 个；置顶队列本地缓存，刷新后首开也能按序渲染并挂图钉
+- **跨设备同步**：收藏夹与收藏角色、置顶/置底名单、常用设置打包；支持同步码（可含云配置）、自定义 GET/PUT 接口、GitHub 私密 Gist；改动自动上传，启动/切回页面自动下载合并；组件版 ↔ 油猴版通用
+- **无缝 LINK / 星之力 / GIF 封面 / 精炼计算** 等增强，及新版独立站（tinygrail.com）适配
+- 组件云设置（仅 Bangumi 组件环境）继续自动同步置顶/置底名单、开关与每行个数
 
 ## 功能
 
@@ -38,6 +56,8 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 
 所有联想输入框支持输数字 ID 出候选、一次填多个；圣殿置顶 / 置底的候选只列「自己建过塔」的角色，避免选到没有塔的同名角色。
 
+跨设备同步：收藏夹 / 收藏角色（含删除同步）、置顶与置底名单、常用设置；同步码里还带云同步配置（含 token，勿公开）。自动同步支持自定义 GET/PUT 接口与 GitHub 私密 Gist（需只勾 gist 权限的 token）。
+
 ## 注意
 
 - 道具、冲星、ICO 注资、献祭补资、塔图换图与上传都是**真实操作**，会消耗固资和资金或改动站点图片，点之前看清楚。
@@ -50,6 +70,7 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 
 - `tinygrail-toolkit.component.js` —— 组件本体（直接使用，带完整说明注释）
 - `dist/tinygrail-toolkit.component.paste.js` —— 精简版（去注释 / 空行，代码完全相同），适合提交组件审核时粘贴
+- `dist/tinygrail-toolkit.user.js` —— 油猴版（纯粘贴精简版 + 油猴元数据头；Greasy Fork 同步源 / 独立站安装用）
 - `scripts/make-paste.js` —— 由主文件生成精简版的脚本（`node scripts/make-paste.js`）
 - `docs/intro-and-post.md` —— 组件简介 + 小组介绍帖（BBCode，可直接粘贴）
 - `LICENSE` —— MIT

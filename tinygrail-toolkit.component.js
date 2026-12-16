@@ -2,8 +2,9 @@
  * 小圣杯工具箱 · Bangumi 超合金组件
  * ------------------------------------------------------------------
  * 功能：
- *   1) 塔筛选：固定资产阈值（默认 < 250）与「塔图是否换过」各带一个勾选，勾哪个就按哪个筛，
- *      两个都勾 = 同时满足，都不勾 = 显示全部（原来的「显示全部」开关已删除，它和阈值会互相打架）
+ *   1) 塔筛选：固定资产阈值（默认 < 250，比较符可在 < / = / > 之间切换）、
+ *      「塔图是否换过」、「损坏 / 未损坏」各带一个筛选，勾哪个就按哪个筛，
+ *      都勾 = 同时满足，都不勾 = 显示全部（原来的「显示全部」开关已删除，它和阈值会互相打架）
  *      （默认立绘判 URL：lain.bgm.tv / pic/crt 未换，OSS 或外链为已换）
  *      · 我的塔分页并发拉（5 路）、页间不再固定 sleep：九千座塔从一分多钟缩到几秒
  *      · 一次最多画 300 行（九千行 DOM 会把页面和工具箱一起卡死），统计与「复制」仍按全部算
@@ -21,12 +22,25 @@
  *        可直接粘进收藏的「手动添加」或角色筛选框；收藏只导当前打开的收藏夹
  *        （选「全部收藏夹」时按角色去重）
  *      · 统计只写当前勾选条件下的结果：「共 9340 座塔 · 未换塔图：4862 座」
+ *      · 角色等级区间筛选 + 排序：固资从小到大（默认）/ 固资上限从高到低 / 角色等级高→低 / 低→高
+ *      · 一页 300 座，统计行下面只有 ← / → 两个箭头（页码写在统计行）；「复制」仍然导出全部角色 ID
+ *      · 页面排成三行：用户名 + 固资筛选 / 塔图 + 角色等级 / 排序 + 损坏
  *      · 用户名默认填自己的（空着就自动补，切页回来也会补）
  *   2) 持股筛选：拉取自己的全部持仓，按角色等级区间、最少持股数筛选
  *      （每行附带「距下一级还差多少股」的进度，等级门槛为 7500×1.3^(n-1)）
+ *      · ST（退市观察期）：等级掉到 0 级后，连续 0 级的周数就是 ST1 → ST2 → ST3，
+ *        第 4 周退市。接口的 ZeroCount 就是这个周数，所以 Lv0 角色行里直接显示 ST1/ST2/ST3
+ *      · 等级筛选支持负数：-1 / -2 / -3 = 只看 ST1 / ST2 / ST3，0 = 普通 Lv0，
+ *        区间 [-3,-1] 就是全部 ST（持股页和星光碎片的等级框都认）
  *      · 分页并发拉（5 路）、页间不再固定 sleep：几千只持仓从十几秒缩到两三秒
  *      · 扫完的列表缓存 5 分钟，与「星光碎片」共用；搜索 / 换筛选只是本地过滤，不会重扫
- *      · 一次最多渲染 300 行（几千行 DOM 会卡），搜索与筛选仍然覆盖全部持仓
+ *      · 一页 300 行（几千行 DOM 会卡）：统计行下面只有 ← / → 两个箭头，搜索与筛选仍然覆盖全部持仓
+ *      · 每行右侧两行数字：持股数 + 「固定资产 当前 / 上限」（和收藏页一致）。
+ *        固资来自「我的全部圣殿」队列（和置顶共用，5 分钟缓存，不额外发请求）
+ *      · 「圣殿」筛选紧跟在「排序」右边：全部 / 已建塔 / 未建塔
+ *        （同一份队列判断；队列没读到时该筛选暂不生效并写明）
+ *      · 排序：等级高→低 / 低→高、持股从多到少 / 从少到多
+ *      · 等级区间写反了会自动换过来（-1 — -3 就是 ST1 到 ST3，以前会筛出 0 只）
  *      · 搜索框支持数字 ID 候选 + 一次填多个（空格隔开，按「或」匹配）
  *   3) 幻想乡：查询指定角色被「幻想乡」(blueleaf) 持有的数量与占比
  *   4) 收藏：收藏角色，页面内查看持股数 / 自己这座塔的固资（当前 / 上限） / 英灵殿数量；
@@ -64,12 +78,15 @@
  *        同样不越过上限：237 固资、500 上限时收尾只补到 499（献 131 股），不会撑成 501；
  *        补到 250 是给「只留 250 固资、避免被虚空道标打中」的玩法准备的；
  *        「预计消耗活股」会先读塔里当前的固资，按真实余量算，不是按上限瞎估
- *      + 星光碎片：填目标塔 ID 后自动列出自己的全部持仓，按持股从多到少排列（默认最多 100 只）；
- *        「等级」填几就只看 Lv 几（留空看全部），支持角色名 / ID 一次搜多个（空格分隔）；
+ *      + 星光碎片：填目标塔 ID 后自动列出自己的全部持仓，按持股从多到少排列（一页 100 只）；
+ *        翻页箭头在「排序」左边、全选在最右，同一行；页码 / 数量只写在统计行里；
+ *        「等级」是区间：留空看全部，-1 / -2 / -3 = ST1 / ST2 / ST3，写反了自动换过来；
+ *        支持角色名 / ID 一次搜多个（空格分隔）；
+ *        「全选」按当前排序把有活股的加进队列，一次最多 50 只（可连点，标签也画前 50 个）；
  *        活股 = 0（全部挂了卖单）的角色也列在末尾、标「无活股」不能选，不会被过滤掉；
- *        搜索结果不受等级 / 活股 / 100 只上限限制；点燃料名字可打开角色页去取消挂单
+ *        搜索结果不受等级 / 活股上限限制；点燃料名字可打开角色页去取消挂单
  *        · 燃料可多选：点「选」按点选顺序排成队列，行上显示「第 N · 移出」，再点一下移出；
- *          队列摘要里每只也带 × 可单独移出，还有「清空队列」；读全持仓后会自动清掉
+ *          队列摘要里每只也带 × 可单独移出，「清空列表」在队列最上方；读全持仓后会自动清掉
  *          旧版单燃料设置遗留的、已不在持仓里的历史 ID。
  *          队列挪到候选列表上面（选得多了不会把「选」按钮挤到很远），小标签只显示
  *          前 6 个字 + …（全名放 title）；队列上面固定一行「目标「…」LvN · 固资 X / 上限 Y」，
@@ -304,6 +321,8 @@
  *        入口在「圣殿」页「无缝 link 图」和「个人页圣殿置顶」之间，平时收成一行、点开才是配置；
  *        只填角色名 / ID 添加，不分顺序、不需要在个人页卡片上挂按钮，每行右侧一个「取消置底」。
  *        置底名单同样跟着同步码 / 云同步走；同一个角色不会既置顶又置底（置顶优先）。
+ *        和置顶一样有总开关（关掉后名单保留、个人页恢复站点原顺序，不用把名单删光）。
+ *      + 置顶 / 置底两块的标题行都可以收起 / 展开（点标题），开关固定在标题行最右
  *      + 置顶 / 置底的输入框右侧都有 ★：从收藏夹里点一个就直接置顶 / 置底一个
  *        （不用回输入框再确认，浮层不关、可连着点；没有我的塔的会被拦下来并提示）
  *      + 角色候选（所有联想框）：完全同名的排最前，其次「以关键字开头」，再次「包含关键字」；
@@ -364,9 +383,264 @@
  *        改成「界面显示的两位小数」；只有两位小数比真实底价低时才上抬一分
  *        （站点自己的弹窗用 Math.ceil 直接取整到 51，就是怕被判「低于底价」）
  *
+ *  17) 筛塔重排 + 持股 / 星光细节（v2.4.3）
+ *      + 筛塔排成三行：用户名 + 固资筛选（< / = / > 可切换，字段缩成「当前固资 / 固资上限」）/
+ *        塔图（未更换 / 已更换）+ 角色等级 / 排序 + 损坏（全部 / 已损坏 / 未损坏，按固资 250 分界）
+ *      + 持股：圣殿筛选挪到排序右边、去掉说明文字；排序改成「持股从多到少 / 从少到多」；
+ *        行里固资写成「固定资产 当前 / 上限」（和收藏页一致）
+ *      + 分页条只剩 ← / → 两个箭头（页码 / 总数已经在统计行里，不再重复）
+ *      + 星光：翻页贴最左、排序在它右边、全选贴最右；「清空列表」挪到队列最上方；
+ *        全选一次最多 50 只（可连点），队列标签也画前 50 个
+ *
+ *  18) 体验细节二轮（v2.4.4）
+ *      + 等级筛选取值 0 现在代表「全部 0 级」：ST1/ST2/ST3 也算 Lv0，所以 0—0 能扫出所有 0 级角色；
+ *        负数只指 ST 档位，混写 -1—0 = ST1 + 全部 Lv0（lvHit 统一三处：持股 / 星光 / 筛塔）
+ *      + 持股：没建塔的行写「未建塔」（不再是「固定资产 --」）；统计文字和翻页箭头并成一行、统计贴左；
+ *        排序新增「升级从多到少 / 从少到多」（按本级进度条比例，越接近下一级越靠前）
+ *      + 星光：翻页条恢复「第 x / y 页」写在箭头中间，统计行不再重复；
+ *        「清空列表」挪到翻页行、全选左边，并且和「充能」一样要两次点击确认；
+ *        「数量」留空 = 不设上限，把队列里的燃料全部用完（默认就留空）
+ *      + 筛塔：等级框缩到两位宽，「等级」改名并和「固资」左对齐，塔图框右移与用户名对齐；
+ *        等级 / 损坏各加一个勾选框（不勾 = 这条不参与筛选）；排序加「固资上限从低到高」，
+ *        「固资从大到小」改名「固资从高到低」；底部固定的「筛选前提」换成实时「当前筛选：…」
+ *      + 测试：mk115/116 按新规格改断言，新增 mk117（42 项）覆盖本轮七件事
+ *
+ *  19) 损坏三档 / 冲星筛选 / 查询页英灵殿 / 收藏免刷新（v2.4.5）
+ *      + 筛塔「损坏」拆成三档，互不重叠：
+ *        已损坏 = 当前固资 < 250（站点判据，低于 250 不发道具）
+ *        有损坏 = 250 ≤ 当前固资 < 固资上限（能修但没修满）
+ *        未损坏 = 当前固资 ≥ 固资上限（修满了）
+ *        注意「未损坏」的口径变了：以前是 ≥ 250，现在要修满才算
+ *      + 损坏的勾选框删掉（下拉选「全部」本身就不参与，多一个勾是重复）；
+ *        新增「冲星：全部 / 已冲 / 未冲」，就放在损坏右边，按塔的星之力 > 0 判定
+ *      + 「幻想乡」页改名「查询」，并新增第三个查询对象「英灵殿」：
+ *        读 tinygrail 账号在该角色的持股（取 Total，含挂单卖出中，和角色页一致）+ 占总股本比例
+ *      + 收藏：详情（等级 / 现价 / 持股 / 固资 / 英灵殿）落盘到 localStorage，
+ *        刷新页面后打开收藏页先用上次的数据秒出一版，再用静默刷新补齐
+ *        （静默 = 不清空列表、不锁按钮、不抢全局 busy，新数据逐行并进去）
+ *      + 顺手对齐口径：收藏页的「英灵殿」改用 Total（原来用 Amount，和角色页 / 查询页差一截）
+ *      + 测试：新增 mk118（28 项）；mk116/117 按新口径改断言
+ *
+ *  20) 筛塔对齐 / 结果行精简 / 查询去掉百分比（v2.4.6）
+ *      + 筛塔三行右列统一 218px：「损坏」与上面「等级」左对齐；损坏 78 + 冲星 62
+ *        刚好等于「固资」那行的 32 + 58 + 74，所以「冲星」下拉右边缘也落在
+ *        「当前固资」下拉右边缘上（第 3 行不再单独放宽，之前因此整体右移 39px）
+ *      + 等级输入框 44px → 58px，与「固资」阈值框等宽
+ *      + 统计行 / 「当前筛选」不再显示没勾选的条件（以前等级没勾也写「角色 Lv1 ~ Lv2」）
+ *      + 筛塔结果行：副标题去掉重复的塔主名（角色名就在上面一行），改成
+ *        「塔Lv3 · 角色Lv5 · 默认图 · 未冲星」；整行不再挂「塔图：<链接>」的 title
+ *      + 查询页（幻想乡 / 英灵殿）右侧只写股数，不再跟百分比（占比挪进 title）
+ *      + 顺手修：勾着固资时统计行报的是「只按固资命中」的数量（under），
+ *        和下面列表对不上 → 统一用最终结果数
+ *      + 测试：mk118 扩到 40 项（加对齐 / 统计行 / 结果行文案）
+ *
+ *  21) 输入框对齐 / 查询与收藏精简（v2.4.7）
+ *      + 筛选框右边缘对齐：用户名框与排序下拉同宽 126px（第 1 行左组右边缘对齐第 3 行）；
+ *        等级两个框 58 → 75px，让「最高」框右边缘正好落在「当前固资」下拉右边缘上，
+ *        框变宽后占位文字恢复成「最低 / 最高」
+ *      + 查询页：幻想乡去掉「献祭」，英灵殿去掉「可用」，副标题只留总股本 + 价格
+ *      + 收藏页：副标题去掉流通（周更值，收藏页用不上），英灵殿后面的百分比也去掉，
+ *        整块数据不再挂「持股 = … / 英灵殿 = …」的悬停说明
+ *
+ *  22) 新板块「买卖」+ 功能栏翻页（v2.5.0）
+ *      + 标签栏改成「一页 8 个 + 左右箭头」：9 个标签分两页，槽位固定，
+ *        第 2 页只有「买卖」时不会被拉成一整条
+ *      + 买卖页（批量改价）：
+ *        · 买入 / 卖出两个方向，进页面自动读一次挂单，之后可手动「读取挂单」
+ *        · 列表：勾选框 + 角色名（冰山单带标记）+ 挂单价 × 数量
+ *        · 三种定价：统一价 / 按百分比（如 -10 表示降 10%）/ 逐单手动
+ *        · 先「预览改价」出一张「旧价 → 新价」清单，确认后才「确认执行」
+ *        · 执行 = 撤旧单 + 按新价重挂（站点没有改价接口），逐笔显示成功 / 失败，
+ *          撤成功但重挂失败会单独提示「旧单已撤、需手动重挂」
+ *      + 价格按站点规则取整：买单向下取到整数或 x.5，卖单向上取
+ *      + 写操作只在 429 重试（撤单 / 挂单都不是幂等的）
+ *
+ *  24) 买卖页真正读到挂单明细（v2.5.2）
+ *      + 找到正确接口：`chara/user/{角色}/{用户名}/true` → `Bids` / `Asks`
+ *        每条带**单号 `Id`**、挂单价、数量、时间。以前只查 `chara/bids`（角色汇总），
+ *        所以既没有单价也没有单号，改价功能是死的
+ *      + 买卖页改成两段式读取：① `chara/bids|asks/0/1/400` 拿「我有单的角色」
+ *        → ② 逐角色 `chara/user/{cid}/{用户名}/true` 取明细（并发 4，带进度）
+ *      + 同一角色可以有多笔挂单，所以勾选 / 逐单输入全部按**单号**记（不再是角色）
+ *      + 没单号的数据直接丢弃（不显示、不可操作），执行前仍整体守卫
+ *      + 列表按挂单时间倒序（新挂的在前）
+ *  25) 买卖页改成「功能栏三按钮 + 行内直接改」（v2.5.4）
+ *  26) 买卖页 UX 收口：单价/数量标签、按单笔选中、预览可二次编辑（v2.5.6）
+ *      + 去掉「方向」两个字；功能栏改成「读取挂单 / 批量改价 / 预览改价」
+ *      + 「批量改价」是开关：打开后才出现「全选 / 反选」+ 新价设置（统一价 / 按百分比）
+ *        而且每行的「修改」变成灰色的「选中」，点过的变粉色的「已选」（不再用勾选框）
+ *      + 条目改成三行：名字 / 「Lv9 · 现价 ₵1,000」(卖出还有「· 持股 14」) / 「买一 ₵500 · 数量 1,000」
+ *        买一卖一只认**明单**（`Type !== 1`，冰山单在盘口只露一角，价格不算数）
+ *      + 右侧上方小字「当前 ₵500 × 1」，下面才是价格 / 数量输入框 + 按钮
+ *      + 「预览改价」不再弹日志，直接把列表换成对比表：角色 / 原价 → 改后 / 原量 → 改后，
+ *        底部「返回列表 / 确认执行」
+ *      + 单笔改价 = 直接改那一行的两个输入框再点「修改」，只处理这一笔
+ *      + 行内第二行的长文案会把右侧输入框挤出面板 → 加省略号截断；
+ *        input 宽度改用 `input.类名` 提高特异性（原来的 `#tgtk-panel .类名` 压不过
+ *        `#tgtk-panel input[type=number]`）
+ *
+ *  27) 买卖页真机才暴露的问题（v2.5.7 / 2.5.8）
+ *      + **同角色多笔单被显示成两倍**：`chara/bids|asks/0/1/400` 对「同一角色挂了好几笔」
+ *        会返回多条同 `CharacterId` 的记录，以前逐条 push 进 cids → 明细被查两遍、
+ *        每笔单塞两遍（44 笔里一半是影子），而且影子行共用同一个单号 → 点一笔亮两笔。
+ *        现在 cids 按角色去重，明细侧再按「角色 + 单号」兜底去重。
+ *      + **切「卖出」再切回「买入」，买一价变 `--`**：`fillTradeDepth` 原先用**全局**
+ *        时间戳做 2 分钟节流（读买单时就把时间戳写死），切到卖出直接 return → 卖一永远空；
+ *        切回买入又因为同一块缓存被清空 → 买一也 `--`。现在改成**按角色**缓存 + 90s TTL，
+ *        命中缓存先贴值再补网络，切方向不再丢价。
+ *      + **返回列表后统计行空白**：`setTradeStatus('')` 和统计行写的是同一个元素，
+ *        写空把刚写好的「我的买单 N 笔」抹掉了。「取消全部」的提示也改成带笔数，
+ *        免得一句话把统计盖没。
+ *
+ *  28) 买卖页 5 项：预览表拆列 + 批量撤单（v2.6.0 / 2.6.1）
+ *      + 预览表拆成「角色 / 原价 / 原量 / 改后单价 / 改后数量 / ×」：
+ *        原价后面用**红字括号**写涨跌百分比（100 → 110 显示 `100 (+10%)`），
+ *        原量后面写绝对增减（100 → 200 显示 `100 (+100)`）。
+ *        ⚠️ 表头最后一个占位 span 以前只在 `.tgtk-tprevrow` 里定义了 24px 宽，
+ *        表头那份宽度是 0 → 整张表头往右偏 24+gap，怎么调都对不上。
+ *        现在表头和数据行用同一套宽度（`.tgtk-tprevhead .tgtk-tprevx`）。
+ *      + 「预览改价」改名「预览」，常驻粉色 —— 它既是批量改价的出口，也是批量撤单的出口
+ *      + 新价多一档「统一增减」：填 100 = 每笔 +100，填 -100 = 每笔 -100
+ *      + 批量新价改成**叠加在手动值之上**：手动把 33 改成 30，再选按百分比 +100% → 30×2 = 60
+ *        （「统一价」仍然是直接覆盖，不叠加）
+ *      + 新增「批量撤单」：选中 → 预览 → 确认撤单，只发 cancel、不发挂单；
+ *        和「批量改价」互斥（同一套「选中」，但一个改价一个撤单，混着最容易撤错单）
+ *      + 「确认执行 / 确认撤单」都要点两次（第一次只上膛，4 秒自动回落）
+ *
+ *  29) 买卖页 6 项微调（v2.6.6）
+ *      + 预览表「原价 / 原量」往左挤一点：角色名固定 86px，原量 `margin-right:auto`
+ *        把余量全给到它们和「改后」列之间，原来括号是贴着输入框的
+ *      + 红字括号的单位跟着定价方式走：按百分比写 `(+10%)`，
+ *        统一价 / 统一增减写差价 `(+20)` —— 输什么单位就显示什么单位
+ *      + 「预览」改成开关（和「批量改价」一样）：进预览才亮粉色，再点一次回列表
+ *      + **手动改价优先于统一价**：这一行填过就用填的，统一价只补没填的几笔
+ *        （手动 100 + 统一价 200 → 100）
+ *      + 挂单列表的「当前 ₵x × n」改成和下面「单价」左对齐
+ *      + 切买入 / 卖出**不再每次重读**：两边各留一份 60 秒缓存，
+ *        数据没被手动改过就直接复用；点「读取挂单」或执行过写操作才作废
+ *
+ *  30) 买卖页：预览表对齐 + 「手动修改」+ 挂单页雏形（v2.7.0）
+ *      + 预览表头和数据错位的**真根因**：原量列用 `margin-right:auto` 吃掉余量，
+ *        表头和数据行内容不同，auto margin 一旦被挤成 0，表头就和数据差几十像素。
+ *        改成显式的 `<span class="tgtk-tprevsp">` 占位（表头 + 每行都放一个），
+ *        结构一致就必然对齐。
+ *      + 新价多一档「手动修改」：批量那三个框（统一价 / 增减 / 百分比）一律不参与，
+ *        只认每行自己填的价 / 量；一行都没填就等于「不用改」，不报错。
+ *      + 切方向复用缓存时，状态行不再写「（用的是刚才读的数据，59 秒内有效…）」，
+ *        只写「我的买单 N 笔」。
+ *      + **新增「挂单」页（雏形）**：买卖页第三个 tab。
+ *        粘角色 ID（逗号 / 空格分隔）→ 「添加」（`chara/list` 查名字 / 等级 / 现价）→
+ *        每行填价量（或点「按现价填」）→「批量挂单」两次确认 →
+ *        逐笔 `POST chara/{bid|ask}/{cid}/{price}/{amount}`。
+ *        成功的从待挂列表移走，失败的留着改完重试；挂完清掉买卖列表缓存。
+ *        ⚠️ 只认数字 ID，按名字搜索要另一个接口，这版先不做。
+ *
+ *  31) 买卖页：左对齐 + 挂单页补信息（v2.8.0）
+ *      + 预览表「原价 / 原量」改成**左对齐**：之前两列都右对齐，右边缘是对上了，
+ *        但表头「原价」两个字和下面的 ₵111 左边缘差几十像素 —— 看着就是没对齐。
+ *        表头和数据同 class，一起改 left 就真齐了。
+ *        （列宽随之重排：名字 78 / 原价 84 / 原量 58 / 改后 60 + 60 / × 18）
+ *      + 新价下拉：「手动修改」提到第一位，「统一价」改名「统一价格」
+ *      + 挂单页补上 **持股 / 买一 / 卖一**（和批量改价同一套按角色缓存的盘口数据）：
+ *        `applyTradeDepth` 允许行自带 `depthText`，挂单页同时显示买一和卖一两边。
+ *        持股走 `holdOf()` 的 5 分钟缓存。
+ *      + 挂单页加「本页」按钮：一键把当前角色页的 ID 填进输入框（同查询页的带入逻辑）
+ *
+ *  32) 挂单输入联想（v2.9.1）
+ *      **直接复用组件里已有的 `attachCharaSuggest`**（收藏页 / 置顶用的那套），
+ *      不是自己另写一套 —— 它已经处理了 260ms 防抖、全站搜索 + 本机角色合并、
+ *      等级批量补全 + 排序、键盘上下 / 回车、点选回填、浮层定位。
+ *      接口是 `chara/search/character?keyword=`（不是 `chara/search/{kw}/0/1/10`，
+ *      后者是 404；bgm 的 `/v0/search/characters`、`/chara_search/` 也都不存在）。
+ *      · `numId: true`：输 1021 列出 ID 以 1021 开头的角色
+ *      · `onPick`：点一条直接进待挂列表（同一个角色重复选只提示，不加两遍）
+ *      · Esc 收起候选；回车仍按「粘一批 ID」提交
+ *
+ *  33) 折叠 / 数量区间 / 盘口排序（v2.9.3）
+ *      + 道具页「一键冲星」「星光碎片」都改成折叠小节（和个人页「圣殿置底」同一套
+ *        secthead / sectbody / caret），默认收起、点标题展开。
+ *      + 持股页「最少持股」→「数量」，改成像等级那样的**区间**（最低 — 最高，留空 = 不限）。
+ *      + **卖一取错 + 方向错了**（v2.9.8 再修）：站点「深度信息」是整体**价格降序**
+ *        （桐生司 888/800/400/100，香风智乃 100,000/99,999/5,200），
+ *        所以「卖一」是**最上面那一档**（最高价），不是最低价；买卖两行都按降序排才和站点对得上。
+ *
+ *      + **卖一取错的 bug**：`chara/depth/{id}` 的 Asks / Bids **不保证按价格排序**，
+ *        以前直接 `find` 拿数组第一个，用户实测桐生司把 ₵800 当卖一，真实卖一是 ₵888。
+ *        现在按价格排序后取最优（卖单升序、买单降序），并顺带缓存前 3 档。
+ *      + 挂单行的盘口改成两行：第一行买一/买二/卖三，第二行卖一/卖二/卖三。
+ *
+ *  34) 三种道具的炮塔各自独立（v2.9.9）
+ *      以前混沌魔方 / 虚空道标 / 鲤鱼之眼共用一个 `S.mFrom`，切 tab 就被覆盖，
+ *      想给三种各配一个炮塔得来回重填。现在存进 `S.mFromBy[mode]`（次数早就是这么存的，
+ *      `S.mTimesBy`）。切 tab 时炮塔框跟着换；「一键每日任务」按各自炮塔校验和展示。
+ *      老数据兼容：`mFromBy` 还是空的就沿用原来的 `S.mFrom`，升级不会丢配置；
+ *      一旦某个道具填过，就各看各的（没配过的显示空，不串用）。
+ *
+ *  23) 买卖页展示优化 + 多选（v2.5.1）
+ *      + 每个条目改成两行：名字 / 「Lv5 · 现价 ₵120 · 卖一 ₵125」（买入看卖一，卖出看买一，
+ *        只显示对手那一个，两个都写会把 430 宽撑到截断）
+ *      + 右侧改成「已挂单价 + 已挂数量」两个输入框 + 「修改」按钮：直接改价改量、点一下单个改
+ *      + 工具栏加「多选」开关：打开后每行右侧按钮从「修改」变「选中」，价格数量框收起，
+ *        攒一批再用下面的批量改价；关掉多选会清空勾选
+ *      + **修 bug：挂单数量读的是 `x.Amount`，这个字段根本不存在**。
+ *        实测 chara/bids|asks/0/1/400 返回的是角色对象，数量在 `UserTotal`，
+ *        所以以前「合计 0 股、每行数量空」
+ *      + ⚠️ `chara/bids` 只有角色维度：`Price` 是角色发行价、没有单号。
+ *        **挂单明细要另查 `chara/user/{角色}/{用户名}/true`**（注意是 true 不是 false）：
+ *        返回 `Bids` / `Asks` 数组，每条带 `Id`（单号）、`Price`、`Amount`、`Type`、`Begin`。
+ *        所以买卖页改成两段式读取：先拿「我有单的角色」，再逐角色取明细。
+ *        执行前仍保留守卫：任何一笔没单号就整体拒绝，绝不用角色 ID 去撤单
+ *
+ *  31) 站点改版：刮刮乐 → 圣殿对战（v2.9.21 / 协议对齐 v2.9.22）
+ *      + 站点 2026-12 把「刮刮乐」换成了「圣殿对战」（PVP），旧接口 event/scratch/bonus2 已失效
+ *      + 一键每日里的「刮刮乐」换成「圣殿对战」：自动代打 → 全部保留 → 领奖
+ *        · 出战圣殿可指定（留空用列表第一座），份数留空 = 把今天剩余原票打完
+ *        · retry（对局没打完）再发一次 start 就是免费「原票再战」，不算新的一份
+ *        · 奖励逐个列出来（谁、多少股、单价），跟以前刮刮乐一样
+ *      + 全程仍按「非幂等、失败就停」处理：中途异常一律写「结果未确认，先核对账户记录」，
+ *        绝不闷头接着打下一份（那才是真的可能多花 1000cc）
+ *      + ⚠️ 四个踩过的坑（协议以站点前端源码 github.com/senken/tinygrail 的
+ *        src/modules/duel/board.js 为准，别再靠抓包猜）：
+ *        · **claim 必须带 preview 返回的 quote（hash）**（v2.9.22 修）。
+ *          真实流程：preview{keep:[]} → preview{keep:全部 id} → claim{keep, quote:hash}；
+ *          不带 quote 会被判「报价已失效」，表现就是「打完了却领不到奖」。
+ *          这条链路以前从没跑过（一直没有原票），所以一直没暴露
+ *        · **奖励股数在行自己的 count 上**（rewards.mjs 的 distribute），不是 Amount；
+ *          读错就变成「共 0 股」，看着像没领到东西
+ *        · **start 不带 ticket**：续不续用旧票由服务端判断（前端点「原票再战」也只是再发一次 start）。
+ *          retry 时 state.ticket 是对象，String(它) 会变成 "[object Object]" 发出去
+ *        · **迁移块里不能调 num()**。num 是同作用域下方定义的 const，写在它前面会命中 TDZ
+ *          （Uncaught ReferenceError: Cannot access 'num' before initialization），
+ *          整个组件不启动、悬浮球都不出现，而 catch 也抓不到 —— 只能用 Number() 就地转
+ *
+ *  32) 以站点源码为准对账（v2.9.22）
+ *      仓库：github.com/senken/tinygrail（站点前端源码 + api-docs，作者就是脚本署名的 senken）
+ *      + **改价重挂要保留冰山属性**：`chara/{bid|ask}/{角色}/{价}/{量}/true` 第 4 段才是冰山
+ *        （bidCharacter(..., isIceberg)）。少了它，一次批量改价就把玩家的隐身单变成明单
+ *      + **挂单页加「冰山单」勾选**（勾上后路径带 /true；勾选状态存 localStorage）
+ *      + **收藏详情改批量**：`chara/user/temple/{我}/1/100?characterIds=a,b,c`（站点 getUserTemples
+ *        第 5 个参数）。以前每个收藏一个 `?keyword=ID` 请求，200 个收藏就是 200 个；
+ *        服务端万一不认这个过滤（返回里出现没请求过的角色）自动退回逐个查，宁可慢不能显示成没建塔
+ *      + `chara/delist/chara/{页}/{数}` 站点是 **POST**（我们一直 GET），已改；这条关系到 ST 白名单
+ *      + 核对过无误：非幂等只在 429 重试、盘口买一卖一只认明单（Type!==1）、balance 自带 TotalPages、
+ *        magic/stardust 是补固资而那支 stardust2 是「降塔」、chara/list 我们用 POST+50 一批
+ *      + ⚠️ 精炼（Refine）跟塔等级、角色等级是**三个不同的东西**：塔等级看固定资产上限
+ *        （500 / 2500 / 12500），角色等级看实际流通，精炼只加这座塔的股息加成（塔图左上角 +N）。
+ *        工具箱目前不需要精炼，别把 Refine 混进「塔Lv」的显示与筛选
+ *      + **冰山 / 明单逐行可切**：改价列表和待挂列表的角色名右边都有按钮，
+ *        粉色「冰山」/ 灰色「明单」，点一下就换目标类型（不发请求）。执行时按目标类型重挂：
+ *        `chara/{bid|ask}/{角色}/{价}/{量}/true`。改价预览里名字固定留 4 个字 + 「明 / 冰」标记
+ *      + **残局要先收拾**（v2.9.23，真机踩到）：服务端在 phase=pending（打完没领奖）时
+ *        直接拒绝新局——"请先完成当前对局或领奖"；phase=playing 时也一样，重复 start 会白扣票。
+ *        现在入口按站点 resume() 分流：pending → 先走领奖、playing → 直接发 action 接着打
+ *      + ⚠️ **塔等级 <500 是 0 级**：股数不足 500 时献祭只能一次性全献，得到的是一座固资上限
+ *        300 这样的 **0 级塔**。等级按上限算：≥500 才是 1 级、≥2500 2 级、≥12500 3 级
+ *        （以前写成 `>0 就算 1 级`，会把 0 级塔统计成 1 级）
+ *      + ⚠️ 献祭不要用 `/true`（股权融资）：那是把股直接烧进幻想乡，只用于烧掉不想要的角色
+ *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.3.96（每次 +0.0.1，不能重复）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.9.53（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -439,6 +713,9 @@
   /** 主实例令牌：谁在维护顶层页面上的心跳，谁负责挂 UI */
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
 
+  /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
+   *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
+  const TGTK_VERSION = '2.9.53';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -534,43 +811,75 @@
     },
   ];
 
-  const TABS = ['temple', 'hold', 'fantasy', 'fav', 'magic', 'ico', 'cover', 'log'];
+  const TABS = ['temple', 'hold', 'fantasy', 'fav', 'magic', 'ico', 'cover', 'log', 'trade'];
   const S = {
     tab: 'temple',
     theme: 'dark',
     // 塔筛选
     threshold: 250,
+    thrOp: '<', // 固定资产比较符：'<' / '=' / '>'
     field: 'Assets',
     source: 'current',
     username: '',
     chars: '',
-    // 塔筛选：两个条件各自一个勾选（都不勾 = 全部显示）
+    // 塔筛选：每个条件各自一个勾选（都不勾 = 全部显示）
     filAssets: true,
     filCover: false,
+    filLevel: true,
     cover: 'default',
+    // 损坏筛选（'' 全部就代表不参与，所以没有单独的勾选）：
+    //   'bad'     已损坏 —— 当前固资 < 250（站点判据：低于 250 不发道具）
+    //   'partial' 有损坏 —— 250 ≤ 当前固资 < 固资上限（能修，但没修满）
+    //   'good'    未损坏 —— 当前固资 ≥ 固资上限（修满了）
+    tplDamage: '',
+    // 冲星筛选：'' 全部 / 'starred' 已冲（星之力 > 0）/ 'unstarred' 未冲
+    tplStar: '',
     // 角色列表模式：只留下自己的圣殿（当「搜自己圣殿」用）
     onlyMine: false,
+    // 筛塔：角色等级区间 + 排序（'' = 不限；capAsc 固资升序 / capDesc 上限降序 / lvDesc / lvAsc）
+    tplLvMin: '',
+    tplLvMax: '',
+    tplSort: 'capAsc',
     // 持股筛选（只查自己；holdQuery 是「按角色名 / ID 搜索」框的内容）
     holdQuery: '',
     lvMin: '',
     lvMax: '',
     minAmount: '',
+    maxAmount: '',
+    holdTower: '', // '' 全部 / 'built' 已建塔 / 'none' 未建塔
     sortBy: 'levelDesc',
-    // 幻想乡
+    // 查询页：'fantasy' = 查幻想乡(blueleaf)持股 / 'live' = 查角色实际流通 / 'valhalla' = 查英灵殿(tinygrail)持股
     fchars: '',
+    fmode: 'fantasy',
+    // 买卖（批量改价）
+    tradeMode: 'bid', // 'bid' 买入 / 'ask' 卖出
+    tradePricing: 'same', // 'same' 统一价 / 'adjust' 统一增减 / 'pct' 按百分比
+    tradePrice: '',
+    tradeAdjust: '', // 统一增减：100 = 每笔 +100，-100 = 每笔 -100
+    tradePct: '',
+    tradeTab: 'list', // 买卖页当前页：'list' 挂单列表 / 'order' 挂单（雏形）
+    tradeBulk: false, // 批量改价模式：每行按钮变「选中 / 已选」
+    tradePrev: false, // 预览视图：列表换成「原价 → 改后」对比表
+    orderIce: false, // 挂单页：按冰山单挂（站点 chara/{bid|ask}/{角色}/{价}/{量}/true）
     // 收藏
     favSort: 'added',
     // 道具 / 道标
     magic: 'chaos',
     mFrom: '',
+    // 三种道具各自记自己的炮塔（混沌魔方 / 虚空道标 / 鲤鱼之眼）
+    // 以前共用 S.mFrom，切 tab 就覆盖掉了
+    mFromBy: {},
     mTo: '',
     // 三种道具的每日上限不同（魔方 3 / 道标 5 / 鲤鱼之眼 1），次数各存各的，互不影响
     mTimesBy: { chaos: 1, guidepost: 1, fisheye: 1 },
     mStop: true,
     mFill: false, // 固资不足时自动献祭补充
     mFillMax: 300, // 每次自动补充时一次性献祭多少股（不再当上限用）
-    // 一键每日任务：勾了哪些（默认三种道具 + 刮刮乐全开）
+    // 一键每日任务：勾了哪些（默认三种道具 + 圣殿对战 = 原刮刮乐全开）
     dailyOn: { chaos: true, guidepost: true, fisheye: true, scratch: true },
+    // 圣殿对战：出战圣殿（留空 = 用第一座）、打几份（'' = 把今天剩余的原票打完）
+    duelHero: '',
+    duelTimes: '',
     // 一键冲星（starAmount = 本次贡献多少星之力；starTarget 是旧版「目标值」，仅用于迁移）
     starChar: '',
     starAmount: 100,
@@ -580,9 +889,12 @@
     starEndFill: 'full',
     // 星光碎片
     sdTarget: '', // 目标圣殿角色（自己的塔）
-    sdLevel: '', // 只看这个等级的角色（'' = 全部等级；0 = 只筛 Lv0 / ST）
+    sdLevel: '', // 旧版「只看这一个等级」：只用来迁移到下面的区间
+    sdLvMin: '', // 等级区间（'' = 不限；0 = 普通 Lv0；-1/-2/-3 = ST1/ST2/ST3）
+    sdLvMax: '',
+    sdLvMigrated: false, // 旧 sdLevel 已经迁移过一次
     sdFroms: [], // 燃料队列：按点选顺序依次消耗，总共扣「数量」那么多股
-    sdAmount: 100,
+    sdAmount: '', // 数量（'' = 不设上限，把队列里的燃料全部用完）
     sdQuery: '',
     sdSortAsc: false, // 燃料候选排序：false = 持股从多到少，true = 从少到多
     // ICO
@@ -632,6 +944,7 @@
     syncGist: '',
     syncAuto: false,
     syncLast: 0,
+    setAt: 0, // 常用设置最后修改时间（跨设备同步按它新旧仲裁，不包含同步配置/界面位置）
     // 收藏夹筛选
     favFolder: 'all',
     favPopFolder: 'all',
@@ -647,6 +960,25 @@
   if (!SAVED || typeof SAVED !== 'object') SAVED = {};
   Object.assign(S, SAVED);
   if (!TABS.includes(S.tab)) S.tab = 'temple';
+  // 持股排序去掉了「市值从高到低」：老设置落到 levelDesc，别让下拉和实际排序对不上
+  if (!['levelDesc', 'levelAsc', 'amountDesc', 'amountAsc', 'upDesc', 'upAsc'].includes(S.sortBy)) {
+    S.sortBy = 'levelDesc';
+  }
+  // 炮塔改成「三种道具各配各的」：老数据只有共用的 mFrom，
+  // 把它交给**当前选中的那个道具**，另外两个留空（第一次切过去会回落到当前角色页 ID，
+  // 不会再显示别的道具的炮塔，看着就像"没生效"）。
+  if (!S.mFromBy || typeof S.mFromBy !== 'object' || Array.isArray(S.mFromBy)) S.mFromBy = {};
+  if (!Object.keys(S.mFromBy).length && S.mFrom) {
+    S.mFromBy[['chaos', 'guidepost', 'fisheye'].includes(S.magic) ? S.magic : 'chaos'] = String(S.mFrom);
+    // 不能在这里调 persist()：它定义在下面（const），此时还在 TDZ 里，会直接让组件起不来。
+    // 这里直接落盘，和 940 行那处同样的写法。
+    try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+  }
+  // 筛塔的固资比较符只认 < / = / >
+  if (!['<', '=', '>'].includes(S.thrOp)) S.thrOp = '<';
+  if (!['', 'bad', 'partial', 'good'].includes(S.tplDamage)) S.tplDamage = '';
+  if (!['', 'starred', 'unstarred'].includes(S.tplStar)) S.tplStar = '';
+  if (!['fantasy', 'live', 'valhalla'].includes(S.fmode)) S.fmode = 'fantasy';
   // 燃料从「单只」升级成「有序队列」：老设置里选过的那只直接当队列第一只。
   // 注意 S 里已经有 sdFroms:[] 默认值，所以要按「存下来的原始设置」判断是不是老数据
   if (!Array.isArray(SAVED.sdFroms)) {
@@ -685,8 +1017,17 @@
       chaos: d.chaos === undefined ? true : !!d.chaos,
       guidepost: d.guidepost === undefined ? true : !!d.guidepost,
       fisheye: d.fisheye === undefined ? true : !!d.fisheye,
+      // scratch 沿用原键名：站点把「刮刮乐」换成了「圣殿对战」，玩家的勾选不该被重置
       scratch: d.scratch === undefined ? true : !!d.scratch,
     };
+  }
+  // 圣殿对战：出战圣殿 / 打几份（'' = 不指定 → 用第一座 / 把剩余原票打完）
+  // ⚠️ 这里不能调 num()：num 是下方（同作用域）定义的 const，位置在这段之前会命中 TDZ
+  //   （Uncaught ReferenceError: Cannot access 'num' before initialization → 整个组件不启动）
+  {
+    S.duelHero = String(S.duelHero === undefined || S.duelHero === null ? '' : S.duelHero).trim();
+    const dt = Number(S.duelTimes);
+    S.duelTimes = Number.isFinite(dt) && dt > 0 ? Math.max(1, Math.min(5, Math.floor(dt))) : '';
   }
   // 筛塔：「显示全部」取消，改成「固定资产」「塔图」两个勾选。
   // 老设置的语义照搬过来：原来没勾显示全部 = 按固定资产筛；塔图选了具体的 = 勾上塔图条件。
@@ -696,9 +1037,17 @@
   if (S.showAll !== undefined) delete S.showAll;
 
   const persist = () => {
+    let changed = false;
     try {
+      if (!syncSuppress) {
+        const sig = syncSettingsSig();
+        // 只有「常用设置」真的变了才推进 setAt / 触发自动上传；
+        // 改同步凭据（url/token/gist）本身不算设置变更，否则会盖掉别的设备的较新设置
+        if (sig !== lastSettingsSig) { S.setAt = Date.now(); lastSettingsSig = sig; changed = true; }
+      }
       localStorage.setItem(LS_KEY, JSON.stringify(S));
     } catch (e) {}
+    try { if (changed) scheduleSync(); } catch (e) {}
   };
 
   /* 面板开关 / 标签页 / 位置：镜像到最外层 window（同源 iframe 之间共享、不受 iframe 导航
@@ -785,9 +1134,15 @@
   // 持仓缓存时间戳 / 归属用户：持股页与星光碎片共用一份，避免各扫一遍几千条
   let holdAt = 0; // 上次扫完的时间
   const HOLD_TTL = 5 * 60 * 1000; // 5 分钟内直接复用
-  const HOLD_RENDER_MAX = 300; // 持股页一次最多渲染多少行（3700 行 DOM 会卡）
+  // 结果集超过这么多只就不自动读英灵殿（每只一次请求，几千只持仓会刷爆接口）
+  const HOLD_VH_MAX = 60;
+  const HOLD_PAGE_SIZE = 300; // 持股页一页多少行（3700 行 DOM 一次画完会卡）
+  let holdPage = 1; // 持股页当前页（只存在内存里，切页面回来从头开始）
   let fantasyRows = [];
   let favRows = [];
+  // 收藏详情（等级 / 现价 / 持股 / 固资 / 英灵殿）落盘：刷新页面后先拿它画出来，
+  // 不再是「一刷新全变 --，必须点一次刷新全部」。见 favRowsSave / favRowsRestore。
+  let favRowsAt = 0;
   let logAll = [];
   /** 账本当前统计窗口（自然日）：from = 第一天 0:00，to = 最后一天 24:00 */
   let logWindow = null;
@@ -868,7 +1223,8 @@
   let favs = [];    // [{id,name,folder,at}]
   let syncTimer = null;
   let syncBusy = false;
-  let syncSuppress = false;
+  var syncSuppress = false;
+  var lastSettingsSig = '';
 
   function num0(v) {
     const n = Number(v);
@@ -1008,12 +1364,77 @@
     for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
     return new TextDecoder().decode(bytes);
   }
+  /** 「常用设置」跨设备同步的范围：S 里除设备相关/同步凭据/当前界面位置以外的功能配置，
+   *  外加 TUI 的每行个数与置顶/置底开关。凭据（url/token/gist）只走导出同步码的可选 sync 段。 */
+  const SYNC_SKIP_KEYS = {
+    syncMode: 1, syncUrl: 1, syncToken: 1, syncGist: 1, syncAuto: 1, syncLast: 1, setAt: 1,
+    panelPos: 1, fabPos: 1, fabHidden: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
+    templePins: 1, templePinOn: 1, templeCols: 1,
+  };
+  function syncSettingsData() {
+    const out = {};
+    try {
+      for (const k in S) {
+        if (SYNC_SKIP_KEYS[k]) continue;
+        const v = S[k];
+        if (v === undefined || typeof v === 'function') continue;
+        out[k] = v;
+      }
+    } catch (e) {}
+    let ui = { cols: 4, on: true, botOn: true };
+    try { ui = { cols: TUI.cols, on: TUI.on !== false, botOn: TUI.botOn !== false }; } catch (e) {}
+    return { s: out, ui: ui, at: Number(S.setAt) || 0 };
+  }
+  function syncSettingsSig() {
+    const d = syncSettingsData();
+    return JSON.stringify({ s: d.s, ui: d.ui });
+  }
+  /** 应用对方同步来的设置：只在对方的 at 比本机新时整包覆盖（不逐项混合，避免半新半旧）。
+   *  不触碰同步配置、面板位置、当前标签等设备项。返回是否应用。 */
+  function applySyncedSettings(rec) {
+    try {
+      if (!rec || typeof rec !== 'object' || !rec.s || typeof rec.s !== 'object') return false;
+      const at = Number(rec.at) || 0;
+      if (at && at <= (Number(S.setAt) || 0)) return false;
+      const prev = syncSuppress;
+      syncSuppress = true;
+      try {
+        for (const k in rec.s) {
+          if (SYNC_SKIP_KEYS[k]) continue;
+          if (!(k in S)) continue;
+          const v = rec.s[k];
+          if (v === undefined) continue;
+          S[k] = v;
+        }
+        const ui = rec.ui;
+        if (ui && typeof ui === 'object') {
+          if (['4', '5', '6'].indexOf(String(ui.cols)) >= 0) TUI.cols = Number(ui.cols);
+          if (ui.on !== undefined) TUI.on = !!ui.on;
+          if (ui.botOn !== undefined) TUI.botOn = !!ui.botOn;
+          TUI.ts = Math.max(Number(TUI.ts) || 0, at || Date.now());
+          tuiSave(false);
+        }
+        S.setAt = Math.max(Number(S.setAt) || 0, at || Date.now());
+        try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+        lastSettingsSig = syncSettingsSig();
+        try { if (tuiUiRefresh) tuiUiRefresh(); } catch (e) {}
+        try { if (pinUiRefresh) pinUiRefresh(); } catch (e) {}
+        try { applySeamless(); } catch (e) {}
+        try { applySeamlessClass(); } catch (e) {}
+        try { templeColsFor(HDOC); } catch (e) {}
+        try { if (typeof templeLiveRefresh === 'function') templeLiveRefresh(false); } catch (e) {}
+      } finally { syncSuppress = prev; }
+      return true;
+    } catch (e) { return false; }
+  }
   function syncPayload(includeCloud) {
     // 置顶 / 置底名单也一起带走（置顶顺序敏感，所以存成数组而不是按 id 合并的集合）
+    // v3：新增 settings（常用设置 + 每行个数/开关），旧版收到会忽略该字段
     const p = {
-      v: 2, app: 'tgtk', ts: nowMs(),
+      v: 3, app: 'tgtk', ts: nowMs(),
       folders: favRaw.folders, items: favRaw.items,
       pins: pinList(), bots: botList(),
+      settings: syncSettingsData(),
     };
     if (includeCloud) {
       p.sync = {
@@ -1434,7 +1855,8 @@
     const stWhite = new Set();
     try {
       for (let p = 1; p <= 12; p++) {
-        const v = await api(`chara/delist/chara/${p}/100`);
+        // 站点是 POST（getDelistCharas 用 post），GET 只是碰巧还能用
+        const v = await api(`chara/delist/chara/${p}/100`, { method: 'POST', body: '{}' });
         const items = v && (v.Items || v.items);
         if (!Array.isArray(items) || !items.length) break;
         items.forEach((x) => {
@@ -1536,6 +1958,7 @@
       const m = mergeFavData(data);
       const pm = mergePinList(data && data.pins);
       const bm = mergeBotList(data && data.bots);
+      const sm = applySyncedSettings(data && data.settings);
       favRaw.ts = nowMs();
       try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
       syncSuppress = false;
@@ -1546,7 +1969,8 @@
         setSyncStatus(
           (m.folders + m.items ? `已下载并合并：${m.folders} 个文件夹 / ${m.items} 个角色` : '已下载，收藏数据已是最新') +
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
-            (bm.added ? ` · 置底 +${bm.added}` : '')
+            (bm.added ? ` · 置底 +${bm.added}` : '') +
+            (sm ? ' · 设置已同步' : '')
         );
       }
       return m;
@@ -1557,8 +1981,12 @@
     syncBusy = true;
     try {
       await cloudPut(syncPayload(false));
+      const prevSup = syncSuppress;
+      syncSuppress = true;
       S.syncLast = nowMs();
       persist();
+      syncSuppress = prevSup;
+      lastSettingsSig = syncSettingsSig();
       if (manual) setSyncStatus('已上传到云端 · ' + new Date().toLocaleTimeString());
       return true;
     } finally { syncBusy = false; }
@@ -2150,7 +2578,17 @@
     const vh = HWIN.innerHeight || 800;
     let left;
     let top;
-    if (r.right + 8 + w <= vw - 6) {
+    // **默认贴输入框下方并左对齐**（和挂单页一致）。
+    // 以前是「右边放得下就贴右侧」，但面板里的输入框右边通常紧挨着按钮
+    // （挂单页的「添加 / 本页 / 清空」、持股页的旁边就是面板边缘），
+    // 贴右侧要么盖住按钮，要么直接溢出面板。
+    // 需要贴右侧的地方（目前没有）传 `{ below: false }` 单独关掉即可。
+    const below = !(sugInput._tgtkSugOpts && sugInput._tgtkSugOpts.below === false);
+    if (below) {
+      left = Math.max(6, Math.min(r.left, vw - w - 6));
+      top = r.bottom + 4;
+      if (top + h > vh - 6) top = Math.max(6, r.top - h - 4);
+    } else if (r.right + 8 + w <= vw - 6) {
       // 右边放得下：直接贴在输入框右侧，和输入框同一水平线
       left = r.right + 8;
       top = Math.max(6, Math.min(r.top, Math.max(6, vh - h - 6)));
@@ -2715,6 +3153,30 @@
     hideFavPop();
   };
 
+  /* ---- 接口失败的轻量诊断 ----
+     这个项目里有 400 多处空 catch（跨 iframe 查元素、读脏 localStorage），大部分是合理的，
+     不该动。但「某个功能突然没反应、页面毫无提示」最难查 —— 所以只在**接口层**留一条线索：
+     每个接口（去掉具体 ID 后）失败时报一次 console.warn，最多 12 条。
+      · 未登录 / 401 / 403 / 404 / 429 不报：这些有 UI 提示，属于正常状态不是 bug
+      · 业务错误（State != 0）不报：那是服务端正常回答
+    玩家看不到（要开控制台才见），排查时能一句定位到是哪个接口挂了。 */
+  const apiWarnSeen = new Set();
+  let apiWarnCount = 0;
+  function warnApiOnce(path, err) {
+    if (!err || err.needLogin) return;
+    if (apiWarnCount >= 12) return;
+    const msg = String(err.message || err);
+    if (/^HTTP\s*(429|401|403|404)\b/.test(msg)) return;
+    const key = String(path).replace(/\d+/g, '#');
+    if (apiWarnSeen.has(key)) return;
+    apiWarnSeen.add(key);
+    apiWarnCount++;
+    try {
+      console.warn('[tgtk] 接口失败 ' + key + ' → ' + msg);
+      if (apiWarnCount === 12) console.warn('[tgtk] 后续接口失败不再逐条打印');
+    } catch (e) {}
+  }
+
   async function api(path, opt = {}) {
     const ctl = new AbortController();
     // 默认 20 秒；拉上万座塔时由调用方放宽（opt.timeout）
@@ -2762,6 +3224,9 @@
       const data = await res.json();
       if (data.State !== 0) throw new Error(data.Message || '接口返回 State=' + data.State);
       return data.Value;
+    } catch (err) {
+      warnApiOnce(path, err);
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -2996,11 +3461,54 @@
   /** Lv1 门槛 = 7500 股，之后每级 ×1.3 */
   const lvFloor = (lv) => Math.round(LV_BASE * Math.pow(LV_RATE, Math.max(0, num(lv) - 1)));
 
-  /** 等级进度：当前总股本落在本级区间的百分比 + 距下一级还差多少股 */
+  /* ---- ST（退市观察期）--------------------------------------------------
+   * 角色按周结算，掉到 0 级就进入 ST：连续 0 级的周数 = 档位（ST1 → ST2 → ST3），
+   * 第 4 周强制退市。接口里的 ZeroCount 就是这个周数。
+   * 判定必须「Level ≤ 0 且 ZeroCount > 0」—— 本周刚掉下来（ZeroCount = 0）还算普通 Lv0。 */
+  function stOf(level, zero) {
+    if (Math.floor(num(level)) > 0) return 0;
+    const z = Math.floor(num(zero));
+    return z > 0 ? Math.min(3, z) : 0;
+  }
+
+  /** 等级文案：ST1 / ST2 / ST3，其余 Lv{n}（负 lv 的怪角色也按 Lv0 显示） */
+  function lvText(level, zero) {
+    const st = stOf(level, zero);
+    return st ? 'ST' + st : 'Lv' + Math.max(0, Math.floor(num(level)));
+  }
+
+  /** 给筛选输入框的数值版：负数（-1 / -2 / -3）显示成 ST1 / ST2 / ST3 */
+  const lvTextNum = (v) =>
+    num(v) < 0 ? 'ST' + Math.abs(Math.floor(num(v))) : 'Lv' + Math.max(0, Math.floor(num(v)));
+
+  /** 参与等级筛选 / 排序的数值：ST1/2/3 → -1/-2/-3，其余 = Level。
+   *  区间 [-3, -1] 天然表示「全部 ST」；升序时 ST3 最靠前（最危险），降序时 ST 永远垫底。 */
+  function lvRankOf(level, zero) {
+    const st = stOf(level, zero);
+    return st ? -st : Math.max(0, Math.floor(num(level)));
+  }
+
+  /* ---- 真实的 ZeroCount 要自己补 ----
+   * 实测：持仓接口 chara/user/chara 里 ZeroCount **恒为 0**，连 ST3 的角色也给 0
+   * （拿 #76224 核对过：chara/76224 和 chara/list 都是 3，持仓里是 0）。
+   * 所以扫描完要对 Level ≤ 0 的角色批量问一次 chara/list，把真值记在这里；
+   * 查不到就按 0 处理（显示普通 Lv0），宁可少标 ST 也不要误标。 */
+  const holdZero = Object.create(null);
+
+  /** 取角色真实的 ZeroCount：补查结果优先，其次接口给的值 */
+  function zeroOf(x) {
+    if (!x) return 0;
+    const id = String(x.CharacterId != null ? x.CharacterId : x.Id != null ? x.Id : '');
+    if (id && holdZero[id] !== undefined) return holdZero[id];
+    return num(x.ZeroCount);
+  }
+
+  /** 等级进度：当前总股本落在本级区间的百分比 + 距下一级还差多少股
+   *  Lv0（含 ST）的区间是 0 ~ 7499，到 Lv1 才是 7500，不能按「本级门槛 7500」算。 */
   function levelInfo(lv, total) {
-    const l = Math.max(1, Math.floor(num(lv)) || 1);
-    const cur = lvFloor(l);
-    const next = lvFloor(l + 1);
+    const l = Math.max(0, Math.floor(num(lv)));
+    const cur = l > 0 ? lvFloor(l) : 0;
+    const next = lvFloor(Math.max(1, l + 1));
     const t = num(total);
     const span = Math.max(1, next - cur);
     return {
@@ -3065,6 +3573,8 @@
   /** 建成判定：固定资产**上限** ≥ 500 才算建成 1 级圣殿。
    *  上限 < 500 的是「未建成的塔」（补资也用不了道具），筛塔里一律不参与统计 / 列表 / 复制。 */
   const TEMPLE_MIN_CAP = 500;
+  /** 站点判定「塔已损坏」的门槛：当前固资 < 250 的塔不发道具、也不在角色页画出来 */
+  const TEMPLE_DAMAGED = 250;
   const templeBuilt = (t) => !!t && num(t.Sacrifices) >= TEMPLE_MIN_CAP;
   let templeExcluded = 0; // 本轮扫描里被排除的未建成塔数量
   let templeExcludedMine = 0; // 其中属于我的（勾「只筛自己圣殿」时用它，别把别人的算进来）
@@ -3332,6 +3842,7 @@
       }
       // 先把列表画出来：名字缺的几行再异步补（以前是等全部名字读完才渲染，
       // 九千座塔光名字就要几十批请求，面板一直白屏）
+      templePage = 1;
       renderTemples();
       // 存一份：刷新页面后自动恢复，不用重新扫（参数变了会自动失效）
       templeScanSave();
@@ -3352,29 +3863,73 @@
   /** 当前勾选的条件：都没勾 = 显示全部 */
   const templeUseAssets = () => S.filAssets !== false;
   const templeUseCover = () => !!S.filCover;
+  const templeUseLevel = () => S.filLevel !== false;
+  // 损坏 / 冲星的下拉本身就是「全部 / 具体条件」，选「全部」就不参与，所以不再配勾选
+  const templeUseDamage = () => S.tplDamage === 'bad' || S.tplDamage === 'partial' || S.tplDamage === 'good';
+  const templeUseStar = () => S.tplStar === 'starred' || S.tplStar === 'unstarred';
 
   /** 「只筛自己圣殿」时的底表：勾了才过滤，没勾就是扫描到的全部 */
   const templePool = () => (templeUseMine() ? templeAll.filter(templeIsMine) : templeAll);
+
+  /** 「固定资产 < / = / > 阈值」：比较符可切换，等于按数值严格相等 */
+  function thrHit(v) {
+    const x = num(v);
+    const t = num(S.threshold);
+    if (S.thrOp === '=') return x === t;
+    if (S.thrOp === '>') return x > t;
+    return x < t;
+  }
 
   function templeRows(poolArg) {
     const key = S.field;
     const useA = templeUseAssets();
     const useC = templeUseCover();
+    // 角色等级区间（0~9；圣殿接口不带 ST 档位，0 级就是 ST 的统称）
+    const [lvLo, lvHi] = lvRange(S.tplLvMin, S.tplLvMax);
+    const lvOn = templeUseLevel() && (lvLo !== -Infinity || lvHi !== Infinity);
+    const dmg = templeUseDamage() ? S.tplDamage : '';
+    const useStar = templeUseStar();
     const rows = (poolArg || templePool()).filter((t) => {
       if (!templeBuilt(t)) return false; // 硬前提：兜一层，别让别处塞进来的未建成塔混进结果
-      if (useA && !(num(t[key]) < num(S.threshold))) return false;
+      if (useA && !thrHit(t[key])) return false;
       if (useC) {
         const isDef = coverInfo(t).isDefault;
         if (S.cover === 'custom' ? isDef : !isDef) return false;
       }
+      // 损坏：三档互斥（已损坏 < 250 ≤ 有损坏 < 固资上限 ≤ 未损坏）
+      if (dmg) {
+        const a = num(t.Assets);
+        const cap = num(t.Sacrifices);
+        if (dmg === 'bad' && !(a < TEMPLE_DAMAGED)) return false;
+        if (dmg === 'partial' && !(a >= TEMPLE_DAMAGED && a < cap)) return false;
+        if (dmg === 'good' && !(cap > 0 && a >= cap)) return false;
+      }
+      // 冲星：看塔的星之力（接口字段 StarForces，缺字段按 0 = 未冲）
+      if (useStar) {
+        const starred = num(t.StarForces) > 0;
+        if (S.tplStar === 'starred' ? !starred : starred) return false;
+      }
+      if (lvOn) {
+        const lv = Math.floor(num(t.CharacterLevel));
+        if (lv < lvLo || lv > lvHi) return false;
+      }
       return true;
     });
-    rows.sort((a, b) => num(a[key]) - num(b[key]));
+    // 排序：默认固资从低到高；另有固资从高到低 / 固资上限两个方向 / 等级两个方向
+    const capAsc = (a, b) => num(a[key]) - num(b[key]) || String(a.CharacterId).localeCompare(String(b.CharacterId));
+    const lvOf = (t) => Math.floor(num(t.CharacterLevel));
+    if (S.tplSort === 'capDesc') rows.sort((a, b) => num(b[key]) - num(a[key]) || capAsc(a, b));
+    else if (S.tplSort === 'capMaxDesc') rows.sort((a, b) => num(b.Sacrifices) - num(a.Sacrifices) || capAsc(a, b));
+    else if (S.tplSort === 'capMaxAsc') rows.sort((a, b) => num(a.Sacrifices) - num(b.Sacrifices) || capAsc(a, b));
+    else if (S.tplSort === 'lvDesc') rows.sort((a, b) => lvOf(b) - lvOf(a) || capAsc(a, b));
+    else if (S.tplSort === 'lvAsc') rows.sort((a, b) => lvOf(a) - lvOf(b) || capAsc(a, b));
+    else rows.sort(capAsc);
     return rows;
   }
 
-  // 九千行 DOM 会把页面和工具箱一起卡死，只画前面这些；复制仍然导出全部
-  const TEMPLE_RENDER_MAX = 300;
+  // 九千行 DOM 会把页面和工具箱一起卡死，一页只画这么多；复制仍然导出全部
+  const TEMPLE_PAGE_SIZE = 300;
+  let templePage = 1; // 筛塔结果当前页
   let templeNameTried = Object.create(null);
 
   /* ---- 扫描结果缓存：刷新后不用重新扫 ---- */
@@ -3962,7 +4517,48 @@
     }
   }
 
+  const TPL_SORT_LABEL = {
+    capAsc: '固资从低到高',
+    capDesc: '固资从高到低',
+    capMaxDesc: '固资上限从高到低',
+    capMaxAsc: '固资上限从低到高',
+    lvDesc: '等级从高到低',
+    lvAsc: '等级从低到高',
+  };
+  const TPL_SRC_LABEL = { current: '当前角色', user: '我的塔', chars: '角色列表' };
+
+  /** 筛塔底部那条：实时显示当前筛选条件（原来是一段固定的「筛选前提」说明） */
+  function updateTempleNote() {
+    if (!els || !els.templeNote) return;
+    const parts = [];
+    const uname = String(S.username || '').trim();
+    if (uname) parts.push(`用户名 ${uname}`);
+    if (S.filAssets !== false) {
+      parts.push(`${S.field === 'Sacrifices' ? '固资上限' : '当前固资'} ${S.thrOp} ${fmt(num(S.threshold))}`);
+    }
+    if (S.filCover) parts.push(`塔图${S.cover === 'custom' ? '已更换' : '未更换'}`);
+    if (S.filLevel !== false) {
+      const [lo, hi] = lvRange(S.tplLvMin, S.tplLvMax);
+      if (lo !== -Infinity || hi !== Infinity) {
+        parts.push(`等级 ${lo === -Infinity ? '不限' : fmt(lo)} ~ ${hi === Infinity ? '不限' : fmt(hi)}`);
+      }
+    }
+    // 损坏 / 冲星：下拉本身就是「全部 / 具体条件」，选「全部」= 不参与
+    if (S.tplDamage === 'bad') parts.push(`已损坏（固资 < ${TEMPLE_DAMAGED}）`);
+    else if (S.tplDamage === 'partial') parts.push('有损坏（固资 < 上限）');
+    else if (S.tplDamage === 'good') parts.push('未损坏（固资 ≥ 上限）');
+    if (S.tplStar === 'starred') parts.push('已冲星');
+    else if (S.tplStar === 'unstarred') parts.push('未冲星');
+    parts.push(`排序 ${TPL_SORT_LABEL[S.tplSort] || TPL_SORT_LABEL.capAsc}`);
+    parts.push(`数据源 ${TPL_SRC_LABEL[S.source] || S.source}`);
+    els.templeNote.textContent = `当前筛选：${parts.join(' · ')}`;
+    els.templeNote.title =
+      `只统计已建成圣殿（固定资产上限 ≥ ${TEMPLE_MIN_CAP}）；上限不足的未建成塔会自动排除。` +
+      'LINK 塔和「我的塔」里的损坏塔会一起并进来';
+  }
+
   function renderTemples() {
+    updateTempleNote();
     const list = els.templeList;
     list.textContent = '';
     if (!templeAll.length) return;
@@ -3970,15 +4566,11 @@
     const key = S.field;
     const pool = templePool();
     const rows = templeRows(pool);
-    // 一次遍历算完阈值命中数，别对九千座塔来回过滤好几遍
-    let under = 0;
-    for (let i = 0; i < pool.length; i++) {
-      if (num(pool[i][key]) < num(S.threshold)) under++;
-    }
     // 统计只写「这座筛选条件下的结果」，不再附带默认立绘 / 已换图的总数
     const useA = templeUseAssets();
     const useC = templeUseCover();
-    const coverName = S.cover === 'custom' ? '已换过塔图' : '未换塔图';
+    const coverName = S.cover === 'custom' ? '已更换' : '未更换';
+    const capName = S.field === 'Sacrifices' ? '固资上限' : '固定资产';
     let head = `共 ${pool.length} 座塔`;
     if (templeUseMine()) {
       // 认不出我是谁就没法只留我的塔：直接说清楚，别拼一句「0 座 · 未勾选筛选条件」自相矛盾
@@ -3993,10 +4585,27 @@
     }
     const exc = templeUseMine() ? templeExcludedMine : templeExcluded;
     if (exc) head += ` · 已排除 ${fmt(exc)} 座未建成（上限 < ${TEMPLE_MIN_CAP}）`;
-    if (useA && useC) head += ` · 固定资产 < ${num(S.threshold)} ${coverName}：${rows.length} 座`;
-    else if (useA) head += ` · 固定资产 < ${num(S.threshold)}：${under} 座`;
+    if (useA && useC) head += ` · ${capName} ${S.thrOp} ${fmt(num(S.threshold))} ${coverName}：${rows.length} 座`;
+    // 这里一律用 rows.length（最终结果数）：损坏 / 冲星 / 等级是"下拉非空就生效"，
+    // 没有勾选框，只报「固资命中数」会跟下面列表对不上（以前用 under 会偏大）
+    else if (useA) head += ` · ${capName} ${S.thrOp} ${fmt(num(S.threshold))}：${rows.length} 座`;
     else if (useC) head += ` · ${coverName}：${rows.length} 座`;
     else head += ' · 未勾选筛选条件（全部显示）';
+    // 下面这几条只在「真的参与筛选」时才写：没勾等级却把框里的 1—2 写进结果，
+    // 会让人以为等级筛选生效了（用户截图反馈过）
+    if (S.tplDamage === 'bad') head += ` · 已损坏（固资 < ${TEMPLE_DAMAGED}）：${rows.length} 座`;
+    else if (S.tplDamage === 'partial') head += ` · 有损坏（固资 < 上限）：${rows.length} 座`;
+    else if (S.tplDamage === 'good') head += ` · 未损坏（固资 ≥ 上限）：${rows.length} 座`;
+    if (S.tplStar === 'starred') head += ` · 已冲星：${rows.length} 座`;
+    else if (S.tplStar === 'unstarred') head += ` · 未冲星：${rows.length} 座`;
+    if (templeUseLevel()) {
+      const [lvLo, lvHi] = lvRange(S.tplLvMin, S.tplLvMax);
+      if (lvRangeText(lvLo, lvHi)) head += ` · 角色 ${lvRangeText(lvLo, lvHi)}：${rows.length} 座`;
+    }
+    // 九千行 DOM 会把页面和工具箱一起卡死：一页 300 座，箭头在统计行下面
+    const pages = Math.max(1, Math.ceil(rows.length / TEMPLE_PAGE_SIZE));
+    templePage = Math.min(pages, Math.max(1, templePage));
+    if (pages > 1) head += ` · 第 ${templePage} / ${pages} 页`;
     // 「我的塔」没读到：损坏塔补不上，明说一句，别让人以为塔凭空少了
     if (mineLoadFailed && S.source !== 'user') head += ' · 我的塔没读到，损坏塔可能没补上';
     els.templeStat.textContent = head;
@@ -4008,11 +4617,18 @@
       return;
     }
 
-    const shown = rows.length > TEMPLE_RENDER_MAX ? rows.slice(0, TEMPLE_RENDER_MAX) : rows;
+    const pg = pagerBar(templePage, TEMPLE_PAGE_SIZE, rows.length, (p) => {
+      templePage = p;
+      renderTemples();
+    });
+    if (pg) list.appendChild(pg);
+
+    const from = (templePage - 1) * TEMPLE_PAGE_SIZE;
+    const shown = rows.slice(from, from + TEMPLE_PAGE_SIZE);
     const frag = HDOC.createDocumentFragment();
     const need = [];
     shown.forEach((t) => {
-      const hitRow = num(t[key]) < num(S.threshold);
+      const hitRow = thrHit(t[key]);
       const ci = coverInfo(t);
       const cid = String(t.CharacterId || '');
       // 自己的塔才给「定位」：别人的塔在个人页里找不到
@@ -4024,7 +4640,8 @@
       frag.appendChild(
         h(
           'div',
-          { class: 'tgtk-row' + (hitRow ? ' tgtk-hit' : ''), title: ci.cover ? `塔图：${ci.cover}` : '塔图：未设置' },
+          // 原来这里挂了「塔图：<链接>」的 title，鼠标划过整行会弹一长串 URL（用户反馈不要）
+          { class: 'tgtk-row' + (hitRow ? ' tgtk-hit' : '') },
           h(
             'div',
             { class: 'tgtk-main' },
@@ -4064,10 +4681,12 @@
             h(
               'span',
               { class: 'tgtk-sub' },
-              `${t.Nickname || t.Name || '未知'} · 塔Lv${gxTempleLv(t)}` +
+              // 不再重复塔主 / 角色名（上面那行就是角色名，截图里会出现「Aliya」两遍）
+              `塔Lv${gxTempleLv(t)}` +
                 (t.Link || t.LinkId ? ' · LINK' : '') +
                 (t.CharacterLevel ? ` · 角色Lv${t.CharacterLevel}` : '') +
-                (ci.isDefault ? ' · 默认图' : ' · 已换图')
+                (ci.isDefault ? ' · 默认图' : ' · 已换图') +
+                (num(t.StarForces) > 0 ? ' · 已冲星' : ' · 未冲星')
             )
           ),
           h(
@@ -4080,15 +4699,6 @@
       );
     });
     list.appendChild(frag);
-    if (shown.length < rows.length) {
-      list.appendChild(
-        h(
-          'div',
-          { class: 'tgtk-empty' },
-          `只画了前 ${fmt(shown.length)} 座（共 ${fmt(rows.length)} 座）· 用上面的条件缩小范围，或点「复制」导出全部角色 ID`
-        )
-      );
-    }
     // 只给画出来的行补名字（最多 300 个 → 6 批），补完重画一次
     if (need.length) {
       loadNames(need, false, { always: true })
@@ -4101,11 +4711,88 @@
 
   /* ------------------------------ 持股筛选 ------------------------------ */
 
+  /** 「我的全部圣殿」索引：cid → 塔项。判「已建塔 / 未建塔」、显示固定资产都用它。
+   *  和置顶共用 pinAll 队列（5 分钟缓存），不额外发请求；读不到就保持 null，下次重试。 */
+  let holdTplMap = null;
+  let holdTplBusy = false;
+  let holdZeroBusy = false;
+
+  /** 补真实的 ZeroCount（持仓接口恒给 0，见 holdZero 的注释）。
+   *  只问 Level ≤ 0 的角色（高等级不可能是 ST），50 一批，最多 8 批。
+   *  补完重渲染一次：用户看到的是「筛 ST 立刻有结果」，而不是等一会儿才有。 */
+  async function fillHoldZero() {
+    if (holdZeroBusy) return;
+    const need = [];
+    for (let i = 0; i < holdAll.length; i++) {
+      const x = holdAll[i];
+      const id = String(x && x.CharacterId);
+      if (!/^\d+$/.test(id)) continue;
+      if (Math.floor(num(x.Level)) > 0) continue;
+      if (holdZero[id] !== undefined) continue;
+      need.push(id);
+      if (need.length >= 400) break; // 0 级特别多时别把接口刷爆
+    }
+    if (!need.length) return;
+    holdZeroBusy = true;
+    try {
+      for (let i = 0; i < need.length; i += 50) {
+        const batch = need.slice(i, i + 50);
+        let ok = false;
+        try {
+          const arr = await api('chara/list', { method: 'POST', body: JSON.stringify(batch.map(Number)) });
+          ok = true;
+          (arr || []).forEach((c) => {
+            if (!c || c.Id == null) return;
+            holdZero[String(c.Id)] = num(c.ZeroCount);
+          });
+        } catch (e) {
+          /* 这一批没读到：先不记 0，下次扫描/打开面板时还会再试（记了 0 就再也不会重试了） */
+        }
+        // 只有请求成功、但接口没返回这个 ID 时，才认定「不是 ST」
+        if (ok) {
+          batch.forEach((id) => {
+            if (holdZero[id] === undefined) holdZero[id] = 0;
+          });
+        }
+        if (i + 50 < need.length) await sleep(120);
+      }
+    } finally {
+      holdZeroBusy = false;
+    }
+    if (holdAll.length) renderHoldings();
+    if (sdHold.length) renderFuel();
+  }
+
+  async function loadHoldTemples() {
+    if (holdTplBusy || holdTplMap) return;
+    holdTplBusy = true;
+    try {
+      const all = await pinAllLoad();
+      if (!all) return;
+      const m = new Map();
+      for (let i = 0; i < all.length; i++) {
+        const t = all[i];
+        if (t && t.CharacterId != null) m.set(String(t.CharacterId), t);
+      }
+      holdTplMap = m;
+      if (holdAll.length) renderHoldings();
+    } catch (e) {
+      /* 读不到就保持 null：界面上写「固资 --」/ 建塔筛选不生效，不报错 */
+    } finally {
+      holdTplBusy = false;
+    }
+  }
+
+  /** 升级进度（本级进度条的比例）：0 = 刚进本级，1 = 已经到下一级门槛 */
+  const upPct = (x) => levelInfo(x.Level, totalCache[x.CharacterId] || num(x.Total) || 0).pct;
+
   const SORTS = {
-    levelDesc: (a, b) => num(b.Level) - num(a.Level) || num(b.UserAmount) - num(a.UserAmount),
-    levelAsc: (a, b) => num(a.Level) - num(b.Level) || num(b.UserAmount) - num(a.UserAmount),
+    levelDesc: (a, b) => lvRankOf(b.Level, zeroOf(b)) - lvRankOf(a.Level, zeroOf(a)) || num(b.UserAmount) - num(a.UserAmount),
+    levelAsc: (a, b) => lvRankOf(a.Level, zeroOf(a)) - lvRankOf(b.Level, zeroOf(b)) || num(b.UserAmount) - num(a.UserAmount),
     amountDesc: (a, b) => num(b.UserAmount) - num(a.UserAmount),
-    valueDesc: (a, b) => num(b.UserAmount) * num(b.Current) - num(a.UserAmount) * num(a.Current),
+    amountAsc: (a, b) => num(a.UserAmount) - num(b.UserAmount),
+    upDesc: (a, b) => upPct(b) - upPct(a) || num(b.UserAmount) - num(a.UserAmount),
+    upAsc: (a, b) => upPct(a) - upPct(b) || num(b.UserAmount) - num(a.UserAmount),
   };
 
   /**
@@ -4208,9 +4895,14 @@
       holdAll = r.items;
       // 不完整的数据不进入 60 秒 / 5 分钟的正常缓存周期：下次进来还得重新扫
       holdAt = r.complete === false ? 0 : nowMs();
+      holdPage = 1;
       sugCache.clear();
       sugIdCache.clear();
       renderHoldings();
+      // 顺手把「我的全部圣殿」队列备好：行里能显示固定资产，也能按已建 / 未建筛选
+      loadHoldTemples();
+      // 持仓接口的 ZeroCount 恒为 0：0 级角色按 ID 反查一次真值，ST 才标得出来
+      fillHoldZero();
 
       if (r.complete === false) {
         setHoldStatus(
@@ -4253,23 +4945,58 @@
       .filter(Boolean);
   }
 
+  /** 等级区间（持股 / 星光 / 筛塔通用）：
+   *  输入框写反了就自动换过来 —— 用户写「-1 — -3」想说的是「ST1 到 ST3」，
+   *  以前直接按 lo=-1 / hi=-3 比较，永远是空集（「符合条件 0 只」的来源）。
+   *  留空 = 不限；返回 [lo, hi]，可能是 ±Infinity。 */
+  function lvRange(minRaw, maxRaw) {
+    const blank = (v) => v === '' || v === null || v === undefined;
+    let lo = blank(minRaw) ? -Infinity : Math.floor(num(minRaw));
+    let hi = blank(maxRaw) ? Infinity : Math.floor(num(maxRaw));
+    if (lo > hi) {
+      const t = lo;
+      lo = hi;
+      hi = t;
+    }
+    return [lo, hi];
+  }
+
+  /** 等级区间命中：**0 代表「全部 Lv0」** —— ST1/ST2/ST3 也是 0 级，一样算进来。
+   *  负数只指 ST 档位（-3 = ST3 … -1 = ST1），所以 [-3,-1] 只命中 ST；
+   *  混写 [-1,0] = ST1 + 全部 Lv0。[0,0] 就是「所有 0 级（含 ST）」。 */
+  function lvHit(level, zero, lo, hi) {
+    const rk = lvRankOf(level, zero);
+    if (rk >= lo && rk <= hi) return true;
+    if (lo <= 0 && hi >= 0 && Math.floor(num(level)) <= 0) return true;
+    return false;
+  }
+
   function holdRows() {
-    const lo = S.lvMin === '' ? -Infinity : num(S.lvMin);
-    const hi = S.lvMax === '' ? Infinity : num(S.lvMax);
-    const minAmt = S.minAmount === '' ? 0 : num(S.minAmount);
+    const [lo, hi] = lvRange(S.lvMin, S.lvMax);
+    const minAmt = S.minAmount === '' ? -Infinity : num(S.minAmount);
+    const maxAmt = S.maxAmount === '' ? Infinity : num(S.maxAmount);
     const sort = SORTS[S.sortBy] || SORTS.levelDesc;
     // 「角色」搜索框：名字（模糊）或 ID（必须完整一致），支持一次填多个（按「或」匹配）
     const toks = queryTokens(S.holdQuery);
+    // 已建塔 / 未建塔：靠「我的全部圣殿」队列认（没有额外请求）；
+    // 队列还没读到时不做这一层过滤，否则会全空 —— 统计行会写明
+    const towerFilter = S.holdTower === 'built' || S.holdTower === 'none' ? S.holdTower : '';
+    const tplOn = !!towerFilter && !!holdTplMap;
     return holdAll
       .filter((x) => {
+        if (tplOn) {
+          const has = holdTplMap.has(String(x.CharacterId));
+          if (towerFilter === 'built' ? !has : has) return false;
+        }
         if (toks.length) {
           if (!toks.some((t) => charQueryHit(x, t))) return false;
-          // 搜到的角色不受等级 / 最少持股限制：搜一个 Lv5 的角色时，
+          // 搜到的角色不受等级 / 数量区间限制：搜一个 Lv5 的角色时，
           // 不该被「等级 0-3」这种区间挡掉（那样会显示 0 条，看着像搜索坏了）
           return true;
         }
-        const lv = num(x.Level);
-        return lv >= lo && lv <= hi && num(x.UserAmount) >= minAmt;
+        if (!lvHit(x.Level, zeroOf(x), lo, hi)) return false;
+        const amt = num(x.UserAmount);
+        return amt >= minAmt && amt <= maxAmt;
       })
       .sort(sort);
   }
@@ -4277,20 +5004,42 @@
   function renderHoldings() {
     const list = els.holdList;
     list.textContent = '';
+    if (els.holdPager) els.holdPager.textContent = '';
     if (!holdAll.length) {
       setHoldStatus('该用户没有持仓');
       return;
     }
     const rows = holdRows();
-    // 4000 行 DOM 一次性建出来会卡顿好几秒，只渲染前 300 条（搜索 / 筛选照样能筛到全部）
-    const shown = rows.length > HOLD_RENDER_MAX ? rows.slice(0, HOLD_RENDER_MAX) : rows;
+    // 英灵殿只在「用角色名 / ID 搜出来」的结果里显示：每家要多一次请求，平时不占地方
+    const searching = queryTokens(S.holdQuery).length > 0;
+    // 4000 行 DOM 一次性建出来会卡顿好几秒：一页 300 行，箭头在统计行下面翻页
+    const pages = Math.max(1, Math.ceil(rows.length / HOLD_PAGE_SIZE));
+    holdPage = Math.min(pages, Math.max(1, holdPage));
+    const from = (holdPage - 1) * HOLD_PAGE_SIZE;
+    const shown = rows.slice(from, from + HOLD_PAGE_SIZE);
+    // 「已建塔 / 未建塔」靠「我的全部圣殿」队列认：还没读到时先拉一次（5 分钟缓存，和置顶共用）
+    const towerFilter = S.holdTower === 'built' || S.holdTower === 'none';
+    if (towerFilter && !holdTplMap) loadHoldTemples();
     els.holdStat.textContent =
       `持仓 ${fmt(holdAll.length)} 只 · 符合条件 ${fmt(rows.length)} 只` +
-      (shown.length < rows.length ? ` · 只渲染前 ${fmt(HOLD_RENDER_MAX)} 条` : '');
+      (pages > 1 ? ` · 第 ${holdPage} / ${pages} 页` : '') +
+      (towerFilter && !holdTplMap ? ' · 塔数据没读到，建塔筛选暂不生效' : '');
+    els.holdStat.title =
+      '每行的「流通」= 站点流通量（每周日结算才更新，和「距 LvN 还差」同源）；' +
+      `「英灵殿」= tinygrail 账号持股，只在用角色名 / ID 搜出来的结果里显示` +
+      `（每只一次请求，结果 ≤${HOLD_VH_MAX} 只）`;
 
     if (!rows.length) {
       list.appendChild(h('div', { class: 'tgtk-empty' }, '没有符合条件的持股'));
       return;
+    }
+
+    if (els.holdPager) {
+      const pg = pagerBar(holdPage, HOLD_PAGE_SIZE, rows.length, (p) => {
+        holdPage = p;
+        renderHoldings();
+      });
+      if (pg) els.holdPager.appendChild(pg);
     }
 
     const frag = HDOC.createDocumentFragment();
@@ -4298,12 +5047,21 @@
       const value = num(x.UserAmount) * num(x.Current);
       const total = totalCache[x.CharacterId] || num(x.Total) || 0;
       const li = levelInfo(x.Level, total);
+      const cid = String(x.CharacterId);
+      // 固定资产 / 上限来自「我的全部圣殿」队列（和置顶共用，不发额外请求）
+      const tpl = holdTplMap ? holdTplMap.get(cid) : undefined;
+      // 英灵殿要多打一次接口：只给「搜索出来的行」挂占位属性，平时不留
+      const vhAttrs = searching ? { 'data-tk-vh': cid } : null;
+      const subTip =
+        `流通 = 站点显示的流通量（每周日结算才更新，和下面「距 LvN 还差」用同一个数）\n` +
+        (searching ? `英灵殿 = tinygrail 账号持股（结果 ≤${HOLD_VH_MAX} 只时自动读取）\n` : '') +
+        `你的持仓市值 ₵${fmt(value)}（${fmt(x.UserAmount)} 股 × 现价）`;
       const kid = [
         charaLink(x.CharacterId, x.Name),
         h(
           'span',
-          { class: 'tgtk-sub' },
-          `Lv${x.Level ?? 0} · 现价 ₵${fmt(x.Current, num(x.Current) % 1 ? 2 : 0)} · 市值 ₵${fmt(value)}`
+          Object.assign({ class: 'tgtk-sub', title: subTip }, vhAttrs),
+          holdSubText(x, total, valhallaCache[cid], searching)
         ),
       ];
       if (total > 0) {
@@ -4315,7 +5073,10 @@
             h(
               'span',
               { class: 'tgtk-lvtxt' },
-              li.stale ? `Lv${li.lv + 1} 已过线，等次日刷新` : `距 Lv${li.lv + 1} 还差 ${fmt(li.need)} 股`
+              li.stale
+                ? `Lv${li.lv + 1} 已过线，等周日结算`
+                : // ST 角色不是「升级」而是「保级」：流通回到 7500 才能离开退市观察期
+                  `${stOf(x.Level, zeroOf(x)) ? '回到 Lv1' : '距 Lv' + (li.lv + 1)} 还差 ${fmt(li.need)} 股`
             )
           )
         );
@@ -4327,23 +5088,61 @@
           h('div', { class: 'tgtk-main' }, kid),
           h(
             'div',
-            { class: 'tgtk-val', title: '持股数' },
-            h('b', null, fmt(x.UserAmount)),
-            h('span', null, ' 股')
+            { class: 'tgtk-val tgtk-valstack' },
+            h('span', { title: '持股数' }, h('b', null, fmt(x.UserAmount)), ' 股'),
+            h(
+              'span',
+              {
+                class: 'tgtk-vsub',
+                title: tpl
+                  ? `固定资产 ${fmt(tpl.Assets)} / 上限 ${fmt(tpl.Sacrifices)}`
+                  : holdTplMap
+                    ? '这个角色你没有建塔'
+                    : '固定资产：塔数据还没读到',
+              },
+              tpl
+                ? `固定资产 ${fmt(tpl.Assets)} / ${fmt(tpl.Sacrifices)}`
+                : holdTplMap
+                  ? '未建塔'
+                  : '塔数据未读到'
+            )
           )
         )
       );
     });
-    if (rows.length > shown.length) {
-      frag.appendChild(
-        h(
-          'div',
-          { class: 'tgtk-empty' },
-          `还有 ${fmt(rows.length - shown.length)} 只没显示：用「角色」搜名字 / ID，或在等级、最少持股上缩小范围`
-        )
-      );
-    }
     list.appendChild(frag);
+    // 英灵殿每家都要一次请求：只补「搜索出来的」（且结果别太多），几千只持仓不能全查
+    if (searching && shown.length && shown.length <= HOLD_VH_MAX) fillValhalla(shown);
+  }
+
+  /**
+   * 持股行副标题：现价 / 周更流通 /（可选）英灵殿。
+   * 市值实际参考价值不大，只放 tooltip；英灵殿只在搜索结果里加，平时不占地方。
+   * Lv0 且处于 ST 状态的角色显示成 ST1/ST2/ST3（退市观察期第几周）。
+   */
+  function holdSubText(x, total, vh, withVh) {
+    const px = num(x.Current) % 1 ? 2 : 0;
+    const base = `${lvText(x.Level, zeroOf(x))} · 现价 ₵${fmt(x.Current, px)} · 流通 ${fmt(total)}`;
+    if (!withVh) return base;
+    return base + ` · 英灵殿 ${vh === undefined || vh === null ? '--' : fmt(vh)}`;
+  }
+
+  /** 给已渲染的持股行就地补「英灵殿」（不重渲染，免得打断滚动） */
+  let vhFillToken = 0;
+  async function fillValhalla(rows) {
+    const need = rows.filter((x) => !(String(x.CharacterId) in valhallaCache));
+    if (!need.length) return;
+    const token = ++vhFillToken;
+    await mapLimit(need, 4, (x) => valhallaOf(x.CharacterId));
+    if (token !== vhFillToken) return; // 期间又重新筛选/扫描了，这一轮结果作废
+    const list = els && els.holdList;
+    if (!list) return;
+    rows.forEach((x) => {
+      const cid = String(x.CharacterId);
+      const el = list.querySelector('[data-tk-vh="' + cid + '"]');
+      if (!el) return;
+      el.textContent = holdSubText(x, totalCache[cid] || num(x.Total) || 0, valhallaCache[cid], true);
+    });
   }
 
   /* ------------------------------ 幻想乡 ------------------------------ */
@@ -4359,6 +5158,8 @@
       return;
     }
 
+    const live = S.fmode === 'live';
+    const valhalla = S.fmode === 'valhalla';
     busy = true;
     setButtonsDisabled(true);
     fantasyRows = [];
@@ -4368,29 +5169,81 @@
       for (let i = 0; i < ids.length; i++) {
         if (!busy) break;
         const id = ids[i];
-        setFantasyStatus(`查询 ${i + 1} / ${ids.length}（#${id}）…`);
+        setFantasyStatus(
+          live
+            ? `统计实际流通 ${i + 1} / ${ids.length}（#${id}）… 要逐个读持股人，约 3-6 秒`
+            : valhalla
+              ? `查询英灵殿 ${i + 1} / ${ids.length}（#${id}）…`
+              : `查询 ${i + 1} / ${ids.length}（#${id}）…`
+        );
         try {
-          const [hold, chara] = await Promise.all([
-            api(`chara/user/${id}/blueleaf/false`),
-            api(`chara/${id}`).catch(() => null),
-          ]);
+          if (live) {
+            const rec = await liveSupply(id);
+            if (!rec) throw new Error('持股人数据没抓全，稍后再试（数量对不上宁可不显示，免得把等级算错）');
+            fantasyRows.push({
+              id,
+              mode: 'live',
+              name: rec.name,
+              actual: rec.actual,
+              settled: rec.settled,
+              valhalla: rec.valhalla,
+              pool: rec.pool || 0,
+              holders: rec.holders,
+              lv: rec.lv,
+              serverLv: rec.serverLv,
+              up: rec.up,
+            });
+          } else if (valhalla) {
+            // 英灵殿 = tinygrail 账号：Total 是含挂单的总持股，Amount 是可用
+            const [hold, chara] = await Promise.all([
+              api(`chara/user/${id}/${VALHALLA_USER}/false`),
+              api(`chara/${id}`).catch(() => null),
+            ]);
+            fantasyRows.push({
+              id,
+              mode: 'valhalla',
+              name: (chara && chara.Name) || null,
+              amount: num(hold && (hold.Total ?? hold.Amount)),
+              usable: num(hold && hold.Amount),
+              price: num(hold && hold.Price),
+              total: num(chara && chara.Total),
+              current: num(chara && chara.Current),
+            });
+            if (chara && chara.Name) nameCache[id] = chara.Name;
+          } else {
+            const [hold, chara] = await Promise.all([
+              api(`chara/user/${id}/blueleaf/false`),
+              api(`chara/${id}`).catch(() => null),
+            ]);
+            fantasyRows.push({
+              id,
+              mode: 'fantasy',
+              name: (chara && chara.Name) || null,
+              amount: num(hold && hold.Amount),
+              price: num(hold && hold.Price),
+              sacrifices: num(hold && hold.Sacrifices),
+              total: num(chara && chara.Total),
+              current: num(chara && chara.Current),
+            });
+            if (chara && chara.Name) nameCache[id] = chara.Name;
+          }
+        } catch (err) {
           fantasyRows.push({
             id,
-            name: (chara && chara.Name) || null,
-            amount: num(hold && hold.Amount),
-            price: num(hold && hold.Price),
-            sacrifices: num(hold && hold.Sacrifices),
-            total: num(chara && chara.Total),
-            current: num(chara && chara.Current),
+            mode: live ? 'live' : valhalla ? 'valhalla' : 'fantasy',
+            error: err && err.message ? err.message : String(err),
           });
-          if (chara && chara.Name) nameCache[id] = chara.Name;
-        } catch (err) {
-          fantasyRows.push({ id, error: err && err.message ? err.message : String(err) });
         }
         renderFantasy();
-        if (i < ids.length - 1) await sleep(200);
+        if (i < ids.length - 1) await sleep(live ? 0 : 200);
       }
-      setFantasyStatus(`查询完成，共 ${ids.length} 个角色`);
+      setFantasyStatus(
+        live
+          ? `统计完成，共 ${ids.length} 个角色（实际流通 = Σ 持股人，不含英灵殿）`
+          : valhalla
+            ? `查询完成，共 ${ids.length} 个角色（英灵殿 = tinygrail 账号持股，含挂单卖出中）`
+            : `查询完成，共 ${ids.length} 个角色`
+      );
     } finally {
       busy = false;
       setButtonsDisabled(false);
@@ -4410,7 +5263,59 @@
         );
         return;
       }
+      if (r.mode === 'live') {
+        const delta = r.actual - r.settled;
+        const need = lvNextNeed(r.serverLv);
+        const gap = Math.max(0, need - r.actual);
+        const li = levelInfo(r.serverLv, r.actual);
+        const kid = [
+          charaLink(r.id, r.name),
+          h(
+            'span',
+            {
+              class: 'tgtk-sub',
+              title:
+                `实际流通 ${fmt(r.actual)} = 持股人（${fmt(r.holders)} 人）∑Total ${fmt(r.actual - (r.pool || 0))} + 奖池 ${fmt(r.pool || 0)}\n` +
+                `站点周更值 ${fmt(r.settled)}，本周 ${delta >= 0 ? '+' : ''}${fmt(delta)}\n` +
+                `奖池含英灵殿与幻想乡等系统账号的持股（幻想乡算流通、英灵殿不算，但整池都在这一个数里）\n` +
+                `英灵殿（tinygrail 账号）当前 ${fmt(r.valhalla)} 股\n` +
+                `Lv${r.serverLv} → Lv${r.serverLv + 1} 门槛 ${fmt(need)} 股`,
+            },
+            `周更 ${fmt(r.settled)}（${delta >= 0 ? '+' : ''}${fmt(delta)}）· 奖池 ${fmt(r.pool || 0)} · 持股 ${fmt(r.holders)} 人`
+          ),
+        ];
+        if (r.actual > 0) {
+          kid.push(
+            h(
+              'div',
+              { class: 'tgtk-lv', title: `实际流通 ${fmt(r.actual)} · Lv${r.serverLv} 门槛 ${fmt(li.cur)} · Lv${r.serverLv + 1} 门槛 ${fmt(li.next)}` },
+              h('span', { class: 'tgtk-lvbar' }, h('i', { style: `width:${Math.round(li.pct * 100)}%` })),
+              h(
+                'span',
+                { class: 'tgtk-lvtxt' },
+                r.up ? `↑ 本周结算后升级 Lv${r.lv}` : `距 Lv${r.serverLv + 1} 还差 ${fmt(gap)} 股`
+              )
+            )
+          );
+        }
+        frag.appendChild(
+          h(
+            'div',
+            { class: 'tgtk-row' },
+            h('div', { class: 'tgtk-main' }, kid),
+            h(
+              'div',
+              { class: 'tgtk-val', title: '实际流通 = Σ 持股人股数（不含英灵殿）' },
+              h('b', null, fmt(r.actual)),
+              h('span', null, ' 股')
+            )
+          )
+        );
+        return;
+      }
       const pct = r.total > 0 ? (r.amount / r.total) * 100 : 0;
+      // 幻想乡 / 英灵殿共用这一行：两个系统账号的持仓，只有副标题和占比口径不同
+      const isVh = r.mode === 'valhalla';
       frag.appendChild(
         h(
           'div',
@@ -4422,19 +5327,1284 @@
             h(
               'span',
               { class: 'tgtk-sub' },
-              `总股本 ${fmt(r.total)} · 幻想乡价 ₵${fmt(r.price, 2)} · 献祭 ${fmt(r.sacrifices)}`
+              // 只留「总股本 + 价格」：献祭 / 可用对查询结论没帮助，用户要求去掉
+              `总股本 ${fmt(r.total)} · ` +
+                (isVh
+                  ? `现价 ₵${fmt(r.current, r.current % 1 ? 2 : 0)}`
+                  : `幻想乡价 ₵${fmt(r.price, 2)}`)
             )
           ),
           h(
             'div',
-            { class: 'tgtk-val', title: `占比 ${pct.toFixed(2)}%` },
+            {
+              class: 'tgtk-val',
+              title: isVh
+                ? `占比 ${pct.toFixed(2)}%（英灵殿持股含挂单卖出中，和角色页口径一致）`
+                : `占比 ${pct.toFixed(2)}%`,
+            },
             h('b', null, fmt(r.amount)),
-            h('span', null, ` 股 · ${pct.toFixed(2)}%`)
+            // 只写股数：右侧再跟一个百分比太挤（用户反馈不要），占比挪进 title
+            h('span', null, ' 股')
           )
         )
       );
     });
     list.appendChild(frag);
+  }
+
+  /* ------------------------------ 买卖（批量改价） ------------------------------ */
+
+  /**
+   * 我的挂单（买 / 卖）。
+   *   读：GET  chara/bids|asks/0/1/400 → { Items: [{ Id, CharacterId, Price, Amount, Type }] }
+   *   撤：POST chara/bid|ask/cancel/{单号}
+   *   挂：POST chara/bid|ask/{角色}/{价}/{量}
+   * 站点**没有改价接口**，所谓改价 = 撤旧单 + 按新价重挂，中间那一小段单子不在场上。
+   * Type = 1 是冰山单（只露一角），0 是普通单。
+   */
+  let tradeRows = [];
+  let tabCountMem = 0; // 功能栏一共几个标签（buildUI 里写进来，测试钩子只读）
+  /**
+   * 选中状态用「角色:单号」当键，不用 x.id。
+   * 同一角色可以挂好几笔不同价 / 不同量的单子，只用单号在跨角色时够用，
+   * 但单号一重复（接口偶发）就会几行一起变「已选」—— 用户明确报过这个。
+   */
+  let tradeSel = Object.create(null); // key → true
+  let tradeManual = Object.create(null); // 每行输入框里的「新价」（没改过就是 undefined）
+  let tradeManualAmt = Object.create(null); // 每行输入框里的「新量」
+  let tradePlan = [];
+  let tradeBusy = false; // 正在读取挂单
+  let tradeRunning = false; // 正在撤单 / 挂单（写操作，比读取更该独占）
+  let tradeErr = ''; // 上一次读取的错误（测试钩子读，界面上也会写）
+  let tradeSeq = 0; // 读取代次：切买入 / 卖出时旧请求回来直接丢弃，别把列表写乱
+  /** 买入 / 卖出的列表各留一份：来回切的时候没必要每次重读（很费接口）。
+   *  只在「这一份数据还没被动过」时复用，改过价 / 撤过单就作废。 */
+  const tradeRowsCache = Object.create(null); // kind → { rows, at }
+  const TRADE_ROWS_TTL = 60000; // 60 秒内切回来直接用，超过就重读
+  /** 这一方向有没有被用户动过（手动改过价 / 数量）。选中不算 —— 切方向本来就会清选中 */
+  const tradeManualDirty = () =>
+    Object.keys(tradeManual).length > 0 || Object.keys(tradeManualAmt).length > 0;
+
+  /* ------------------------------ 挂单（雏形） ------------------------------ */
+  /** 待挂列表：{ cid, name, level, current, price, amount }，只在内存里（刷新就没） */
+  let orderRows = [];
+  let orderBusy = false; // 正在按 ID 查角色 / 正在批量挂单
+  let orderArmed = false; // 「批量挂单」二次确认上膛
+  let orderTimer = 0;
+  let orderSeq = 0;
+  let tradeArmKey = ''; // 单笔直改的「上膛」状态：第一次点「修改」只上膛，第二次才真改
+  let tradeArmTimer = 0;
+  /** 批量撤单模式：每行按钮变成「选中」，攒一批走「预览 → 确认撤单」。
+   *  和「批量改价」互斥（一个改价一个撤单，混在一起最容易撤错单）。 */
+  let tradeCancel = false;
+  /** 预览的是哪一份清单：'price' 改价 / 'cancel' 撤单。空串 = 不在预览 */
+  let tradePrevKind = '';
+  /** 「确认执行 / 确认撤单」的二次确认上膛（和单笔的 tradeArmKey 分开，互不干扰） */
+  let tradeRunArmed = false;
+  let tradeRunTimer = 0;
+
+  /** 买单价格只能落在整数或 x.5 上（站点校验，写别的直接拒）—— 向下取，别超预算 */
+  const bidPriceOf = (p) => {
+    const r = Math.round(p);
+    return p - r >= 0 ? r : r - 0.5;
+  };
+  /** 卖单同理，但向上取（宁可多卖一点，也别挂到买一以下） */
+  const askPriceOf = (p) => {
+    if (Number.isInteger(p)) return p;
+    return p - Math.floor(p) > 0.5 ? Math.ceil(p) : Math.floor(p) + 0.5;
+  };
+
+  const tradeKind = () => (S.tradeMode === 'ask' ? 'ask' : 'bid');
+  const tradeKindText = () => (tradeKind() === 'ask' ? '卖单' : '买单');
+
+  /**
+   * 我的挂单盘：两段式读取
+   *   ① GET chara/bids|asks/0/1/400 → 「我有挂单的角色」列表（CharacterId / Name / Level / Current）
+   *   ② 逐角色 GET chara/user/{角色}/{用户名}/true → 该角色下**我的**挂单明细：
+   *        { Id: 单号, UserId, CharacterId, Price, Amount, Begin, State, Type }
+   *        Asks 是卖单、Bids 是买单；Type=1 冰山单
+   * ⚠️ 一定是 `/true`：`/false` 只回一条持仓汇总（Amount/Total/Price），
+   *    没有单号也没有挂单明细。以前就是漏了这一步，所以只有角色、没有价和量。
+   */
+  async function loadTrades() {
+    if (!els || tradeRunning) return; // 正在撤单 / 挂单时别插队，会和写操作抢列表
+    // 每次读取发一个序号：买入 ↔ 卖出切得快时，上一次的响应回来一律丢弃，
+    // 否则「卖单的角色列表」会写进买单页（买一价也就跟着对不上了）。
+    const seq = ++tradeSeq;
+    const kind = tradeKind();
+    const me = guessedUsername();
+    tradeErr = '';
+    tradeBusy = true;
+    tradeRows = [];
+    tradeSel = Object.create(null);
+    tradeManual = Object.create(null);
+    tradeManualAmt = Object.create(null);
+    tradePlan = [];
+    tradeArmKey = '';
+    S.tradePrev = false; // 重新读取时回到列表；批量开关保持原样（用户可能还要接着选）
+    if (els.tradeLog) els.tradeLog.textContent = '';
+    setTradeStatus(`读取你的${tradeKindText()}…`);
+    renderTrades();
+    try {
+      if (!me) throw new Error('没认出你的用户名');
+      // ① 先拿「我挂过单的角色」
+      const v = await api(`chara/${kind}s/0/1/400`, { timeout: 30000 });
+      if (seq !== tradeSeq) return;
+      const items = (v && (v.Items || v.Value)) || (Array.isArray(v) ? v : []);
+      const meta = Object.create(null);
+      const cids = [];
+      items.forEach((x) => {
+        const cid = String((x && (x.CharacterId || x.Id)) || '');
+        if (!/^\d+$/.test(cid)) return;
+        /* ⚠️ chara/bids|asks 对「同一角色挂了好几笔」会返回**多条同 CharacterId 的记录**，
+           以前这里直接 push 就导致同一角色被查两次明细、每笔单子被塞两遍：
+           列表出现重复行（点一个两个一起亮），44 笔里一半是影子。
+           同一角色只留一条，至于「有几笔单」由明细接口说了算。 */
+        const old = meta[cid];
+        if (old) {
+          // 已经收过了：只补齐可能空着的名称 / 等级，别再查一遍
+          if (!old.name) old.name = x.Name || x.CharacterName || '';
+          if (!old.hasLevel && x.Level !== undefined && x.Level !== null) {
+            old.level = num(x.Level);
+            old.hasLevel = true;
+          }
+          if (!old.current) old.current = num(x.Current);
+          return;
+        }
+        cids.push(cid);
+        meta[cid] = {
+          name: x.Name || x.CharacterName || '',
+          level: num(x.Level),
+          hasLevel: x.Level !== undefined && x.Level !== null,
+          current: num(x.Current),
+        };
+      });
+      if (!cids.length) {
+        setTradeStatus(`没有${tradeKindText()}记录`);
+        return;
+      }
+      // ② 逐角色查明细（并发 4，别把站点打挂）
+      const rows = [];
+      let done = 0;
+      await mapLimit(cids, 4, async (cid) => {
+        done++;
+        setTradeStatus(`读取${tradeKindText()}明细 ${done} / ${cids.length}…`);
+        try {
+          const d = await api(`chara/user/${cid}/${encodeURIComponent(me)}/true`, { timeout: 20000 });
+          const arr = (kind === 'ask' ? d && d.Asks : d && d.Bids) || [];
+          // /true 的 Amount 是「我在这个角色的持股」——卖出方向要显示出来
+          const hold = num(d && d.Amount);
+          arr.forEach((o) => {
+            const id = num(o && o.Id);
+            if (!id) return;
+            rows.push({
+              id,
+              cid,
+              name: meta[cid] ? meta[cid].name : '',
+              level: meta[cid] ? meta[cid].level : 0,
+              hasLevel: meta[cid] ? meta[cid].hasLevel : false,
+              current: meta[cid] ? meta[cid].current : 0,
+              hold,
+              price: num(o.Price),
+              amount: num(o.Amount),
+              ice: num(o.Type) === 1,
+              begin: o.Begin || '',
+            });
+          });
+        } catch (e) {
+          // 单个角色读不到不影响整体
+        }
+      });
+      // 新挂的排前面
+      rows.sort((a, b) => String(b.begin).localeCompare(String(a.begin)));
+      /* 第二道保险：同一「角色 + 单号」只留一条。
+         列表的选中 / 改价都以这行为单位，重复行会让「点一笔亮两笔」。 */
+      const seenRow = Object.create(null);
+      const uniq = [];
+      rows.forEach((x) => {
+        const k = x.cid + ':' + x.id;
+        if (seenRow[k]) return;
+        seenRow[k] = true;
+        uniq.push(x);
+      });
+      tradeRows = uniq;
+      const need = uniq.filter((x) => !x.name).map((x) => x.cid);
+      if (need.length) {
+        loadNames(need, false, { always: true })
+          .then(() => {
+            tradeRows.forEach((x) => { if (!x.name) x.name = charaName(x.cid); });
+            renderTrades();
+          })
+          .catch(() => {});
+      }
+      setTradeStatus(
+        uniq.length
+          ? ''
+          : `没有正在挂着的${tradeKindText()}（历史挂过的角色 ${cids.length} 个）`
+      );
+    } catch (e) {
+      tradeErr = e && e.message ? e.message : String(e);
+      setTradeStatus('读取失败：' + tradeErr + '（未登录小圣杯时读不到挂单）');
+    } finally {
+      tradeBusy = false;
+      renderTrades();
+    }
+  }
+
+  /** 一行的唯一键：角色 + 单号（同一角色的多笔单子必须能分开选） */
+  const tradeKey = (x) => String(x.cid) + ':' + String(x.id);
+
+  /** 每一行的按钮：默认「修改」（点两次直接改，不进预览）；
+   *  「批量改价」和「批量撤单」都只选不操作，按钮变「选中 / 已选」 */
+  function tradeRowBtn(x) {
+    const k = tradeKey(x);
+    const on = !!tradeSel[k];
+    const pick = !!S.tradeBulk || tradeCancel; // 选人模式（改价 / 撤单共用同一套选中）
+    const armed = !pick && tradeArmKey === k;
+    const cls = pick
+      ? 'tgtk-btn tgtk-mini tgtk-tone' + (on ? ' tgtk-primary' : ' tgtk-toneoff')
+      : 'tgtk-btn tgtk-mini tgtk-tone' + (armed ? ' tgtk-danger' : ' tgtk-primary');
+    const btn = h(
+      'button',
+      { class: cls, type: 'button' },
+      pick ? (on ? '已选' : '选中') : armed ? '确认' : '修改'
+    );
+    x.armBtn = btn;
+    btn.addEventListener('click', () => {
+      if (S.tradeBulk || tradeCancel) {
+        if (tradeSel[k]) delete tradeSel[k];
+        else tradeSel[k] = true;
+        renderTrades();
+        syncTradeStat();
+        return;
+      }
+      // 单笔改价：只改这一笔，不切预览（用户明确要求「点修改就是直接改」）
+      oneTrade(x);
+    });
+    return btn;
+  }
+
+  /**
+   * 只改「修改 / 确认」按钮的文字和颜色，**不重画整表**。
+   * 重画会把用户正在输入的单价框整个换掉（焦点、光标位置全丢）。
+   */
+  function paintTradeArm() {
+    tradeRows.forEach((x) => {
+      const b = x.armBtn;
+      if (!b || S.tradeBulk || tradeCancel) return;
+      const armed = tradeArmKey === tradeKey(x);
+      b.textContent = armed ? '确认' : '修改';
+      b.classList.toggle('tgtk-danger', armed);
+      b.classList.toggle('tgtk-primary', !armed);
+    });
+  }
+
+  /** 单个条目改价：点两次「修改 / 确认」后直接撤旧单 + 挂新单，不经过预览页 */
+  function oneTrade(x) {
+    if (tradeBusy || tradeRunning) return;
+    const kind = tradeKind();
+    const raw = tradeManual[tradeKey(x)] === undefined ? x.price : num(tradeManual[tradeKey(x)]);
+    if (!(raw > 0)) {
+      setTradeStatus('先在这一行填一个有效的新价格');
+      return;
+    }
+    const price = kind === 'ask' ? askPriceOf(raw) : bidPriceOf(raw);
+    const amt = Math.max(1, Math.floor(num(tradeManualAmt[tradeKey(x)] === undefined ? x.amount : tradeManualAmt[tradeKey(x)]) || 0));
+    // 单笔只处理这一笔：别走 buildTradePlan（那会把整表都算进来）
+    const item = {
+      ...x, newPrice: price, newAmount: amt,
+      changed: Math.abs(price - x.price) > 0.001 || amt !== x.amount,
+    };
+    if (!item.changed) {
+      setTradeStatus('价格和数量都没变，不用改');
+      return;
+    }
+    // 改价 = 撤单 + 重挂，撤完就回不去 —— 单笔也走两次点击确认，
+    // 但确认状态只认这一行（换行、超时都会自动回到「修改」）。
+    const k = tradeKey(x);
+    if (tradeArmKey !== k) {
+      tradeArmKey = k;
+      clearTimeout(tradeArmTimer);
+      tradeArmTimer = setTimeout(() => { tradeArmKey = ''; paintTradeArm(); }, 6000);
+      paintTradeArm();
+      setTradeStatus(
+        `「${x.name || '#' + x.cid}」₵${fmt(x.price, x.price % 1 ? 1 : 0)}×${fmt(x.amount)} → ` +
+          `₵${fmt(price, price % 1 ? 1 : 0)}×${fmt(amt)}：再点一次「确认」就撤旧单重挂`
+      );
+      return;
+    }
+    tradeArmKey = '';
+    clearTimeout(tradeArmTimer);
+    tradePlan = [item];
+    runTradePlan();
+  }
+
+  /** 挂单列表（预览模式下换成对比表） */
+  /** 冰山 / 明单切换按钮：显示「这一笔将要挂成的类型」，点一下切换。
+   *  改价行（已挂的单）和待挂行共用；切换本身不发请求，只改这一行的目标类型，
+   *  真正生效在执行时 —— 改价是「撤单 + 按目标类型重挂」，待挂就是挂单时带不带 /true。 */
+  function iceToggleBtn(row, fallback, onChange) {
+    const base = () => (typeof fallback === 'function' ? !!fallback() : !!row.ice);
+    const on = () => (row.iceWant === undefined ? base() : !!row.iceWant);
+    const titleOf = (v) => v
+      ? '当前按冰山单挂：点一下改成明单（盘口会露出真实数量）'
+      : '当前是明单：点一下改成冰山单（盘口只露一角）';
+    const btn = h('button', {
+      class: 'tgtk-icebtn' + (on() ? ' tgtk-iceon' : ''),
+      type: 'button',
+      title: titleOf(on()),
+    }, on() ? '冰山' : '明单');
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      row.iceWant = !on();
+      btn.textContent = on() ? '冰山' : '明单';
+      btn.classList.toggle('tgtk-iceon', on());
+      btn.title = titleOf(on());
+      if (typeof onChange === 'function') onChange();
+    });
+    return btn;
+  }
+
+  /** 预览表里的角色名：列宽放不下，固定只留前 4 个字（悬停看全名），
+   *  后面跟「明 / 冰」标出执行后的类型 */
+  function prevNameCell(p) {
+    const nm = String(p.name || '#' + p.cid);
+    const iceOut = p.iceWant === undefined ? !!p.ice : !!p.iceWant;
+    return h(
+      'span',
+      { class: 'tgtk-tprevname', title: nm },
+      nm.length > 4 ? nm.slice(0, 4) : nm,
+      h('span', {
+        class: 'tgtk-previsk' + (iceOut ? ' tgtk-iceon' : ''),
+        title: iceOut ? '执行后是冰山单' : '执行后是明单',
+      }, iceOut ? '冰' : '明')
+    );
+  }
+
+  function renderTrades() {
+    if (!els || !els.tradeList) return;
+    // 批量设置行 / 预览底部条跟着状态走（模块级够不到 buildUI 里的闭包，直接改 els）
+    if (els.tradeBulkBar) {
+      // 撤单模式也用这一行挑单，只是把「新价」设置藏起来（见 .tgtk-tcancelbar）
+      els.tradeBulkBar.hidden = !((S.tradeBulk || tradeCancel) && !S.tradePrev);
+      const cancelBar = tradeCancel && !S.tradeBulk;
+      els.tradeBulkBar.classList.toggle('tgtk-tcancelbar', cancelBar);
+      const lb = els.tradeBulkBar.querySelector('.tgtk-tbulklabel');
+      if (lb) lb.textContent = cancelBar ? '撤单' : '新价';
+    }
+    if (els.tradePrevBar) els.tradePrevBar.hidden = !S.tradePrev;
+    // 预览底部那个主按钮随模式换名字（改价 / 撤单）
+    if (els.tradeRunBtn && !tradeRunArmed) {
+      els.tradeRunBtn.textContent = tradePrevKind === 'cancel' ? '确认撤单' : '确认执行';
+    }
+    const list = els.tradeList;
+    list.textContent = '';
+    if (S.tradePrev) {
+      renderTradePreviewTable(list);
+      return;
+    }
+    if (!tradeRows.length) {
+      list.appendChild(
+        h('div', { class: 'tgtk-empty' }, tradeBusy ? '读取中…' : '还没有挂单数据（点上面的「读取挂单」）')
+      );
+      if (!tradeBusy && !tradeErr) syncTradeStat();
+      return;
+    }
+    const kind = tradeKind();
+    const bulk = !!S.tradeBulk;
+    const frag = HDOC.createDocumentFragment();
+    tradeRows.forEach((x) => {
+      const k = tradeKey(x);
+      const on = !!tradeSel[k];
+      // 挂单价 / 量：预填当前值，用户直接改
+      const priceIn = h('input', {
+        type: 'number', min: '0', step: '0.5', class: 'tgtk-tprice-in',
+        value: tradeManual[tradeKey(x)] === undefined ? String(x.price) : String(tradeManual[tradeKey(x)]),
+        placeholder: '价', title: '要改成的价格（留原值就不动）',
+      });
+      priceIn.addEventListener('input', () => {
+        tradeManual[tradeKey(x)] = priceIn.value === '' ? '' : num(priceIn.value);
+        if (tradeArmKey === k) { tradeArmKey = ''; paintTradeArm(); } // 改了值就重新上膛
+      });
+      const amtIn = h('input', {
+        type: 'number', min: '1', step: '1', class: 'tgtk-tamt-in',
+        value: tradeManualAmt[tradeKey(x)] === undefined ? String(x.amount) : String(tradeManualAmt[tradeKey(x)]),
+        placeholder: '量', title: '要改成的数量（留原值就不动）',
+      });
+      amtIn.addEventListener('input', () => {
+        tradeManualAmt[tradeKey(x)] = amtIn.value === '' ? '' : num(amtIn.value);
+        if (tradeArmKey === k) { tradeArmKey = ''; paintTradeArm(); }
+      });
+      // 第三行：买一 / 卖一（只认明单）。这个节点要留着 —— 盘口是后台补的，
+      // 回来时只改这一行文字，不能整表重画（会打断正在输入的价格）
+      const depthEl = h('span', { class: 'tgtk-sub tgtk-tsub2' }, tradeDepthText(x));
+      x.depthEl = depthEl;
+      const row = h(
+        'div',
+        { class: 'tgtk-row tgtk-trow' + (bulk && on ? ' tgtk-on' : '') },
+        h(
+          'div',
+          { class: 'tgtk-main' },
+          h(
+            'span',
+            { class: 'tgtk-namerow' },
+            charaLink(x.cid, x.name || undefined),
+            iceToggleBtn(x, null, syncTradeStat)
+          ),
+          h(
+            'span',
+            { class: 'tgtk-sub' },
+            `${x.hasLevel ? 'Lv' + x.level : 'Lv?'} · 现价 ₵${fmt(x.current, x.current % 1 ? 2 : 0)}` +
+              (kind === 'ask' && x.hold ? ` · 持股 ${fmt(x.hold)}` : '')
+          ),
+          depthEl
+        ),
+        h(
+          'div',
+          { class: 'tgtk-tedit' },
+          h('div', { class: 'tgtk-tcur' }, `当前 ₵${fmt(x.price, x.price % 1 ? 1 : 0)} × ${fmt(x.amount)}`),
+          h(
+            'div',
+            { class: 'tgtk-tops' },
+            h('span', { class: 'tgtk-tunit' }, '单价'),
+            priceIn,
+            h('span', { class: 'tgtk-tunit' }, '数量'),
+            amtIn,
+            tradeRowBtn(x)
+          )
+        )
+      );
+      frag.appendChild(row);
+    });
+    list.appendChild(frag);
+    syncTradeStat();
+    fillTradeDepth(tradeRows.slice(0, 60));
+  }
+
+  /**
+   * 预览表：原价 / 原量 → 改后价 / 改后量，且**改后的价量能在这里直接再改一遍**
+   * （用户不想为了一个数字改错就退回列表重来），每行右边还有「取消」。
+   * 「原价 / 原量」后面用红字标出改动量：价格看百分比（涨跌几个点最直观），
+   * 数量看绝对值（加了几股）。
+   */
+  function deltaText(oldV, newV, asPct) {
+    const d = num(newV) - num(oldV);
+    if (!num(oldV) || Math.abs(d) < 0.001) return '';
+    if (asPct) {
+      const pct = (d / num(oldV)) * 100;
+      // 十位以上取整，小改动保留一位（+2.5% 比 +3% 有用）
+      const t = Math.abs(pct) >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10;
+      if (!t) return '';
+      return '(' + (t > 0 ? '+' : '-') + Math.abs(t) + '%)';
+    }
+    return '(' + (d > 0 ? '+' : '-') + fmt(Math.abs(d)) + ')';
+  }
+
+  function renderTradePreviewTable(list) {
+    const cancelMode = tradePrevKind === 'cancel';
+    const rows = cancelMode ? tradePlan.slice() : tradePlan.filter((p) => p.changed);
+    const head = cancelMode
+      ? h(
+          'div',
+          { class: 'tgtk-tprevhead' },
+          h('span', { class: 'tgtk-tprevname' }, '角色'),
+          h('span', { class: 'tgtk-tprevold' }, '原价'),
+          h('span', { class: 'tgtk-tprevamt' }, '原量'),
+          h('span', { class: 'tgtk-tprevsp' }),
+          h('span', { class: 'tgtk-tprevx' }, '')
+        )
+      : h(
+          'div',
+          { class: 'tgtk-tprevhead' },
+          h('span', { class: 'tgtk-tprevname' }, '角色'),
+          h('span', { class: 'tgtk-tprevold' }, '原价'),
+          h('span', { class: 'tgtk-tprevamt' }, '原量'),
+          h('span', { class: 'tgtk-tprevsp' }),
+          h('span', { class: 'tgtk-tprevcol' }, '改后单价'),
+          h('span', { class: 'tgtk-tprevcol' }, '改后数量'),
+          h('span', { class: 'tgtk-tprevx' }, '')
+        );
+    list.appendChild(head);
+    if (!rows.length) {
+      list.appendChild(
+        h('div', { class: 'tgtk-empty' },
+          cancelMode ? '没有选中要撤的单子（回列表点「选中」）' : '没有需要改价的挂单（价格和数量都没变）')
+      );
+      return;
+    }
+    const kind = tradeKind();
+    const frag = HDOC.createDocumentFragment();
+    rows.forEach((p) => {
+      const xBtn = h('button', {
+        class: 'tgtk-btn tgtk-mini tgtk-tprevx', type: 'button',
+        title: cancelMode ? '这一笔不撤了' : '这一笔不改了',
+      }, '×');
+      xBtn.addEventListener('click', () => {
+        tradePlan = tradePlan.filter((q) => q !== p);
+        renderTrades();
+        syncTradePrevStat();
+      });
+
+      if (cancelMode) {
+        frag.appendChild(
+          h(
+            'div',
+            { class: 'tgtk-row tgtk-tprevrow' },
+            prevNameCell(p),
+            h('span', { class: 'tgtk-tprevold' }, `₵${fmt(p.price, p.price % 1 ? 1 : 0)}`),
+            h('span', { class: 'tgtk-tprevamt' }, fmt(p.amount)),
+            h('span', { class: 'tgtk-tprevsp' }),
+            xBtn
+          )
+        );
+        return;
+      }
+
+      const pIn = h('input', {
+        type: 'number', min: '0', step: '0.5', class: 'tgtk-tprev-in',
+        value: String(p.newPrice), title: '改后的单价，可以在这里直接再改',
+      });
+      const aIn = h('input', {
+        type: 'number', min: '1', step: '1', class: 'tgtk-tprev-in',
+        value: String(p.newAmount), title: '改后的数量，可以在这里直接再改',
+      });
+      // 右列的「原价 / 原量 + 红字改动量」要跟着输入框一起变
+      const oldCell = h('span', { class: 'tgtk-tprevold' });
+      const amtCell = h('span', { class: 'tgtk-tprevamt' });
+      // 括号里写什么单位，跟着定价方式走：按百分比就写 %，其余（统一价 / 统一增减）写差价
+      const priceAsPct = S.tradePricing === 'pct';
+      const paintOld = () => {
+        oldCell.textContent = `₵${fmt(p.price, p.price % 1 ? 1 : 0)}`;
+        const d = deltaText(p.price, p.newPrice, priceAsPct);
+        if (d) oldCell.appendChild(h('i', { class: 'tgtk-tdelta' }, d));
+        amtCell.textContent = fmt(p.amount);
+        const d2 = deltaText(p.amount, p.newAmount, false);
+        if (d2) amtCell.appendChild(h('i', { class: 'tgtk-tdelta' }, d2));
+      };
+      paintOld();
+      pIn.addEventListener('input', () => {
+        const raw = num(pIn.value);
+        if (!(raw > 0)) return;
+        p.newPrice = kind === 'ask' ? askPriceOf(raw) : bidPriceOf(raw);
+        p.changed = Math.abs(p.newPrice - p.price) > 0.001 || p.newAmount !== p.amount;
+        paintOld();
+        syncTradePrevStat();
+      });
+      pIn.addEventListener('blur', () => {
+        // 取整后回填（买单 100.3 → 100、卖单 100.3 → 100.5），免得用户以为没生效
+        if (num(pIn.value) > 0) pIn.value = String(p.newPrice);
+      });
+      aIn.addEventListener('input', () => {
+        const v = Math.max(1, Math.floor(num(aIn.value) || 0));
+        p.newAmount = v;
+        p.changed = Math.abs(p.newPrice - p.price) > 0.001 || p.newAmount !== p.amount;
+        paintOld();
+        syncTradePrevStat();
+      });
+      frag.appendChild(
+        h(
+          'div',
+          { class: 'tgtk-row tgtk-tprevrow' },
+          prevNameCell(p),
+          oldCell,
+          amtCell,
+          h('span', { class: 'tgtk-tprevsp' }),
+          h('span', { class: 'tgtk-tprevcol' }, pIn),
+          h('span', { class: 'tgtk-tprevcol' }, aIn),
+          xBtn
+        )
+      );
+    });
+    list.appendChild(frag);
+    syncTradePrevStat();
+  }
+
+  /** 预览表的统计：几笔要改 + 合计股数（只在预览里写，主列表不写合计） */
+  function syncTradePrevStat() {
+    if (!els || !els.tradeStat || !S.tradePrev) return;
+    if (tradePrevKind === 'cancel') {
+      const rows = tradePlan;
+      if (!rows.length) {
+        els.tradeStat.textContent = '撤单清单已清空，点「返回列表」继续';
+        return;
+      }
+      els.tradeStat.textContent = `待撤 ${rows.length} 笔（撤单不可恢复，确认前再看一眼）`;
+      return;
+    }
+    const rows = tradePlan.filter((p) => p.changed);
+    if (!rows.length) {
+      els.tradeStat.textContent = '待改清单已清空，点「返回列表」继续';
+      return;
+    }
+    const total = rows.reduce((s2, p) => s2 + (p.newAmount || p.amount), 0);
+    els.tradeStat.textContent = `待改 ${rows.length} 笔 · 合计 ${fmt(total)} 股（改后的价量可以直接在上面改）`;
+  }
+
+  /**
+   * 逐角色补盘口的卖一 / 买一。
+   * ⚠️ 以前这里是**全局** 2 分钟节流：读一次买单就把时间戳写了，切到卖出时
+   *   「2 分钟内不重复拉」直接 return，卖一永远空着；切回买入又因为同一块缓存被清空，
+   *   买一也变成 --。现在改成**按角色**缓存 + 只按角色节流，切方向立刻能拿到。
+   */
+  const tradeDepthCache = Object.create(null); // cid → { at, ask1, ... }
+  const TRADE_DEPTH_TTL = 90000; // 同一只角色 90 秒内不重复拉
+  let tradeDepthBusy = false; // 防重入：本函数里会回填界面，别自己套自己
+  async function fillTradeDepth(rows) {
+    if (!rows.length || tradeDepthBusy) return;
+    tradeDepthBusy = true;
+    try {
+      const now = Date.now();
+      // 只跳过「这只角色刚拉过」的，别再一票否决整批
+      const need = rows.filter((x) => {
+        const c = tradeDepthCache[x.cid];
+        return !c || now - c.at > TRADE_DEPTH_TTL;
+      });
+      // 缓存里的先直接贴上去：切方向时不用干等一轮网络
+      rows.forEach(applyTradeDepth);
+      if (!need.length) return;
+      const seen = Object.create(null);
+
+      await mapLimit(need, 3, async (x) => {
+        if (seen[x.cid]) return; // 同一角色只发一次
+        seen[x.cid] = true;
+        try {
+          const v = await api('chara/depth/' + x.cid).catch(() => null);
+          const asks = (v && v.Asks) || [];
+          const bids = (v && v.Bids) || [];
+          // 「买一 / 卖一」只认明单：Type=1 是冰山单，盘口里只露一角，价格也不代表真实挂价。
+          // ⚠️ 必须**按价格排序后取最优**，不能拿数组第一个：接口返回的 Asks / Bids
+          // 并不保证按价格排好（用户实测桐生司 Asks 里 ₵800 排在 ₵888 前面，
+          // 结果把 800 当成卖一，而真正的卖一是 888）。
+          // 先按价格排好（接口不保证有序），**原始档位全部留着**：
+          // 不同地方要排「自己的单」不一样（买卖页知道自己的单号，挂单页要另查），
+          // 所以过滤放到每一行画的时候做。
+          // ⚠️ 方向以站点「深度信息」为准：它是整体**价格降序**排的
+          //（桐生司实测从上到下 888 / 800 / 400 / 100，香风智乃 100,000 / 99,999 / 5,200），
+          //  所以「卖一」是**最上面那一档**，不是最低价。以前按最低价排，
+          //  把 5,200 摆在卖一，玩家一眼就看出和站点对不上。
+          const askAll = asks
+            .filter((q) => q && num(q.Price) > 0 && num(q.Type) !== 1)
+            .sort((a, b) => num(b.Price) - num(a.Price)) // 卖单：价高的在前（同站点）
+            .map((q) => ({ p: num(q.Price), n: num(q.Amount) }));
+          const bidAll = bids
+            .filter((q) => q && num(q.Price) > 0 && num(q.Type) !== 1)
+            .sort((a, b) => num(b.Price) - num(a.Price)) // 买单：价高的在前
+            .map((q) => ({ p: num(q.Price), n: num(q.Amount) }));
+          const askTop = askAll.slice(0, 3);
+          const bidTop = bidAll.slice(0, 3);
+          const a0 = askTop[0];
+          const b0 = bidTop[0];
+          tradeDepthCache[x.cid] = {
+            at: Date.now(),
+            askAll,
+            bidAll,
+            ask1: a0 ? a0.p : 0,
+            ask1Amount: a0 ? a0.n : 0,
+            bid1: b0 ? b0.p : 0,
+            bid1Amount: b0 ? b0.n : 0,
+            askTop,
+            bidTop,
+          };
+        } catch (e) {
+          // 读不到就记一笔空值，但别缓存太久：下次（切方向 / 重新读挂单）要能重试
+          tradeDepthCache[x.cid] = {
+            at: Date.now(), ask1: 0, ask1Amount: 0, bid1: 0, bid1Amount: 0, askTop: [], bidTop: [],
+          };
+        }
+      });
+      rows.forEach(applyTradeDepth);
+    } finally {
+      tradeDepthBusy = false;
+    }
+  }
+
+  /** 买一 / 卖一那一行的文字（只显示当前方向的那个，另一个在 title 里） */
+  function tradeDepthText(x) {
+    const isAsk = tradeKind() === 'ask';
+    const p = isAsk ? x.ask1 : x.bid1;
+    const n = isAsk ? x.ask1Amount : x.bid1Amount;
+    if (!p) return isAsk ? '卖一 --' : '买一 --';
+    return `${isAsk ? '卖一' : '买一'} ₵${fmt(p, p % 1 ? 1 : 0)} · 数量 ${fmt(n)}`;
+  }
+
+  /**
+   * 把盘口缓存贴到一行上，并**只改那一行的小字**（不整表重画）。
+   * 整表重画会让正在输入的单价框丢焦点 —— 盘口是后台慢慢回来的，不能打断打字。
+   */
+  function applyTradeDepth(x) {
+    const cached = tradeDepthCache[x.cid];
+    if (!cached) return;
+    const d = cached;
+    const changed =
+      x.ask1 !== d.ask1 || x.ask1Amount !== d.ask1Amount ||
+      x.bid1 !== d.bid1 || x.bid1Amount !== d.bid1Amount ||
+      x.askTop !== d.askTop || x.bidTop !== d.bidTop;
+    x.ask1 = d.ask1;
+    x.ask1Amount = d.ask1Amount;
+    x.bid1 = d.bid1;
+    x.askTop = d.askTop || [];
+    x.bidTop = d.bidTop || [];
+    x.bid1Amount = d.bid1Amount;
+    if (changed && x.depthPaint) {
+      x.depthPaint(x); // 挂单页：两行三档，整块重画
+    } else if (changed && x.depthEl) {
+      // 买卖列表只显示当前方向那一档
+      x.depthEl.textContent = x.depthText ? x.depthText(x) : tradeDepthText(x);
+      x.depthEl.title = `买一 ₵${fmt(d.bid1, d.bid1 % 1 ? 1 : 0)} × ${fmt(d.bid1Amount)} · 卖一 ₵${fmt(d.ask1, d.ask1 % 1 ? 1 : 0)} × ${fmt(d.ask1Amount)}`;
+    }
+  }
+
+  function syncTradeStat() {
+    if (!els || !els.tradeStat || S.tradePrev) return;
+    const n = Object.keys(tradeSel).length;
+    // 合计股数只在「批量改价 / 批量撤单」时才有意义（要挑一批一起动），单笔列表不写
+    const pickCount = S.tradeBulk || tradeCancel ? ` · 已选 ${n} 笔` : '';
+    if (!tradeRows.length) {
+      els.tradeStat.textContent = `点「读取挂单」加载你的${tradeKindText()}`;
+      return;
+    }
+    const head = tradeCancel ? '待撤' : '我的';
+    els.tradeStat.textContent =
+      (tradeCancel ? `批量撤单：点「选中」挑单 · 已选 ${n} 笔` : `${head}${tradeKindText()} ${tradeRows.length} 笔`) +
+      (tradeCancel ? '' : pickCount);
+  }
+
+  /**
+   * 算改价清单。
+   *   批量模式：只处理「已选」的那几笔。
+   *             **手动值优先级最高**：这一行输入框填了就一律以它为准，
+   *             统一价 / 统一增减 / 百分比只作用在「没手动填过」的行上。
+   *             例：原价 33 → 手动改成 30 → 按百分比 +100% → 30×2 = 60；
+   *                 手动 100 + 统一价 200 → 用 100（手动赢）。
+   *   普通模式：所有行都参与，价格 = 每行输入框的值（没动过就是原价，自动跳过）
+   */
+  function buildTradePlan() {
+    const kind = tradeKind();
+    const bulk = !!S.tradeBulk;
+    const rows = bulk ? tradeRows.filter((x) => tradeSel[tradeKey(x)]) : tradeRows;
+    if (bulk && !rows.length) {
+      setTradeStatus('批量改价：先点每行的「选中」，或用上面的「全选」');
+      return null;
+    }
+    // 统一价只在「还有没手动填的行」时才是必填：全都手填了就不用管它
+    const allManual = rows.every((x) => tradeManual[tradeKey(x)] !== undefined);
+    if (bulk && S.tradePricing === 'same' && !allManual && !(num(S.tradePrice) > 0)) {
+      setTradeStatus('请填一个统一的新价格');
+      return null;
+    }
+    if (bulk && S.tradePricing === 'adjust' && !num(S.tradeAdjust)) {
+      setTradeStatus('请填要增减的差价（例如 100 表示每笔 +100，-100 表示每笔 -100）');
+      return null;
+    }
+    if (bulk && S.tradePricing === 'pct' && !num(S.tradePct)) {
+      setTradeStatus('请填要调整的百分比（例如 -10 表示降 10%）');
+      return null;
+    }
+    // 「手动修改」不校验批量输入：批量那三个框一律不参与，只看每行自己填的价 / 量
+    const out = [];
+    for (const x of rows) {
+      const k = tradeKey(x);
+      const manual = tradeManual[k] === undefined ? null : num(tradeManual[k]);
+      // 手动输入框里的值就是基准：批量调整在它之上算，不是从原价重新算
+      const basePrice = manual !== null ? manual : x.price;
+      const rawAmt = tradeManualAmt[k] === undefined ? x.amount : num(tradeManualAmt[k]);
+      let raw = basePrice;
+      if (bulk && S.tradePricing === 'same') {
+        // 手动优先：这一行自己填了就用手动值，统一价只补没填的那几笔
+        raw = manual !== null ? manual : num(S.tradePrice);
+      } else if (bulk && S.tradePricing === 'adjust') {
+        raw = basePrice + num(S.tradeAdjust);
+      } else if (bulk && S.tradePricing === 'pct') {
+        raw = basePrice * (1 + num(S.tradePct) / 100);
+      }
+      // manual：raw 就是 basePrice（手动值 / 原价），这里不用再算
+      if (!(raw > 0)) {
+        setTradeStatus(`「${x.name || '#' + x.cid}」的价格是空的`);
+        return null;
+      }
+      const price = kind === 'ask' ? askPriceOf(raw) : bidPriceOf(raw);
+      if (!(price > 0)) {
+        setTradeStatus('新价格算出来是 0，检查一下输入');
+        return null;
+      }
+      const amount = Math.max(1, Math.floor(num(rawAmt) || 0));
+      // 价量没变、只改了「冰山 / 明单」也要执行：目标类型和原类型不同 = 撤单重挂一次
+      const iceWant = x.iceWant === undefined ? !!x.ice : !!x.iceWant;
+      out.push({
+        ...x,
+        newPrice: price,
+        newAmount: amount,
+        iceWant,
+        changed:
+          Math.abs(price - x.price) > 0.001 || amount !== x.amount || iceWant !== !!x.ice,
+      });
+    }
+    return out;
+  }
+
+  /** 点「预览」：批量改价 / 单笔改价 → 改价清单；批量撤单 → 撤单清单 */
+  function showTradePreview() {
+    if (tradeBusy) return;
+    if (tradeCancel) return showTradeCancelPreview();
+    const plan = buildTradePlan();
+    if (plan === null) return;
+    tradePlan = plan;
+    tradePrevKind = 'price';
+    S.tradePrev = true;
+    renderTrades();
+    const n = plan.filter((p) => p.changed).length;
+    setTradeStatus(
+      n ? `预览：${n} 笔会改（点「确认执行」开始）` : '价格和数量都没变，不用执行'
+    );
+  }
+
+  /** 批量撤单的预览：只列「选中」的那几笔，价量照原样显示 */
+  function showTradeCancelPreview() {
+    const rows = tradeRows.filter((x) => tradeSel[tradeKey(x)]);
+    if (!rows.length) {
+      setTradeStatus('批量撤单：先点每行的「选中」，或用上面的「全选」');
+      return;
+    }
+    const noOrder = rows.filter((x) => !x.id);
+    if (noOrder.length) {
+      setTradeStatus(`这 ${noOrder.length} 笔没有单号，撤不了（接口没给单号就不能赌）`);
+      return;
+    }
+    tradePlan = rows.map((x) => ({ ...x, newPrice: x.price, newAmount: x.amount, changed: true }));
+    tradePrevKind = 'cancel';
+    S.tradePrev = true;
+    renderTrades();
+    setTradeStatus(`预览撤单：${tradePlan.length} 笔（撤了就没了，确认前再看一眼）`);
+  }
+
+  /** 批量撤单：逐笔 POST chara/{kind}/cancel/{单号}，只撤不挂 */
+  async function runTradeCancel() {
+    if (tradeRunning) return;
+    const todo = tradePlan.slice();
+    if (!todo.length) {
+      setTradeStatus('没有要撤的单子');
+      return;
+    }
+    if (todo.some((p) => !p.id)) {
+      setTradeStatus('这批数据里有单号缺失的，整批拒绝执行（撤错单比不撤更麻烦）');
+      return;
+    }
+    const kind = tradeKind();
+    tradeRunning = true;
+    tradeBusy = true;
+    setButtonsDisabled(true);
+    if (els.tradeLog) els.tradeLog.textContent = '';
+    let ok = 0;
+    let fail = 0;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const p = todo[i];
+        setTradeStatus(`撤单 ${i + 1} / ${todo.length}：${p.name || '#' + p.cid}`);
+        try {
+          // 非幂等：只有 429（确定没执行）才重试，别的错误一律当失败，避免重复撤单
+          await postTrade(`chara/${kind}/cancel/${p.id}`);
+          ok++;
+          pushTradeLog(
+            `✓ ${p.name || '#' + p.cid}  撤掉 ₵${fmt(p.price, p.price % 1 ? 1 : 0)} × ${fmt(p.amount)}`
+          );
+        } catch (e) {
+          fail++;
+          const msg = e && e.message ? e.message : String(e);
+          pushTradeLog(`✗ ${p.name || '#' + p.cid} 撤单失败（${msg}）→ 这单应该还在`);
+        }
+        await sleep(320);
+      }
+    } finally {
+      tradeRunning = false;
+      tradeBusy = false;
+      setButtonsDisabled(false);
+      tradePlan = [];
+      tradePrevKind = '';
+      S.tradePrev = false;
+      tradeCancel = false; // 撤完退出撤单模式
+      Object.keys(tradeRowsCache).forEach((k) => { delete tradeRowsCache[k]; });
+      tradeSel = Object.create(null);
+      tradeRunArmed = false;
+      clearTimeout(tradeRunTimer);
+      syncTradePanel();
+      renderTrades();
+      if (ok) await loadTrades();
+      setTradeStatus(`撤单完成：成功 ${ok} 笔` + (fail ? ` · 失败 ${fail} 笔` : ''));
+    }
+  }
+
+  function pushTradeLog(text) {
+    if (!els || !els.tradeLog) return;
+    els.tradeLog.appendChild(h('div', { class: 'tgtk-log' }, text));
+  }
+
+  /* ------------------------------ 挂单（雏形） ------------------------------ */
+
+  function setOrderStatus(msg) {
+    if (els && els.orderStat) els.orderStat.textContent = msg;
+  }
+
+  function pushOrderLog(text) {
+    if (!els || !els.orderLog) return;
+    els.orderLog.appendChild(h('div', { class: 'tgtk-log' }, text));
+  }
+
+  /** 把输入的价按站点规则取整（买向下、卖向上） */
+  const orderPriceOf = (raw) =>
+    (tradeKind() === 'ask' ? askPriceOf(num(raw)) : bidPriceOf(num(raw)));
+
+  function syncOrderStat() {
+    if (!els || !els.orderStat) return;
+    const n = orderRows.length;
+    if (!n) {
+      els.orderStat.textContent = '待挂 0 笔';
+      return;
+    }
+    const ready = orderRows.filter((r) => num(r.price) > 0 && Math.floor(num(r.amount)) > 0);
+    const total = ready.reduce((s2, r) => s2 + num(r.price) * Math.floor(num(r.amount)), 0);
+    const isAsk = tradeKind() === 'ask';
+    els.orderStat.textContent =
+      `待挂 ${n} 笔 · 可挂 ${ready.length} 笔` +
+      (total ? ` · 预计${isAsk ? '收回' : '花'} ₵${fmt(Math.round(total))}` : '');
+  }
+
+  /** 挂单行第一段小字：等级 · 现价 · 持股 */
+  function orderSubText(r) {
+    const parts = [(r.level > 0 ? 'Lv' + r.level : 'Lv?')];
+    if (r.current > 0) parts.push(`现价 ₵${fmt(r.current, r.current % 1 ? 2 : 0)}`);
+    parts.push(r.hold > 0 ? `持股 ${fmt(r.hold)}` : '持股 --');
+    return parts.join(' · ');
+  }
+
+  /** 一行三档：每档一格（等分三列），没有的档显示 --，三列永远对齐 */
+  function depthRow(top, side, cls) {
+    const words = ['一', '二', '三'];
+    const row = h('div', { class: 'tgtk-odl ' + cls });
+    for (let i = 0; i < 3; i++) {
+      const q = top && top[i];
+      const has = q && q.p;
+      row.appendChild(
+        h(
+          'span',
+          { class: 'tgtk-ocell' },
+          h('i', null, side + words[i]),
+          h('b', null, has ? '₵' + fmt(q.p, q.p % 1 ? 1 : 0) : '--'),
+          has ? h('em', null, '× ' + fmt(q.n)) : null
+        )
+      );
+    }
+    return row;
+  }
+
+  /** 挂单行的盘口块：第一行买一/二/三，第二行卖一/二/三 */
+  function paintOrderDepth(r) {
+    if (!r.depthBox) return;
+    r.depthBox.textContent = '';
+    r.depthBox.appendChild(depthRow(r.bidTop, '买', 'tgtk-odb'));
+    r.depthBox.appendChild(depthRow(r.askTop, '卖', 'tgtk-oda'));
+  }
+
+  /** 补盘口（复用买卖页按角色缓存的 chara/depth）和持股 */
+  function fillOrderDepthHold() {
+    if (!orderRows.length) return;
+    fillTradeDepth(orderRows); // 内部会贴缓存 + 只拉没缓存的
+    const me = guessedUsername();
+    if (!me) return;
+    orderRows.forEach((r) => {
+      if (r.holdBusy) return;
+      r.holdBusy = true;
+      // /true 一次拿到「我在这个角色上的全部挂单明细」：既能取持股（Total），
+      // 也能拿到我自己挂的价 —— 站点 chara/depth 会把我的单塞进 Asks，
+      // 不排掉的话「卖一」会显示成我自己那档（买不到）。
+      api(`chara/user/${r.cid}/${encodeURIComponent(me)}/true`, { timeout: 20000 })
+        .then((d) => {
+          r.hold = num(d && (d.Total !== undefined ? d.Total : d.Amount));
+          if (r.subEl) r.subEl.textContent = orderSubText(r);
+        })
+        .catch(() => {
+          // 读不到就沿用 holdOf 的缓存值，别让整行空着
+          return holdOf(r.cid, me)
+            .then((n) => {
+              r.hold = n;
+              if (r.subEl) r.subEl.textContent = orderSubText(r);
+            })
+            .catch(() => {});
+        })
+        .then(() => { r.holdBusy = false; });
+    });
+  }
+
+  function renderOrderRows() {
+    if (!els || !els.orderList) return;
+    const list = els.orderList;
+    list.textContent = '';
+    if (!orderRows.length) {
+      list.appendChild(h('div', { class: 'tgtk-empty' }, '还没有角色：上面粘角色 ID → 点「添加」'));
+      syncOrderStat();
+      return;
+    }
+    const frag = HDOC.createDocumentFragment();
+    orderRows.forEach((r) => {
+      const pIn = h('input', {
+        type: 'number', min: '0', step: '0.5', class: 'tgtk-oprice',
+        value: r.price === '' ? '' : String(r.price), placeholder: '价',
+      });
+      pIn.addEventListener('input', () => {
+        r.price = pIn.value === '' ? '' : num(pIn.value);
+        syncOrderStat();
+      });
+      const aIn = h('input', {
+        type: 'number', min: '1', step: '1', class: 'tgtk-oamt',
+        value: r.amount === '' ? '' : String(r.amount), placeholder: '量',
+      });
+      aIn.addEventListener('input', () => {
+        r.amount = aIn.value === '' ? '' : num(aIn.value);
+        syncOrderStat();
+      });
+      const del = h('button', {
+        class: 'tgtk-btn tgtk-mini tgtk-ox', type: 'button', title: '从待挂列表去掉（已挂出去的单不受影响）',
+      }, '×');
+      del.addEventListener('click', () => {
+        orderRows = orderRows.filter((q) => q !== r);
+        renderOrderRows();
+      });
+      const subEl = h('span', { class: 'tgtk-sub' }, orderSubText(r));
+      r.subEl = subEl;
+      const depthBox = h('div', { class: 'tgtk-sub tgtkop' });
+      r.depthBox = depthBox;
+      r.depthPaint = paintOrderDepth;
+      paintOrderDepth(r); // 先用缓存 / 空档画一遍，网络回来的再覆盖
+      frag.appendChild(
+        h(
+          'div',
+          { class: 'tgtk-row tgtk-orow tgtk-ocol' },
+          // 上半：名字 / 等级·现价·持股  +  价 / 量 / ×
+          h(
+            'div',
+            { class: 'tgtk-ohead' },
+            h(
+              'div',
+              { class: 'tgtk-main' },
+              h(
+                'span',
+                { class: 'tgtk-namerow' },
+                charaLink(r.cid, r.name || undefined),
+                // 单行覆盖：默认跟「冰山单」总勾选走，点一下只改这一行
+                iceToggleBtn(r, () => S.orderIce, syncOrderStat)
+              ),
+              subEl
+            ),
+            h('div', { class: 'tgtk-tops' }, pIn, aIn, del)
+          ),
+          // 下半：盘口整宽两行（不再被右边的输入框挤压）
+          depthBox
+        )
+      );
+    });
+    list.appendChild(frag);
+    syncOrderStat();
+    fillOrderDepthHold();
+  }
+
+  /**
+   * 粘一批角色 ID → 查名字 / 等级 / 现价 → 进待挂列表。
+   * 雏形只认数字 ID（名字搜索要另一个接口，先不做）。
+   */
+  async function addOrderIds(text) {
+    if (orderBusy) return;
+    const ids = String(text || '').split(/[^0-9]+/).filter((x) => x && x.length <= 8);
+    if (!ids.length) {
+      setOrderStatus('先粘几个角色 ID（数字），多个用逗号 / 空格 / 换行分隔');
+      return;
+    }
+    const have = Object.create(null);
+    orderRows.forEach((r) => { have[String(r.cid)] = 1; });
+    const uniq = [];
+    ids.forEach((id) => {
+      if (have[id] || uniq.indexOf(id) >= 0) return;
+      uniq.push(id);
+    });
+    if (!uniq.length) {
+      setOrderStatus('这些角色都已经在待挂列表里了');
+      return;
+    }
+    orderBusy = true;
+    const seq = ++orderSeq;
+    setOrderStatus(`正在查 ${uniq.length} 个角色…`);
+    try {
+      const arr = await api('chara/list', {
+        method: 'POST', body: JSON.stringify(uniq.slice(0, 100).map(Number)),
+      });
+      if (seq !== orderSeq) return;
+      const map = Object.create(null);
+      (Array.isArray(arr) ? arr : []).forEach((c) => {
+        if (!c) return;
+        const id = String(c.Id != null ? c.Id : c.id != null ? c.id : '');
+        if (id) map[id] = c;
+      });
+      let added = 0;
+      let missing = 0;
+      uniq.forEach((id) => {
+        const c = map[id];
+        if (!c) { missing++; return; }
+        if (c.Name) nameCache[id] = String(c.Name);
+        orderRows.push({
+          cid: id,
+          name: c.Name ? String(c.Name) : (charaName(id) || ''),
+          level: num(c.Level),
+          current: num(c.Current),
+          price: '',
+          amount: '',
+          hold: 0,
+        });
+        added++;
+      });
+      renderOrderRows();
+      setOrderStatus(
+        `加入 ${added} 个角色` + (missing ? ` · ${missing} 个查不到（ID 不对或还没上市）` : '') +
+          (added ? '；填好价 / 量再点「批量挂单」' : '')
+      );
+    } catch (e) {
+      setOrderStatus('查询失败：' + (e && e.message ? e.message : e));
+    } finally {
+      orderBusy = false;
+    }
+  }
+
+  /** 批量挂单：逐笔 POST chara/{bid|ask}/{cid}/{price}/{amount}，只挂不撤 */
+  async function runOrderPlan() {
+    if (orderBusy) return;
+    const dir = tradeKind();
+    const todo = orderRows.filter((r) => num(r.price) > 0 && Math.floor(num(r.amount)) > 0);
+    if (!todo.length) {
+      setOrderStatus('没有可挂的单：单价和数量都要填');
+      return;
+    }
+    orderBusy = true;
+    setButtonsDisabled(true);
+    if (els.orderLog) els.orderLog.textContent = '';
+    let ok = 0;
+    let fail = 0;
+    const done = [];
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const r = todo[i];
+        const price = orderPriceOf(r.price);
+        const amount = Math.max(1, Math.floor(num(r.amount)));
+        setOrderStatus(`挂单 ${i + 1} / ${todo.length}：${r.name || '#' + r.cid}`);
+        try {
+          // 逐行类型优先（待挂行可以单独点「冰山 / 明单」），没点过就跟总勾选
+          const iceOut = r.iceWant === undefined ? !!S.orderIce : !!r.iceWant;
+          await postTrade(`chara/${dir}/${r.cid}/${price}/${amount}` + (iceOut ? '/true' : ''));
+          ok++;
+          done.push(r);
+          pushOrderLog(
+            `✓ ${r.name || '#' + r.cid}  ₵${fmt(price, price % 1 ? 1 : 0)} × ${fmt(amount)}` +
+              (iceOut ? ' · 冰山' : '')
+          );
+        } catch (e) {
+          fail++;
+          pushOrderLog(`✗ ${r.name || '#' + r.cid} 挂单失败（${e && e.message ? e.message : e}）`);
+        }
+        await sleep(320); // 连着打太快容易被限流
+      }
+    } finally {
+      orderBusy = false;
+      setButtonsDisabled(false);
+      // 挂成功的从待挂列表移走，失败的留着改价重试
+      orderRows = orderRows.filter((r) => done.indexOf(r) < 0);
+      renderOrderRows();
+      // 挂过单了，买卖列表的缓存作废
+      Object.keys(tradeRowsCache).forEach((k) => { delete tradeRowsCache[k]; });
+      setOrderStatus(`挂单完成：成功 ${ok} 笔` + (fail ? ` · 失败 ${fail} 笔（留在列表里，改完可以再点一次）` : ''));
+    }
+  }
+
+  async function runTradePlan() {
+    if (tradeRunning) return;
+    const todo = tradePlan.filter((p) => p.changed);
+    if (!todo.length) {
+      setTradeStatus('没有需要改价的挂单');
+      return;
+    }
+    // 撤单必须带「单号」。chara/bids|asks 只给角色维度的数据、没有单号，
+    // 绝不能用角色 ID 去撤（会撤错单）—— 拿不到单号就直接拒绝，别赌。
+    const noOrder = todo.filter((p) => !p.id);
+    if (noOrder.length) {
+      setTradeStatus(
+        `这批数据里没有单号（${noOrder.length} 笔），不能撤单重挂。` +
+          '小圣杯的「我的买单 / 卖单」接口只返回角色维度，没给单条挂单的单号 —— 需要先确认接口'
+      );
+      return;
+    }
+    const kind = tradeKind();
+    tradeRunning = true;
+    tradeBusy = true;
+    setButtonsDisabled(true);
+    if (els.tradeLog) els.tradeLog.textContent = '';
+    let ok = 0;
+    let fail = 0;
+    const lost = [];
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const p = todo[i];
+        setTradeStatus(`改价 ${i + 1} / ${todo.length}：${p.name || '#' + p.cid}`);
+        let canceled = false;
+        try {
+          // 非幂等：只有 429（确定没执行）才重试，别的错误一律当失败，避免重复撤单 / 重复挂单
+          await postTrade(`chara/${kind}/cancel/${p.id}`);
+          canceled = true;
+          // 冰山单重挂时必须补第 4 段 /true：站点 `chara/{bid|ask}/{角色}/{价}/{量}/true` 才是冰山。
+          // 重挂用**目标类型**（iceWant）：没点过时它等于原类型，点过就是玩家要的那一个
+          const iceOut = p.iceWant === undefined ? !!p.ice : !!p.iceWant;
+          await postTrade(
+            `chara/${kind}/${p.cid}/${p.newPrice}/${p.newAmount || p.amount}` + (iceOut ? '/true' : '')
+          );
+          ok++;
+          pushTradeLog(
+            `✓ ${p.name || '#' + p.cid}  ₵${fmt(p.price, p.price % 1 ? 1 : 0)} → ₵${fmt(p.newPrice, p.newPrice % 1 ? 1 : 0)}` +
+              (p.newAmount && p.newAmount !== p.amount ? ` · ${fmt(p.amount)} → ${fmt(p.newAmount)} 股` : '') +
+              ((p.iceWant === undefined ? !!p.ice : !!p.iceWant) !== !!p.ice
+                ? ` · 改为${p.iceWant ? '冰山' : '明单'}`
+                : '')
+          );
+        } catch (e) {
+          fail++;
+          const msg = e && e.message ? e.message : String(e);
+          if (canceled) lost.push(p);
+          pushTradeLog(
+            canceled
+              ? `✗ ${p.name || '#' + p.cid} 旧单已撤、新单没挂上（${msg}）→ 这一笔现在没在场上，需要手动重挂`
+              : `✗ ${p.name || '#' + p.cid} 撤单失败（${msg}）→ 旧单还在，不用管`
+          );
+        }
+        await sleep(320); // 连着打太快容易被限流
+      }
+    } finally {
+      // 先解锁再重读：loadTrades 自己会检查 tradeRunning，锁着调用会被直接挡掉
+      tradeRunning = false;
+      tradeBusy = false;
+      setButtonsDisabled(false);
+      tradePlan = [];
+      tradePrevKind = '';
+      S.tradePrev = false; // 执行完回到列表
+      // 写操作之后两边的列表都过期了，别再让切方向时复用
+      Object.keys(tradeRowsCache).forEach((k) => { delete tradeRowsCache[k]; });
+      tradeRunArmed = false;
+      clearTimeout(tradeRunTimer);
+      tradeSel = Object.create(null);
+      tradeManual = Object.create(null);
+      tradeManualAmt = Object.create(null);
+      tradeArmKey = '';
+      renderTrades();
+      if (ok) await loadTrades(); // 撤完 / 挂完直接重读最准
+      // 收尾文案放最后写：loadTrades 结束时会把状态清空，会被盖掉
+      setTradeStatus(
+        `改价完成：成功 ${ok} 笔` +
+          (fail ? ` · 失败 ${fail} 笔${lost.length ? `（其中 ${lost.length} 笔旧单已撤，需手动重挂）` : ''}` : '')
+      );
+    }
   }
 
   /* ------------------------------ 收藏 ------------------------------ */
@@ -4578,31 +6748,131 @@
     return list.length;
   }
 
-  /** 收藏页批量刷新：基础信息 + 我的持股 + 英灵殿 */
-  async function refreshFavs() {
-    if (busy) return;
+  /* ---- 收藏详情缓存：刷新页面后先拿上次的数据画，别整页都是「--」 ---- */
+  const LS_FAVROWS = 'tgtk:favrows:v1';
+  const FAVROWS_TTL = 10 * 60 * 1000; // 超过 10 分钟就在打开收藏页时自动刷新
+  let favRowsAutoBusy = false;
+
+  function favRowsSave() {
+    if (!favRows.length) return;
+    try {
+      localStorage.setItem(
+        LS_FAVROWS,
+        JSON.stringify({
+          at: Date.now(),
+          rows: favRows.map((r) => ({
+            id: r.id, name: r.name, level: r.level, zero: r.zero, current: r.current,
+            total: r.total, sacrifices: r.sacrifices, fixed: r.fixed, fixedMax: r.fixedMax,
+            mine: r.mine, valhalla: r.valhalla,
+          })),
+        })
+      );
+      favRowsAt = Date.now();
+    } catch (e) {}
+  }
+
+  /** 读回上次的详情。返回 true = 有了（可以立刻画出来）。 */
+  function favRowsRestore() {
+    if (favRows.length) return true;
+    try {
+      const o = JSON.parse(localStorage.getItem(LS_FAVROWS) || 'null');
+      if (!o || !Array.isArray(o.rows) || !o.rows.length) return false;
+      // 收藏已经删掉的角色不要画出来
+      const alive = new Set(favs.map((f) => String(f.id)));
+      favRows = o.rows.filter((r) => r && alive.has(String(r.id)));
+      favRowsAt = num(o.at);
+      return favRows.length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 收藏页每次打开：先用缓存画（秒出），缓存没有或太旧再自动刷新一次 */
+  function favAutoLoad() {
+    const had = favRowsRestore();
+    // 无论有没有缓存都先画一遍：没有缓存时至少把收藏的角色名列出来，别留一片空白
+    renderFavs();
+    setFavStatus(favCountText() + (had ? ' · 显示上次读取的数据，正在更新…' : ''));
+    const stale = !favRows.length || !favRowsAt || Date.now() - favRowsAt > FAVROWS_TTL;
+    if (!stale || favRowsAutoBusy || busy) return;
+    favRowsAutoBusy = true;
+    refreshFavs({ quiet: true })
+      .catch(() => {})
+      .then(() => {
+        favRowsAutoBusy = false;
+      });
+  }
+
+  /* 「我在这批角色上的塔」：收藏页以前是**每个收藏一个请求**（?keyword=ID），
+     收藏 200 个就 200 个请求。站点支持 `characterIds` 批量过滤
+     （源码 getUserTemples(username, page, size, keyword, characterIds)），
+     这里按 50 个一批。万一服务端不认这个过滤（返回里出现没请求过的角色），
+     就退回逐个 keyword 查询 —— 宁可慢，也不能把「已建塔」显示成空。 */
+  async function favTempleMap(ids, me) {
+    const out = new Map();
+    if (!me || !ids.length) return out;
+    const want = ids.map(String);
+    for (let i = 0; i < want.length; i += 50) {
+      const chunk = want.slice(i, i + 50);
+      let items = null;
+      try {
+        const v = await api(
+          `chara/user/temple/${encodeURIComponent(me)}/1/100?characterIds=${chunk.join(',')}`
+        );
+        items = (v && (v.Items || v.items)) || null;
+        // 过滤没生效时，返回的是「我的全部塔」第一页：里面会出现没请求过的角色
+        if (items && items.some((x) => !chunk.includes(String(x && x.CharacterId)))) items = null;
+      } catch (e) { items = null; }
+      if (items) {
+        items.forEach((x) => { if (x) out.set(String(x.CharacterId), x); });
+        continue;
+      }
+      for (const id of chunk) {
+        try {
+          const v = await api(`chara/user/temple/${encodeURIComponent(me)}/1/100?keyword=${id}`);
+          const one = ((v && (v.Items || v.items)) || []).find((x) => String(x.CharacterId) === id) || null;
+          out.set(id, one);
+        } catch (e) {}
+      }
+    }
+    return out;
+  }
+
+  /** 收藏页批量刷新：基础信息 + 我的持股 + 英灵殿
+   *  quiet = true 时用于「打开收藏页自动更新」：不清空列表、不锁按钮、不抢全局 busy，
+   *  新数据逐行并进已有列表，用户看着不会闪一下白屏。 */
+  async function refreshFavs(opts) {
+    const quiet = !!(opts && opts.quiet);
+    if (busy && !quiet) return;
 
     if (!favs.length) {
       favRows = [];
+      favRowsSave();
       els.favList.textContent = '';
       setFavStatus('还没有收藏。打开角色页后点上面的「★ 收藏当前角色」');
       syncFavPick();
       return;
     }
 
-    busy = true;
-    setButtonsDisabled(true);
-    favRows = [];
-    els.favList.textContent = '';
+    if (!quiet) {
+      busy = true;
+      setButtonsDisabled(true);
+      favRows = [];
+      els.favList.textContent = '';
+    } else {
+      favRowsAutoBusy = true;
+    }
 
     const me = guessedUsername();
+    // 旧数据先按 id 建索引：静默刷新时用它兜住「还没轮到的那些行」
+    const oldById = new Map(favRows.map((r) => [String(r.id), r]));
     try {
       // 1. 批量拿角色基础信息（含固定资产上限 Sacrifices、总股本、现价）
       // 同一角色可能在多个夹里，接口只查一次
       const ids = Array.from(new Set(favs.map((f) => f.id)));
       const info = Object.create(null);
       for (let i = 0; i < ids.length; i += 50) {
-        if (!busy) break;
+        if (!busy && !quiet) break;
         setFavStatus(`读取角色信息 ${Math.min(i + 50, ids.length)} / ${ids.length}…`);
         try {
           const arr = await api('chara/list', {
@@ -4619,20 +6889,19 @@
         await sleep(120);
       }
 
-      // 2. 补「我的持股」与「英灵殿数量」（并发 3，收藏多时不至于太慢）
+      // 2. 先一次性拿「我在这批角色上的塔」（批量），再逐角色补持股 / 英灵殿
+      setFavStatus(`读取我的塔 ${ids.length} 个…`);
+      const templeMap = await favTempleMap(ids, me);
       const rows = new Array(ids.length);
       let done = 0;
       await mapLimit(ids, 3, async (id, i) => {
-        if (!busy) return;
+        if (!busy && !quiet) return;
         const c = info[id] || {};
-        const [mine, valhalla, temple] = await Promise.all([
+        const [mine, valhalla] = await Promise.all([
           me ? api(`chara/user/${id}/${encodeURIComponent(me)}/false`).catch(() => null) : Promise.resolve(null),
           api(`chara/user/${id}/${VALHALLA_USER}/false`).catch(() => null),
-          me
-            ? api(`chara/user/temple/${encodeURIComponent(me)}/1/100?keyword=${id}`).catch(() => null)
-            : Promise.resolve(null),
         ]);
-        const own = temple ? ((temple.Items || []).find((x) => String(x.CharacterId) === String(id)) || null) : null;
+        const own = templeMap.get(String(id)) || null;
 
         const meta = favs.find((f) => f.id === id) || {};
         rows[i] = {
@@ -4640,21 +6909,31 @@
           at: meta.at || 0,
           name: c.Name || meta.name || nameCache[id] || '',
           level: num(c.Level),
+          zero: num(c.ZeroCount),
           current: num(c.Current),
           total: num(c.Total),
           sacrifices: num(c.Sacrifices),
           fixed: own ? num(own.Assets) : null,
           fixedMax: own ? num(own.Sacrifices) : null,
           mine: mine ? num(mine.Amount) : null,
-          valhalla: valhalla ? num(valhalla.Amount) : null,
+          // 英灵殿显示总持股（Total 含挂单卖出中），和角色页 / 查询页一个口径
+          valhalla: valhalla ? num(valhalla.Total ?? valhalla.Amount) : null,
         };
         done++;
-        favRows = rows.filter(Boolean);
+        if (quiet) {
+          // 静默模式：只替换这一行，其余行沿用旧数据（列表始终是完整的）
+          const idx = favRows.findIndex((x) => String(x.id) === String(id));
+          if (idx >= 0) favRows[idx] = rows[i];
+          else favRows.push(rows[i]);
+        } else {
+          favRows = rows.filter(Boolean);
+        }
         renderFavs();
         setFavStatus(`读取持股与英灵殿 ${done} / ${ids.length}…`);
       });
 
       const filled = rows.filter(Boolean);
+      favRowsSave();
       const noMine = filled.length && filled.every((r) => r.mine === null);
       setFavStatus(
         favCountText() +
@@ -4664,8 +6943,12 @@
     } catch (err) {
       setFavStatus('出错：' + (err && err.message ? err.message : err));
     } finally {
-      busy = false;
-      setButtonsDisabled(false);
+      // 静默刷新没设 busy / 没锁按钮，别在这里把它们改掉（会把别的任务的状态冲掉）
+      if (!quiet) {
+        busy = false;
+        setButtonsDisabled(false);
+      }
+      favRowsAutoBusy = false;
       syncFavPick();
     }
   }
@@ -4705,11 +6988,13 @@
         fixed: own ? num(own.Assets) : null,
         fixedMax: own ? num(own.Sacrifices) : null,
         mine: mine ? num(mine.Amount) : null,
-        valhalla: valhalla ? num(valhalla.Amount) : null,
+        // 英灵殿显示总持股（Total 含挂单卖出中），和角色页 / 查询页一个口径
+        valhalla: valhalla ? num(valhalla.Total ?? valhalla.Amount) : null,
       };
       const i = favRows.findIndex((x) => String(x.id) === id);
       if (i >= 0) favRows[i] = { ...favRows[i], ...row };
       else favRows = favRows.concat(row);
+      favRowsSave();
       if (els) {
         renderFavs();
         setFavStatus(favCountText());
@@ -4910,7 +7195,6 @@
 
     const frag = HDOC.createDocumentFragment();
     rows.forEach(({ f, r, items }) => {
-      const pct = r.total > 0 && r.valhalla !== null ? (r.valhalla / r.total) * 100 : null;
       const multi = items.length > 1;
       // 收藏夹一律用圆角标签（比下拉框好读）：标签本身可点 → 把这条收藏移到别的夹，
       // 下拉里会自动过滤掉已经加入的夹；一条角色在多个夹里时，每个标签再带个 × 只移出那个夹
@@ -4984,22 +7268,18 @@
           h(
             'span',
             { class: 'tgtk-sub' },
-            `Lv${num(r.level)} · 现价 ₵${fmt(num(r.current), r.current % 1 ? 2 : 0)}` +
-              (r.total ? ` · 流通 ${fmt(r.total)}` : '')
+            // 不再显示流通（周更值，收藏页用不上），只剩等级 + 现价
+            `${lvText(r.level, r.zero)} · 现价 ₵${fmt(num(r.current), r.current % 1 ? 2 : 0)}`
           ),
           h(
             'span',
-            {
-              class: 'tgtk-kv',
-              title: '持股 = 你持有的股数；固定资产 = 你自己这座塔的当前值 / 献祭上限（没有塔显示 --）；英灵殿 = tinygrail 账号持股',
-            },
+            { class: 'tgtk-kv' },
             h('i', null, '持股 '),
             h('b', null, r.mine === null ? '--' : fmt(r.mine)),
             h('i', null, ' · 固定资产 '),
             h('b', null, r.fixed === null ? '--' : r.fixedMax ? `${fmt(r.fixed)} / ${fmt(r.fixedMax)}` : fmt(r.fixed)),
             h('i', null, ' · 英灵殿 '),
-            h('b', null, r.valhalla === null ? '--' : fmt(r.valhalla)),
-            pct === null ? null : h('i', null, ` (${pct.toFixed(1)}%)`)
+            h('b', null, r.valhalla === null ? '--' : fmt(r.valhalla))
           ),
           folderLine
         ),
@@ -5107,6 +7387,23 @@
     return Math.max(1, Math.min(50, Math.floor(num(by[mode]) || 1)));
   }
 
+  /** 某个道具当前用的炮塔。三种各存各的：
+   *  · 已经开始分模式存（mFromBy 非空）→ 各看各的，没配过就是空，不串用
+   *  · 老数据（mFromBy 还是空的）→ 沿用共用的 S.mFrom，升级后不会丢配置 */
+  function magicFromOf(mode) {
+    const by = S.mFromBy || {};
+    // 各道具的炮塔是独立的：这一项没配过（或清空了）就是空，绝不串用别人的
+    // （切到虚空道标时框清空是刻意设计，夹具里有断言）
+    if (Object.keys(by).length) return by[mode] != null ? String(by[mode]) : '';
+    return String(S.mFrom || '');
+  }
+  /** 把炮塔记到指定道具名下（同时更新共用值，切到没配过的道具时有东西可回填） */
+  function setMagicFrom(mode, v) {
+    S.mFromBy = S.mFromBy || {};
+    S.mFromBy[mode] = v;
+    S.mFrom = v;
+  }
+
   /** 「一键每日任务」里某项是否勾选（没存过就默认勾上） */
   function dailyOn(mode) {
     const map = S.dailyOn || {};
@@ -5121,7 +7418,7 @@
     const def = MAGIC_DEFS[S.magic];
     const n = magicTimes(S.magic);
     const cost = def.cost;
-    const from = parseCharId(S.mFrom);
+    const from = parseCharId(magicFromOf(S.magic));
     const to = def.needTarget ? parseCharId(S.mTo) : from;
     const label = (id) => (nameCache[id] ? nameCache[id] : '#' + id);
     const route = from
@@ -5436,18 +7733,27 @@
    *  一次 POST 超时 / 断流，不代表服务端没执行 —— 它可能已经扣掉一个道具、把股打进来了，
    *  只是响应在回程路上丢了。这时再发一次，就等于白烧一个道具。
    *  唯一能确定「确实没执行」的是限流（429）：那种情况重试是安全的，也只重试这一种。 */
-  async function postMagic(path, attempt) {
+  /* 非幂等 POST（道具 / 挂单 / 撤单 / 献祭）统一入口。
+     ⚠️ **只在 429 重试**：429 是「确定没执行」；网络错误 / 业务错误可能**已经生效**，
+     重发就是重复消耗。以前 postMagic 和 postTrade 各写了一份（只有退避基数不同），
+     规则一改就容易只有一处生效，现在归到这里，两个旧名字保留成薄封装，
+     调用点一个都不用动。 */
+  async function postNonIdempotent(path, baseDelay, attempt, body) {
     try {
-      return await api(path, { method: 'POST', body: '{}' });
+      return await api(path, { method: 'POST', body: body === undefined ? '{}' : body });
     } catch (err) {
       const msg = String((err && err.message) || err);
       const rateLimited = /HTTP\s*429|Too Many Requests|请求过于频繁|操作太频繁/i.test(msg);
       if (rateLimited && (attempt || 0) < 2) {
-        await sleep(2000 + 1500 * (attempt || 0));
-        return postMagic(path, (attempt || 0) + 1);
+        await sleep((num(baseDelay) || 2000) + 1500 * (attempt || 0));
+        return postNonIdempotent(path, baseDelay, (attempt || 0) + 1, body);
       }
       throw err;
     }
+  }
+  /** 道具（混沌魔方 / 星光碎片…）：退避 2000ms 起 */
+  async function postMagic(path, attempt) {
+    return postNonIdempotent(path, 2000, attempt);
   }
 
   async function runMagic() {
@@ -5455,7 +7761,7 @@
 
     const mode = S.magic;
     const def = MAGIC_DEFS[mode];
-    const from = parseCharId(S.mFrom);
+    const from = parseCharId(magicFromOf(mode));
     const to = def.needTarget ? parseCharId(S.mTo) : from;
 
     if (!from) { setMagicStatus('请填炮塔角色 ID'); return { error: '请填炮塔角色 ID' }; }
@@ -5932,9 +8238,319 @@
     return 0;
   }
 
-  /** 列表最多显示多少只（按持股从多到少取前 N） */
-  const SD_LIST_MAX = 100;
-  const SD_SEARCH_MAX = 300; // 搜索结果上限：别让 0 活股角色被「持股前 100 只」截掉
+  /** 燃料候选一页显示多少只（按持股从多到少） */
+  const SD_PAGE_SIZE = 100;
+  let sdPage = 1; // 星光碎片候选当前页
+
+  function setTradeStatus(msg) {
+    if (els && els.tradeStat) els.tradeStat.textContent = msg;
+  }
+
+  /** 买卖单的写操作：撤单 / 挂单都是非幂等的，只有 429（确定没执行）才重试 */
+  /** 交易（挂单 / 撤单 / 献祭）：退避 2500ms 起（站点对交易接口限更严） */
+  async function postTrade(path, attempt) {
+    return postNonIdempotent(path, 2500, attempt);
+  }
+
+  /* ---------------------------- 圣殿对战 ----------------------------
+     站点在 2026-12 把「刮刮乐」换成了「圣殿对战」：一份原票 1000cc，
+     开打后自动出牌，4 手没出结果会进 retry —— 凭 state.ticket 免费重开，
+     打到 pending 才有奖励可领。这里只做「自动代打 → 全部保留 → 领奖」。
+     接口（2026-12-14 抓包 + 真机验证，参数名是 hero，不是 heroId）：
+       GET  duel/lobby                             → {Player,Heroes,state,remaining,paid,…}
+       POST duel/start   {hero,auto,units,revision,requestId,owner,ticket?}
+       POST duel/action  {auto,boost,change,revision,requestId,owner}  × N
+       POST duel/preview {keep,revision,requestId,owner}
+       POST duel/claim   {keep,revision,requestId,owner}
+     ⚠️ 全部非幂等：任何一步失败就停，**不要重发**（可能已经扣掉一份原票）。 */
+  const DUEL_MAX_ACTION = 40; // 一局最多推进多少次（实测 4 手出结果，留足余量）
+  const DUEL_MAX_ROUND = 6; // 同一份原票最多重开几次（retry → start 免费）
+
+  /** 对战的 requestId：16 字节随机 hex */
+  function duelRid() {
+    try {
+      const c = (HDOC.defaultView && HDOC.defaultView.crypto) || window.crypto;
+      const a = new Uint8Array(16);
+      c.getRandomValues(a);
+      return Array.from(a, (x) => ('0' + x.toString(16)).slice(-2)).join('');
+    } catch (e) {
+      return (Date.now().toString(16) + Math.floor(Math.random() * 1e16).toString(16)).slice(0, 32);
+    }
+  }
+
+  /** Value 可能是对象，也可能是 JSON 字符串（两种都在站上见过） */
+  function duelVal(v) {
+    if (!v) return {};
+    if (typeof v === 'string') {
+      try { return JSON.parse(v) || {}; } catch (e) { return {}; }
+    }
+    return v;
+  }
+
+  /** 对战接口：非幂等，只在 429 重试（沿用 postNonIdempotent 的老规矩） */
+  async function duelPost(path, body) {
+    return duelVal(await postNonIdempotent('duel/' + path, 2000, 0, JSON.stringify(body || {})));
+  }
+
+  async function duelLobby() {
+    return duelVal(await api('duel/lobby'));
+  }
+
+  /** 从任意一步的返回里取最新 revision（可能在外面一层 state，也可能平铺） */
+  function duelRevOf(o) {
+    if (!o) return 0;
+    const s = o.state || o.State || null;
+    return num((s && s.revision)) || num(o.revision) || 0;
+  }
+
+  /** 一步操作的 state（大小写都认；站点混用过 state / State） */
+  function duelStateOf(o) {
+    if (!o || typeof o !== 'object') return {};
+    return o.state || o.State || {};
+  }
+
+  /** 奖励行：不同版本字段名不一样，按可能的名字依次取（优先 card 里的角色 id） */
+  function duelRowCard(r) {
+    return (r && (r.card || r.Card)) || r || {};
+  }
+  function duelRowId(r) {
+    const c = duelRowCard(r);
+    const id = num(c.Id || c.id || c.CharacterId || (r && (r.CharacterId || r.Id)));
+    return id > 0 ? id : 0;
+  }
+  function duelRowAmount(r) {
+    const c = duelRowCard(r);
+    /* 站点源码（src/modules/duel/rewards.mjs 的 distribute）把「这一行分到多少股」
+       写在**行自己的 count** 上；以前猜的 Amount 在真机上恒为 0 → 汇总变成「共 0 股」，
+       看着像没领到东西。所以 count 优先，Amount 只作兜底。 */
+    const own = r && (r.count !== undefined ? r.count : r.Amount !== undefined ? r.Amount : r.amount);
+    if (own !== undefined) return num(own);
+    const alt = c.count !== undefined ? c.count : c.Amount !== undefined ? c.Amount : c.Count;
+    return num(alt);
+  }
+
+  /** preview 的返回是 {quote, hash}（见站点 src/modules/duel/board.js 的 reprice） */
+  function duelQuoteOf(o) {
+    return (o && (o.quote || o.Quote)) || {};
+  }
+  function duelRowsOf(o) {
+    const q = duelQuoteOf(o);
+    const rows = (q && (q.rows || q.Rows)) || (o && (o.rows || o.Rows)) || [];
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /**
+   * 自动代打：一份原票一局（中途 retry 就凭票免费重开），出结果后领奖。
+   * opt = { hero, times, owner, log, isStop }
+   *   hero 不填 = 用 lobby 里第一座圣殿；times 不填 / 0 = 把今天剩余的原票打完
+   * 返回 { runs, ok, fail, gain, value, items:[{id,name,amount,price}], aborted }
+   *   aborted 非空 = 中途失败，这一步之后**结果未确认**（可能已扣票），调用方要提示核对。
+   */
+  async function duelAutoRun(opt) {
+    const o = opt || {};
+    const log = typeof o.log === 'function' ? o.log : () => {};
+    const stopped = () => !!(o.isStop && o.isStop());
+    const want = num(o.times) > 0 ? Math.max(1, Math.min(5, Math.floor(num(o.times)))) : 5;
+    const out = { runs: 0, ok: 0, fail: 0, gain: 0, value: 0, items: [], aborted: '' };
+
+    for (let run = 1; run <= want; run++) {
+      if (stopped()) break;
+
+      let L;
+      try {
+        L = await duelLobby();
+      } catch (e) {
+        out.aborted = '读不到对战状态：' + ((e && e.message) || e);
+        log('warn', '· ' + out.aborted + '，本轮跳过');
+        break;
+      }
+
+      // 字段名按站点实际返回（state / remaining 小写）+ 大写兜底，两种都不认才判「没有票」，
+      // 免得站点改个大小写就静默变成「今天没有剩余原票了」什么都不做
+      const st0 = (L && (L.state || L.State)) || {};
+      const heroes = L && (Array.isArray(L.Heroes) ? L.Heroes : Array.isArray(L.heroes) ? L.heroes : []);
+      const owner = String(o.owner || (L && L.Player && L.Player.Id) || '');
+      const heroId = num(o.hero) || num(heroes[0] && (heroes[0].Id || heroes[0].id));
+      if (!owner) { out.aborted = '读不到自己的用户 id'; break; }
+      if (!heroId) { out.aborted = '没有可出战的圣殿'; log('warn', '· ' + out.aborted); break; }
+
+      const remRaw = L && (L.remaining !== undefined ? L.remaining : L.Remaining);
+      const rem = num(remRaw);
+      /* retry = 这份票的对局还没打完。站点前端点「原票再战」时**不带任何票据参数**
+         （board.js: send("start", {hero, auto, units})），续不续用旧票由服务端自己判断。
+         所以这里只要看 phase，别自己拼 ticket —— 而且 retry 时 state.ticket 是对象，
+         String(对象) 会变成 "[object Object]" 发给服务端。 */
+      const canRetry = st0.phase === 'retry';
+      // pending（打完没领奖）/ playing（对局进行中）也不吃「剩余原票」，别一并跳过
+      const leftover = st0.phase === 'pending' || st0.phase === 'playing';
+      if (rem <= 0 && !canRetry && !leftover) {
+        if (!out.runs) log('warn', '· 今天没有剩余原票了');
+        break;
+      }
+
+      if (!out.runs) {
+        const nm = (heroes.find((x) => num(x.Id) === heroId) || {}).Name || charaName(heroId);
+        log('info', `▶ 圣殿对战 · 出战「${nm}」· 剩余原票 ${rem}`);
+      }
+      out.runs++;
+
+      let rev = num(st0.revision);
+      /* 入口状态照抄服务端（站点 board.js 的 resume 就是这么分流的）：
+         · playing → 对局还在打，直接发 action 接着来，**不要再 start**（会被拒/白扣票）
+         · pending → 上一局打完没领奖，服务端拒绝新局（"请先完成当前对局或领奖"），
+                     先走下面的领奖段，领完下一轮再开新的
+         · retry / idle → 正常 start */
+      let phase = String(st0.phase || '');
+      let round = 0;
+      let abort = '';
+      // 状态以「最后一次返回」为准：retry 可能是 start 给的，也可能是最后一次 action 给的
+      let last = st0;
+
+      while (!stopped() && phase !== 'pending') {
+        if (phase !== 'playing') {
+          const body = { hero: heroId, auto: true, units: 1, revision: rev, requestId: duelRid(), owner };
+          let st;
+          try {
+            st = duelStateOf(await duelPost('start', body));
+          } catch (e) {
+            abort = '开局失败：' + ((e && e.message) || e);
+            break;
+          }
+          rev = num(st.revision) || rev;
+          phase = String(st.phase || '');
+          last = st;
+        }
+
+        if (phase === 'playing') {
+          let n = 0;
+          while (phase === 'playing' && n < DUEL_MAX_ACTION) {
+            if (stopped()) { abort = '已停止'; break; }
+            n++;
+            let st2;
+            try {
+              st2 = duelStateOf(await duelPost('action', {
+                auto: true, boost: false, change: false, revision: rev, requestId: duelRid(), owner,
+              }));
+            } catch (e) {
+              abort = '出牌失败：' + ((e && e.message) || e);
+              break;
+            }
+            rev = num(st2.revision) || rev;
+            phase = String(st2.phase || '');
+            last = st2;
+          }
+          if (abort) break;
+          if (n >= DUEL_MAX_ACTION && phase === 'playing') { abort = '这一局推不动了'; break; }
+        }
+
+        if (phase === 'retry') {
+          // 对局没打完 → 再发一次 start 就是「原票再战」，不扣票（服务端认这张票）
+          const due = num(last && last.due);
+          round++;
+          if (due && Date.now() > due) { abort = '重战已过期'; break; }
+          if (round >= DUEL_MAX_ROUND) { abort = `重战 ${round} 次还没出结果`; break; }
+          continue;
+        }
+        break;
+      }
+
+      if (abort) {
+        out.aborted = abort;
+        out.fail++;
+        log('fail', `✗ 第 ${run} 局 ${abort}（结果未确认，先核对账户记录，别再自动重试）`);
+        break;
+      }
+
+      if (phase !== 'pending') {
+        log('warn', `· 第 ${run} 局结束在 ${phase || '未知'}，没有可领的奖励`);
+        continue;
+      }
+
+      /* 领奖按站点前端（src/modules/duel/board.js rewardsView）的真实三步走：
+           ① preview {keep: []}      → 拿清单（quote.rows 里每行是 {card, count, amounts…}）
+           ② preview {keep: 全部 id} → 拿到最终报价 quote + **hash**
+           ③ claim   {keep, quote: hash}
+         ⚠️ claim 不带 quote 会被判「报价已失效 / 无效操作编号」——奖励就领不到，
+            而这一步以前从没真机跑过（一直没有原票），所以一直没暴露。 */
+      let revP = rev;
+      let rows = [];
+      try {
+        const pv = await duelPost('preview', { keep: [], revision: revP, requestId: duelRid(), owner });
+        revP = duelRevOf(pv) || revP;
+        rows = duelRowsOf(pv);
+      } catch (e) {
+        log('warn', `· 第 ${run} 局没有可领的股份：${(e && e.message) || e}`);
+        continue;
+      }
+      // 去重 + 取全：漏一个角色，那一笔在报价里就会被当成「不保留」而卖掉
+      const ids = Array.from(new Set(rows.map(duelRowId).filter(Boolean)));
+      if (!ids.length) {
+        log('warn', `· 第 ${run} 局奖励清单里读不到角色 id，已跳过领奖（请到站点手动领）`);
+        continue;
+      }
+
+      let quote = {};
+      try {
+        const pv2 = await duelPost('preview', { keep: ids, revision: revP, requestId: duelRid(), owner });
+        revP = duelRevOf(pv2) || revP;
+        quote = duelQuoteOf(pv2);
+        const rows2 = duelRowsOf(pv2);
+        if (rows2.length) rows = rows2;
+        /* 「全部保留」：每局满额 200 股，少于 200 就是结算时没保留、被卖掉了。
+           quote 里 filled(卖出) / funded(融资) / consumed(充能) 就是「没保留」的部分，
+           递交的 keep 是全部角色 id 时它们都该是 0。不是 0 就说明漏了角色：
+           中止领奖（票还挂着，站点 24 小时未领会自动全部保留），绝不替玩家卖股。 */
+        const lost = num(quote.filled) + num(quote.funded) + num(quote.consumed);
+        if (lost > 0) {
+          log('warn', `· 第 ${run} 局有 ${fmt(lost)} 股没被保留（会被卖出/融资处理），已中止领奖；票还在，24 小时未领会自动全部保留`);
+          out.fail++;
+          break;
+        }
+        // hash 是这次报价的凭据，claim 必须原样带回去
+        const hash = String((pv2 && (pv2.hash || pv2.Hash)) || '');
+        if (!hash) {
+          log('warn', `· 第 ${run} 局没拿到领奖凭据（quote），已跳过领奖（请到站点手动领）`);
+          continue;
+        }
+        // 「保留全部」= keep 里塞全部角色 id（和站点那个按钮同一套），再带回 quote 凭据
+        await duelPost('claim', { keep: ids, revision: revP, requestId: duelRid(), owner, quote: hash });
+      } catch (e) {
+        out.aborted = '领奖失败：' + ((e && e.message) || e);
+        out.fail++;
+        log('fail', `✗ 第 ${run} 局 ${out.aborted}（奖励可能还挂在站点上，去「圣殿对战」手动领）`);
+        break;
+      }
+
+      out.ok++;
+      // 逐个列出来：跟以前刮刮乐一样，只给总数看不出拿到了谁
+      let runGain = 0;
+      let runValue = 0;
+      const detail = rows.map((r) => {
+        const id = duelRowId(r);
+        const c = duelRowCard(r);
+        const amount = duelRowAmount(r);
+        const price = num(c.CurrentPrice || c.current || c.Price);
+        if (id) out.items.push({ id, name: c.Name || charaName(id), amount, price });
+        runGain += amount;
+        runValue += amount * price;
+        return { name: c.Name || (id ? charaName(id) : '?'), amount, price };
+      });
+      // 行里读不到股数时用报价自带的总数兜底（quote.gain），别显示成「共 0 股」
+      if (!runGain) runGain = num(quote && (quote.gain !== undefined ? quote.gain : quote.Gain));
+      out.gain += runGain;
+      out.value += runValue;
+      detail.sort((a, b) => b.price - a.price);
+      const top = detail.slice(0, 4)
+        .map((x) => `${x.name} +${fmt(x.amount)}${x.price ? `（₵${fmt(x.price, x.price % 1 ? 2 : 0)}/股）` : ''}`)
+        .join('、');
+      log('ok', `#${run} ${top || '已领奖'}${detail.length > 4 ? ` 等 ${detail.length} 项` : ''}`);
+
+      if (stopped()) break;
+      await sleep(900);
+    }
+
+    return out;
+  }
 
   function setSdStatus(msg) {
     if (els && els.sdStat) els.sdStat.textContent = msg;
@@ -5956,6 +8572,7 @@
       const age = Math.max(0, Math.round((nowMs() - holdAt) / 1000));
       sdCacheNote = age < 60 ? '沿用刚刚的扫描' : `沿用 ${Math.round(age / 60)} 分钟前的扫描`;
       renderFuel();
+      fillHoldZero(); // 0 级角色的 ST 档位要按 ID 反查（持仓接口恒给 0）
       return;
     }
     sdBusy = true;
@@ -6022,6 +8639,7 @@
         }
       }
       renderFuel();
+      fillHoldZero(); // 同上：0 级角色补真实的 ST 档位
       if (pruned) setSdStatus(`已从燃料队列移除 ${pruned} 个不在持仓里的历史 ID（旧版设置残留）`);
       if (r.total && sdHold.length < r.total) {
         pushSdLog(
@@ -6043,21 +8661,20 @@
     }
   }
 
-  /** 候选燃料：自己所有的持仓，按等级 / 关键字过滤，按持股数量从多到少排列。
+  /** 候选燃料：自己所有的持仓，按等级区间 / 关键字过滤，按持股数量从多到少排列。
    *  · 搜索支持一次填多个（空格 / 逗号分隔，按「或」匹配），和持股页一致；
    *    命中的角色一律列出来，不再受等级 / 活股限制
    *  · 没搜索时也不再把「活股 = 0」的角色直接丢掉（全挂了卖单的人仍能查到自己的角色），
-   *    只是排在最后、行上标「无活股」，按钮禁用不能当燃料 */
+   *    只是排在最后、行上标「无活股」，按钮禁用不能当燃料
+   *  · 这里不再截断：显示多少由 renderFuel 分页决定（翻页能看全），但顺序要在这里排好 */
   function sdCandidates() {
     const toks = queryTokens(S.sdQuery);
-    // 只有「留空」才看全部；填了 0 就只筛 Lv0，不能再用 !lvOnly 把 0 当成假值
-    const lvOnly = S.sdLevel === '' || S.sdLevel === null || S.sdLevel === undefined
-      ? null
-      : Math.max(0, Math.floor(num(S.sdLevel)));
+    // 留空 = 不限；0 = 普通 Lv0，-1/-2/-3 = ST1/ST2/ST3；写反了由 lvRange 自己换过来
+    const [lo, hi] = lvRange(S.sdLvMin, S.sdLvMax);
     return sdHold
       .filter((x) => {
         if (toks.length) return toks.some((t) => charQueryHit(x, t));
-        return lvOnly === null || sdLevel(x) === lvOnly;
+        return lvHit(sdLevel(x), zeroOf(x), lo, hi);
       })
       .sort((a, b) => {
         // 无活股的一律压到最后（不管正序倒序）：它们不能当燃料，排前面只会挡路
@@ -6068,9 +8685,17 @@
           ? num(a.UserAmount) - num(b.UserAmount)
           : num(b.UserAmount) - num(a.UserAmount);
         return d || String(a.CharacterId).localeCompare(String(b.CharacterId));
-      })
-      // 搜索时不能按「持股前 100 只」截断：0 活股的角色排在最末尾，一截就全没了
-      .slice(0, toks.length ? SD_SEARCH_MAX : SD_LIST_MAX);
+      });
+  }
+
+  /** 等级区间的文案：[-3,-1] → 「ST3 ~ ST1」，单边 → 「≥ Lv3」/「≤ Lv0」 */
+  function lvRangeText(lo, hi) {
+    const tag = (v) => (v < 0 ? 'ST' + -v : 'Lv' + v);
+    const a = lo === -Infinity ? '' : tag(lo);
+    const b = hi === Infinity ? '' : tag(hi);
+    if (!a && !b) return '';
+    if (a && b) return a === b ? a : a + ' ~ ' + b;
+    return a ? '≥ ' + a : '≤ ' + b;
   }
 
   /** 燃料队列（有序、去重）：老版本可能存成单个 ID */
@@ -6119,10 +8744,11 @@
     if (!sdTargetInfo || String(sdTargetInfo.cid) !== String(to)) {
       return `目标 #${to}「${nm}」· 正在读取等级 / 固资…`;
     }
-    if (!sdTargetInfo.lv) return `目标 #${to}「${nm}」· 没读到等级，等会儿会自动重试`;
+    // ST 角色的 lv 就是 0，不能用 !lv 判「没读到」
+    if (!sdTargetInfo.lv && !sdTargetInfo.st) return `目标 #${to}「${nm}」· 没读到等级，等会儿会自动重试`;
     const cap = num(sdTargetInfo.cap);
     const assets = num(sdTargetInfo.assets);
-    return `目标「${nm}」Lv${sdTargetInfo.lv} · 固资 ${fmt(assets)} / 上限 ${fmt(cap)}` +
+    return `目标「${nm}」${sdTargetInfo.st ? 'ST' + sdTargetInfo.st : 'Lv' + sdTargetInfo.lv} · 固资 ${fmt(assets)} / 上限 ${fmt(cap)}` +
       (cap > 0 && assets >= cap ? ' · 已到上限' : '');
   }
 
@@ -6136,13 +8762,18 @@
     // 第一行固定是目标塔（选没选燃料都显示）
     box.appendChild(h('span', { class: 'tgtk-picktxt tgtk-sdtline' }, sdTargetLineText()));
     const q = sdQueue();
+    if (els.sdClear) els.sdClear.disabled = !q.length;
     if (!q.length) {
       renderSdEstimate();
       return;
     }
+    // 「清空列表」挪到翻页 / 全选那一行（见 buildUI 的 sdPgRow），这里只写摘要
     box.appendChild(h('span', { class: 'tgtk-picktxt' }, sdPickText()));
     const wrap = h('div', { class: 'tgtk-sdpicks' });
-    q.forEach((id, i) => {
+    // 「全选」一次最多加 50 只，标签也只画前 50 个；剩下的用一句话交代
+    // （顺序仍然完整存在 S.sdFroms 里，一只不少）
+    const SD_TAG_MAX = 50;
+    q.slice(0, SD_TAG_MAX).forEach((id, i) => {
       const it = sdHold.find((x) => String(x.CharacterId) === id);
       const nm = (it && it.Name) || charaName(id);
       wrap.appendChild(
@@ -6158,9 +8789,15 @@
         )
       );
     });
-    wrap.appendChild(
-      h('button', { class: 'tgtk-sdpick-clear', type: 'button', 'data-sdclear': '1' }, '清空队列')
-    );
+    if (q.length > SD_TAG_MAX) {
+      wrap.appendChild(
+        h(
+          'span',
+          { class: 'tgtk-picktxt', title: '只在界面上省略，消耗顺序和数量都不变' },
+          `…还有 ${q.length - SD_TAG_MAX} 只`
+        )
+      );
+    }
     box.appendChild(wrap);
     renderSdEstimate();
   }
@@ -6170,9 +8807,26 @@
     const list = els.sdList;
     list.textContent = '';
     const rows = sdCandidates();
-    const lvOnly = S.sdLevel === '' || S.sdLevel === null || S.sdLevel === undefined
-      ? null
-      : Math.max(0, Math.floor(num(S.sdLevel)));
+    const [lvLo, lvHi] = lvRange(S.sdLvMin, S.sdLvMax);
+    // 一页 100 只；箭头在队列下面那一行的最左边（和排序 / 全选同一行）
+    const pages = Math.max(1, Math.ceil(rows.length / SD_PAGE_SIZE));
+    sdPage = Math.min(pages, Math.max(1, sdPage));
+    const from = (sdPage - 1) * SD_PAGE_SIZE;
+    const shownRows = rows.slice(from, from + SD_PAGE_SIZE);
+    if (els.sdPageBox) {
+      els.sdPageBox.textContent = '';
+      const pg = pagerBar(
+        sdPage,
+        SD_PAGE_SIZE,
+        rows.length,
+        (p) => {
+          sdPage = p;
+          renderFuel();
+        },
+        { left: true, bare: true, info: true }
+      );
+      if (pg) els.sdPageBox.appendChild(pg);
+    }
 
     if (!sdHold.length) {
       list.appendChild(h('div', { class: 'tgtk-empty' }, '点「读取持股」加载候选'));
@@ -6181,7 +8835,7 @@
     } else {
       const frag = HDOC.createDocumentFragment();
       const q = sdQueue();
-      rows.forEach((x) => {
+      shownRows.forEach((x) => {
         const id = String(x.CharacterId);
         const at = q.indexOf(id);
         const name = x.Name || charaName(x.CharacterId);
@@ -6213,7 +8867,7 @@
               'div',
               { class: 'tgtk-sdmain' },
               lnk,
-              h('span', { class: 'tgtk-sub' }, `Lv${sdLevel(x)} · 持股 ${fmt(shares)}` + (dead ? '（全挂了卖单？）' : ''))
+              h('span', { class: 'tgtk-sub' }, `${lvText(sdLevel(x), zeroOf(x))} · 持股 ${fmt(shares)}` + (dead ? '（全挂了卖单？）' : ''))
             ),
             pick
           )
@@ -6231,10 +8885,13 @@
     }
     setSdStatus(
       sdHold.length
-        ? `持仓 ${fmt(sdHold.length)} 只 · 显示 ${fmt(rows.length)} 只${lvOnly !== null ? ` · Lv${lvOnly}` : ''} · 合计 ${fmt(sum)} 股` +
+        ? `持仓 ${fmt(sdHold.length)} 只 · 符合 ${fmt(rows.length)} 只` +
+            // 页码现在写在翻页条里（「第 1 / 7 页」），统计行不再重复一遍
+            (lvRangeText(lvLo, lvHi) ? ` · ${lvRangeText(lvLo, lvHi)}` : '') +
+            ` · 合计 ${fmt(sum)} 股` +
             (dead ? ` · 其中 ${fmt(dead)} 只无活股` : '') +
             (sdCacheNote ? ` · ${sdCacheNote}` : '')
-        : `读取自己的全部持仓，按持股从${dir}排列，最多显示 100 只`
+        : `读取自己的全部持仓，按持股从${dir}排列，一页 ${SD_PAGE_SIZE} 只`
     );
     renderSdPick();
   }
@@ -6258,14 +8915,18 @@
     renderFuel();
   }
 
-  /** 查目标角色的等级（chara/list 返回的角色对象带 Level），只用于日志展示 */
+  /** 查目标角色的等级（chara/list 返回的角色对象带 Level / ZeroCount），只用于日志展示 */
   async function fetchTargetLevel(cid) {
     try {
       const arr = await api('chara/list', { method: 'POST', body: JSON.stringify([Number(cid)]) });
       const c = (arr || [])[0];
-      return c ? Math.max(0, Math.floor(num(c.Level))) : 0;
+      if (!c) return { lv: 0, st: 0 };
+      return {
+        lv: Math.max(0, Math.floor(num(c.Level))),
+        st: stOf(c.Level, c.ZeroCount),
+      };
     } catch (e) {
-      return 0;
+      return { lv: 0, st: 0 };
     }
   }
 
@@ -6280,7 +8941,7 @@
     if (!to) { sdTargetInfo = null; return false; }
     try {
       await loadNames([to]);
-      const lv = await fetchTargetLevel(to);
+      const lvInfo = await fetchTargetLevel(to);
       const t = await myTemple(to);
       if (!t) {
         sdTargetInfo = null;
@@ -6289,7 +8950,7 @@
         return false;
       }
       sdTargetInfo = {
-        cid: String(to), lv: lv || 0,
+        cid: String(to), lv: lvInfo.lv, st: lvInfo.st,
         name: t.Name || charaName(to),
         assets: num(t.Assets), cap: num(t.Sacrifices),
       };
@@ -6328,7 +8989,8 @@
     const b = Math.floor(info.lv);
     const cap = num(info.cap);
     const assets = num(info.assets);
-    let left = Math.max(1, Math.floor(num(S.sdAmount) || 1));
+    const allFuel = String(S.sdAmount === null || S.sdAmount === undefined ? '' : S.sdAmount).trim() === '';
+    let left = allFuel ? Infinity : Math.max(1, Math.floor(num(S.sdAmount) || 1));
     let gain = 0;
     let used = 0;
     const parts = [];
@@ -6355,6 +9017,7 @@
         break;
       }
     }
+    if (allFuel) left = 0; // 不设上限：队列走完就是走完了，别显示「还差 Infinity 股」
     // 超充只能「一次性」冲到上限之上；已经到 / 超过上限的塔就再也补不进去了
     const atCap = cap > 0 && assets >= cap;
     return { gain, used, left, lv: b, atCap, hitCap, blocked, parts, assets, cap };
@@ -6415,9 +9078,12 @@
     if (!queue.length) return need('请先在列表里点「选」加入燃料（可多选，按点选顺序依次消耗）');
     if (!to) return need('请填目标圣殿角色 ID');
 
-    const amt = Math.max(1, Math.floor(num(S.sdAmount) || 0));
-    S.sdAmount = amt;
-    if (els.sdAmount) els.sdAmount.value = String(amt);
+    const allFuel = String(S.sdAmount === null || S.sdAmount === undefined ? '' : S.sdAmount).trim() === '';
+    const amt = allFuel ? 0 : Math.max(1, Math.floor(num(S.sdAmount) || 0));
+    if (!allFuel) {
+      S.sdAmount = amt;
+      if (els.sdAmount) els.sdAmount.value = String(amt);
+    }
 
     sdRunning = true;
     busy = true;
@@ -6425,7 +9091,7 @@
     if (els) els.sdLog.textContent = '';
     const log = (level, msg) => pushSdLog(h('div', { class: `tgtk-log tgtk-log-${level}` }, msg));
 
-    let left = amt;
+    let left = allFuel ? Infinity : amt;
     let used = 0;
     let failed = '';
     let capStop = false; // 因为已经冲过上限而提前停（不是燃料不够）
@@ -6451,7 +9117,12 @@
       assetsNow = snap ? num(snap.assets) : 0;
       const toName = (snap && snap.name) || charaName(to);
       if (!usingTarget) log('warn', `没读到「${toName}」的塔信息：本轮不做上限预估，充到站点拒绝就停`);
-      log('info', `本次共消耗 ${fmt(amt)} 股 → 补充「${toName}」的固定资产 · 燃料队列 ${queue.length} 只，按顺序扣`);
+      log(
+        'info',
+        allFuel
+          ? `本次不设数量上限：用完队列里的全部燃料 → 补充「${toName}」的固定资产 · 队列 ${queue.length} 只`
+          : `本次共消耗 ${fmt(amt)} 股 → 补充「${toName}」的固定资产 · 燃料队列 ${queue.length} 只，按顺序扣`
+      );
 
       for (let i = 0; i < queue.length && left > 0; i++) {
         const from = queue[i];
@@ -6477,7 +9148,11 @@
         if (take <= 0) continue;
 
         try {
-          log('info', `第 ${i + 1} 只「${fromName}」#${from} 扣 ${fmt(take)} 股（还差 ${fmt(left - take)} 股）`);
+          log(
+            'info',
+            `第 ${i + 1} 只「${fromName}」#${from} 扣 ${fmt(take)} 股` +
+              (allFuel ? '' : `（还差 ${fmt(left - take)} 股）`)
+          );
           const v = await api(`magic/stardust/${from}/${to}/${take}/false`, { method: 'POST', body: '{}' });
           const msg = typeof v === 'string' ? v : (v && (typeof v.Value === 'string' ? v.Value : v.Message)) || '';
           log('ok', msg || `「${fromName}」已扣 ${fmt(take)} 股`);
@@ -6502,6 +9177,7 @@
         }
       }
 
+      if (allFuel && !failed && !capStop) left = 0; // 不设上限：正常走完 = 没有剩余
       await sleep(500);
       // 目标塔固资
       try {
@@ -6511,6 +9187,7 @@
           // 充完把估算的基准一起刷新，免得「预计 +N」还按充能前的固资算
           sdTargetInfo = {
             cid: String(to), lv: (sdTargetInfo && sdTargetInfo.cid === String(to) && sdTargetInfo.lv) || 0,
+            st: (sdTargetInfo && sdTargetInfo.cid === String(to) && sdTargetInfo.st) || 0,
             name: (sdTargetInfo && sdTargetInfo.name) || t.Name || charaName(to),
             assets: num(t.Assets), cap: num(t.Sacrifices),
           };
@@ -8279,6 +10956,43 @@
     return el;
   }
 
+  /** 长列表的分页条：只有一页时返回 null（调用方直接不插进 DOM）。
+   *  只画两个箭头 —— 页码和总数已经在统计行里写了，重复一遍反而挤。
+   *  opt.left = 靠左（星光碎片那一行要和排序 / 全选并排）；opt.bare = 去掉上下留白。 */
+  function pagerBar(page, size, total, onGo, opt) {
+    const pages = Math.max(1, Math.ceil(total / Math.max(1, size)));
+    const p = Math.min(pages, Math.max(1, Math.floor(num(page)) || 1));
+    if (pages <= 1) return null;
+    const prev = h(
+      'button',
+      { class: 'tgtk-pgbtn', type: 'button', title: '上一页', disabled: p <= 1 ? 'disabled' : null },
+      '←'
+    );
+    const next = h(
+      'button',
+      { class: 'tgtk-pgbtn', type: 'button', title: '下一页', disabled: p >= pages ? 'disabled' : null },
+      '→'
+    );
+    prev.addEventListener('click', () => {
+      if (p > 1) onGo(p - 1);
+    });
+    next.addEventListener('click', () => {
+      if (p < pages) onGo(p + 1);
+    });
+    return h(
+      'div',
+      {
+        class:
+          'tgtk-pager' +
+          (opt && opt.left ? ' tgtk-pagerleft' : '') +
+          (opt && opt.bare ? ' tgtk-pagerbare' : ''),
+      },
+      prev,
+      opt && opt.info ? h('span', { class: 'tgtk-pginfo' }, `第 ${p} / ${pages} 页`) : null,
+      next
+    );
+  }
+
   function buildUI() {
     const fab = HDOC.getElementById('tgtk-fab');
 
@@ -8286,13 +11000,19 @@
     const tabDefs = [
       ['temple', '筛塔'],
       ['hold', '持股'],
-      ['fantasy', '幻想乡'],
+      ['fantasy', '查询'],
       ['fav', '收藏'],
       ['magic', '道具'],
       ['ico', 'ICO'],
       ['cover', '圣殿'],
       ['log', '账本'],
+      ['trade', '买卖'],
     ];
+    // 标签栏一页放 8 个，剩下的用左右箭头翻页（9 个挤一行会把字压得看不清）
+    tabCountMem = tabDefs.length;
+    const TAB_PER_PAGE = 8;
+    const tabPages = Math.max(1, Math.ceil(tabDefs.length / TAB_PER_PAGE));
+    let tabPage = 0;
     const tabBtns = tabDefs.map(([k, t]) =>
       h('button', { class: 'tgtk-tab', type: 'button', 'data-tab': k }, t)
     );
@@ -8302,18 +11022,28 @@
     const field = select(
       'tgtk-field',
       [
-        ['Assets', '当前固定资产'],
-        ['Sacrifices', '固定资产上限'],
+        ['Assets', '当前固资'],
+        ['Sacrifices', '固资上限'],
       ],
       S.field
     );
     const coverSel = select(
       'tgtk-cover',
       [
-        ['default', '未换过塔图'],
-        ['custom', '已换过塔图'],
+        ['default', '未更换'],
+        ['custom', '已更换'],
       ],
       S.cover === 'custom' ? 'custom' : 'default'
+    );
+    // 比较符：< / = / > 可切换（以前写死 <，想筛「固资够用的」只能反过来填）
+    const thrOp = select(
+      'tgtk-throp',
+      [
+        ['<', '<'],
+        ['=', '='],
+        ['>', '>'],
+      ],
+      S.thrOp === '=' || S.thrOp === '>' ? S.thrOp : '<'
     );
     // 两个筛选条件各自一个勾选：不勾就不参与筛选，都不勾 = 显示全部。
     // （原来的「显示全部」开关删掉了，它和阈值的组合容易互相打架）
@@ -8354,6 +11084,8 @@
       class: 'tgtk-btn', type: 'button', title: '复制当前筛出的全部角色 ID（空格分隔）',
     }, '复制');
     const templeStat = h('div', { class: 'tgtk-stat' }, '设置阈值后点扫描');
+    // 原来这里是一段固定的「筛选前提」说明；现在改成实时显示当前筛选条件
+    const templeNote = h('div', { class: 'tgtk-note' }, '');
     const templeList = h('div', { class: 'tgtk-list' });
 
     // 我的塔模式下预填用户名；空着的时候也随时补（切页 / 清空过后回到本页）
@@ -8367,46 +11099,131 @@
     };
     ensureTempleUser();
 
+    // 等级区间（最高两位数字，输入框就做小一点）+ 排序（筛塔）
+    const tLvMin = h('input', {
+      id: 'tgtk-tpllvmin', type: 'number', min: '0', max: '99', step: '1', placeholder: '最低', value: S.tplLvMin,
+      title: '角色等级下限（0 = 0 级，含 ST）；留空不限，最多两位',
+    });
+    const tLvMax = h('input', {
+      id: 'tgtk-tpllvmax', type: 'number', min: '0', max: '99', step: '1', placeholder: '最高', value: S.tplLvMax,
+      title: '角色等级上限；留空不限，写反了会自动换过来',
+    });
+    const chkLevel = h('input', { id: 'tgtk-fillevel', type: 'checkbox' });
+    chkLevel.checked = S.filLevel !== false;
+    const TPL_SORTS = [
+      ['capAsc', '固资从低到高'],
+      ['capDesc', '固资从高到低'],
+      ['capMaxDesc', '固资上限从高到低'],
+      ['capMaxAsc', '固资上限从低到高'],
+      ['lvDesc', '等级从高到低'],
+      ['lvAsc', '等级从低到高'],
+    ];
+    const tSortSel = select(
+      'tgtk-tplsort',
+      TPL_SORTS,
+      TPL_SORTS.some(([v]) => v === S.tplSort) ? S.tplSort : 'capAsc'
+    );
+
+    // 损坏筛选：三档
+    //   已损坏 = 当前固资 < 250（站点判据：低于 250 不发道具、角色页也不画）
+    //   有损坏 = 250 ≤ 当前固资 < 固资上限（能修，但没修满）
+    //   未损坏 = 当前固资 ≥ 固资上限（修满了）
+    // 「全部」本身就不参与筛选，所以这一项不需要勾选框
+    const tplDmgSel = select(
+      'tgtk-tpldmg',
+      [
+        ['', '全部'],
+        ['bad', '已损坏'],
+        ['partial', '有损坏'],
+        ['good', '未损坏'],
+      ],
+      ['bad', 'partial', 'good'].includes(S.tplDamage) ? S.tplDamage : ''
+    );
+    // 冲星筛选：塔的星之力 > 0 算已冲
+    const tplStarSel = select(
+      'tgtk-tplstar',
+      [
+        ['', '全部'],
+        ['starred', '已冲'],
+        ['unstarred', '未冲'],
+      ],
+      S.tplStar === 'starred' || S.tplStar === 'unstarred' ? S.tplStar : ''
+    );
+
     const templeView = h(
       'div',
       { class: 'tgtk-view', 'data-view': 'temple' },
-      // 勾选在筛选项右边：不勾就不按这个条件筛
+      // 第 1 行：左 = 用户名，右 = 固定资产筛选（< / = / > 可切换）
       h(
         'div',
-        { class: 'tgtk-line' },
-        h('span', { class: 'tgtk-label' }, '固定资产 <'),
-        thr,
-        field,
+        { class: 'tgtk-prow' },
         h(
-          'label',
-          { class: 'tgtk-chk tgtk-chkend', title: '勾上 = 按这个条件筛选；不勾 = 这个条件不参与（两个都不勾 = 显示全部）' },
-          chkAssets
+          'div',
+          { class: 'tgtk-pgroup tgtk-pgrow' },
+          h('span', { class: 'tgtk-label tgtk-pglabel' }, '用户名'),
+          tUser
+        ),
+        h(
+          'div',
+          { class: 'tgtk-pgroup tgtk-pgright' },
+          h('span', { class: 'tgtk-label' }, '固资'),
+          thrOp,
+          thr,
+          field,
+          h(
+            'label',
+            { class: 'tgtk-chk tgtk-chkend', title: '勾上 = 按这个条件筛选；不勾 = 这个条件不参与' },
+            chkAssets
+          )
         )
       ),
-      // 用户名框移到「塔图」右边，左边加提示字样；原来的位置空出来（面板更紧凑）
+      // 第 2 行：左 = 塔图（框和上面的用户名框左对齐），右 = 等级区间
       h(
         'div',
-        { class: 'tgtk-line' },
-        h('span', { class: 'tgtk-label' }, '塔图'),
-        coverSel,
+        { class: 'tgtk-prow' },
         h(
-          'label',
-          { class: 'tgtk-chk tgtk-chkend', title: '勾上 = 按这个条件筛选；不勾 = 这个条件不参与（两个都不勾 = 显示全部）' },
-          chkCover
+          'div',
+          { class: 'tgtk-pgroup' },
+          h('span', { class: 'tgtk-label tgtk-pglabel' }, '塔图'),
+          coverSel,
+          h(
+            'label',
+            { class: 'tgtk-chk tgtk-chkend', title: '勾上 = 按这个条件筛选；不勾 = 这个条件不参与' },
+            chkCover
+          )
         ),
-        // 用户名整组往右靠，别让勾选框看起来像「用户名」的开关
         h(
-          'span',
-          { class: 'tgtk-userwrap' },
-          h('span', { class: 'tgtk-label' }, '用户名'),
-          tUser
+          'div',
+          { class: 'tgtk-pgroup tgtk-pgright' },
+          h('span', { class: 'tgtk-label' }, '等级'),
+          tLvMin,
+          h('span', { class: 'tgtk-dash' }, '—'),
+          tLvMax,
+          h(
+            'label',
+            { class: 'tgtk-chk tgtk-chkend', title: '勾上 = 按这个条件筛选；不勾 = 这个条件不参与' },
+            chkLevel
+          )
+        )
+      ),
+      // 第 3 行：左 = 排序，右 = 损坏 + 冲星（两个下拉选「全部」就都不参与，所以没有勾选框）
+      h(
+        'div',
+        { class: 'tgtk-prow' },
+        h('div', { class: 'tgtk-pgroup' }, h('span', { class: 'tgtk-label tgtk-pglabel' }, '排序'), tSortSel),
+        h(
+          'div',
+          { class: 'tgtk-pgroup tgtk-pgright' },
+          h('span', { class: 'tgtk-label' }, '损坏'),
+          tplDmgSel,
+          h('span', { class: 'tgtk-label' }, '冲星'),
+          tplStarSel
         )
       ),
       h('div', { class: 'tgtk-tabs' }, srcBtns),
       tCtxChars,
       h('div', { class: 'tgtk-line tgtk-actions' }, tRun, tCopy),
-      h('div', { class: 'tgtk-note' },
-        `筛选前提：只统计已建成圣殿（固定资产上限 ≥ ${TEMPLE_MIN_CAP}）；上限不足的未建成塔会自动排除。LINK 塔和「我的塔」里的损坏塔会一起并进来`),
+      templeNote,
       templeStat,
       templeList
     );
@@ -8418,24 +11235,42 @@
       placeholder: '角色名 / 完整 ID，多个用空格隔开',
     });
     const hSearchFav = favBtn();
-    const lvMin = h('input', { id: 'tgtk-lvmin', type: 'number', min: '0', placeholder: '最低', value: S.lvMin });
-    const lvMax = h('input', { id: 'tgtk-lvmax', type: 'number', min: '0', placeholder: '最高', value: S.lvMax });
-    const minAmt = h('input', { id: 'tgtk-minamt', type: 'number', min: '0', placeholder: '0', value: S.minAmount });
+    const lvMin = h('input', { id: 'tgtk-lvmin', type: 'number', min: '-3', max: '20', step: '1', placeholder: '最低', value: S.lvMin, title: '负数是 ST（退市观察期）：-1 = ST1 / -2 = ST2 / -3 = ST3；0 以上是角色等级' });
+    const lvMax = h('input', { id: 'tgtk-lvmax', type: 'number', min: '-3', max: '20', step: '1', placeholder: '最高', value: S.lvMax, title: '负数是 ST（退市观察期）：-1 = ST1 / -2 = ST2 / -3 = ST3；0 以上是角色等级' });
+    const minAmt = h('input', { id: 'tgtk-minamt', type: 'number', min: '0', step: '1', placeholder: '最低', value: S.minAmount, title: '持股数下限，留空 = 不限' });
+    const maxAmt = h('input', { id: 'tgtk-maxamt', type: 'number', min: '0', step: '1', placeholder: '最高', value: S.maxAmount, title: '持股数上限，留空 = 不限' });
+    // 已建塔 / 未建塔：数据来自「我的全部圣殿」队列（和置顶共用，不发额外请求）
+    const towerSel = select(
+      'tgtk-holdtower',
+      [
+        ['', '全部'],
+        ['built', '已建塔'],
+        ['none', '未建塔'],
+      ],
+      S.holdTower === 'built' || S.holdTower === 'none' ? S.holdTower : ''
+    );
     const sortSel = select(
       'tgtk-sort',
       [
         ['levelDesc', '等级从高到低'],
         ['levelAsc', '等级从低到高'],
-        ['amountDesc', '持股数从多到少'],
-        ['valueDesc', '市值从高到低'],
+        ['amountDesc', '持股从多到少'],
+        ['amountAsc', '持股从少到多'],
+        ['upDesc', '升级从多到少'],
+        ['upAsc', '升级从少到多'],
       ],
-      S.sortBy
+      ['levelDesc', 'levelAsc', 'amountDesc', 'amountAsc', 'upDesc', 'upAsc'].includes(S.sortBy)
+        ? S.sortBy
+        : 'levelDesc'
     );
     const hRun = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '扫描');
     const hCopy = h('button', {
       class: 'tgtk-btn', type: 'button', title: '复制当前筛出的全部角色 ID（空格分隔）',
     }, '复制');
     const holdStat = h('div', { class: 'tgtk-stat' }, '读取自己的全部持仓，可按角色名 / ID、等级区间筛选');
+    // 统计文字和翻页箭头同一行：统计贴左、箭头贴右（箭头不再单独占一整行）
+    const holdPager = h('div', { class: 'tgtk-holdpager' });
+    const holdBar = h('div', { class: 'tgtk-resultbar' }, holdStat, holdPager);
     const holdList = h('div', { class: 'tgtk-list' });
 
     const holdView = h(
@@ -8449,16 +11284,25 @@
         lvMin,
         h('span', { class: 'tgtk-dash' }, '—'),
         lvMax,
-        h('span', { class: 'tgtk-label' }, '最少持股'),
-        minAmt
+        h('span', { class: 'tgtk-label' }, '数量'),
+        minAmt,
+        h('span', { class: 'tgtk-dash' }, '—'),
+        maxAmt
       ),
-      line('排序', sortSel),
+      h(
+        'div',
+        { class: 'tgtk-line' },
+        h('span', { class: 'tgtk-label' }, '排序'),
+        sortSel,
+        h('span', { class: 'tgtk-label' }, '圣殿'),
+        towerSel
+      ),
       h('div', { class: 'tgtk-line tgtk-actions' }, hRun, hCopy),
-      holdStat,
+      holdBar,
       holdList
     );
 
-    /* ---- 幻想乡 ---- */
+    /* ---- 查询（幻想乡 / 实际流通 / 英灵殿） ---- */
     const fInput = input('tgtk-fchars', S.fchars || currentCharacterId(), {
       placeholder: '角色 ID，可多个（逗号分隔）',
     });
@@ -8468,13 +11312,186 @@
     const fStat = h('div', { class: 'tgtk-stat' }, '查询「幻想乡」持有该角色的股数与占比');
     const fList = h('div', { class: 'tgtk-list' });
 
+    // 查询对象：幻想乡持仓 / 角色实际流通（站点流通量周更，实际值要自己∑持股人）/ 英灵殿持仓
+    const F_MODE_TEXT = {
+      fantasy: '查询「幻想乡」持有该角色的股数与占比',
+      live: '实际流通 = 各持股人∑持股 + 奖池（含幻想乡）；站点流通量每周日才更新，所以用它看本周结算后会不会升级',
+      valhalla: '查询「英灵殿」持有该角色的股数与占比（持股含挂单卖出中，和角色页口径一致）',
+    };
+    const fModes = [
+      ['fantasy', '幻想乡'],
+      ['live', '查流通'],
+      ['valhalla', '英灵殿'],
+    ].map(([m, t]) => h('button', { class: 'tgtk-segbtn', type: 'button', 'data-fmode': m }, t));
+    const fSeg = h('div', { class: 'tgtk-seg tgtk-fseg' }, fModes);
+
     const fantasyView = h(
       'div',
       { class: 'tgtk-view', 'data-view': 'fantasy' },
       line('角色 ID', fInput, fInputFav, clearBtn(fInput)),
+      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '查询'), fSeg),
       h('div', { class: 'tgtk-line tgtk-actions' }, fRun),
       fStat,
       fList
+    );
+
+    /* ---- 买卖（批量改价） ---- */
+    const tradeModeBtns = [
+      ['bid', '买入'],
+      ['ask', '卖出'],
+      ['order', '挂单'],
+    ].map(([m, t]) => h('button', { class: 'tgtk-segbtn', type: 'button', 'data-tmode': m }, t));
+    const tradeSeg = h('div', { class: 'tgtk-seg tgtk-fseg' }, tradeModeBtns);
+
+    const tradeRead = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '读取挂单');
+    // 四个入口都在功能栏：读取 / 批量改价（多选开关）/ 批量撤单（多选撤单）/ 预览
+    const tradeBulkBtn = h('button', {
+      class: 'tgtk-btn' + (S.tradeBulk ? ' tgtk-primary' : ''), type: 'button',
+      title: '批量改价：每行的「修改」变成「选中」，攒一批再统一改',
+    }, '批量改价');
+    const tradeCancelBtn = h('button', {
+      class: 'tgtk-btn' + (tradeCancel ? ' tgtk-danger' : ''), type: 'button',
+      title: '批量撤单：每行的「修改」变成「选中」，选好后点「预览」再确认撤单',
+    }, '批量撤单');
+    // 「预览」既是批量改价的出口，也是批量撤单的出口 —— 看当前处在哪个模式
+    const tradePreviewBtn = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '预览');
+
+    // 批量模式才出现：全选 / 反选 + 新价设置
+    const tradeAll = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button', title: '选中当前列表里的全部挂单' }, '全选');
+    const tradeNone = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button', title: '选中状态反过来' }, '反选');
+    const tradePricing = select(
+      'tgtk-tpricing',
+      [
+        ['manual', '手动修改'],
+        ['same', '统一价格'],
+        ['adjust', '统一增减'],
+        ['pct', '按百分比'],
+      ],
+      ['pct', 'adjust', 'manual'].indexOf(S.tradePricing) >= 0 ? S.tradePricing : 'same'
+    );
+    const tradePrice = input('tgtk-tprice', S.tradePrice || '', {
+      type: 'number', min: '0', step: '0.5', placeholder: '统一价',
+    });
+    // 「统一增减」：填 100 = 每笔 +100，填 -100 = 每笔 -100
+    const tradeAdjust = input('tgtk-tadjust', S.tradeAdjust || '', {
+      type: 'number', step: '1', placeholder: '±100',
+    });
+    const tradePct = input('tgtk-tpct', S.tradePct || '', {
+      type: 'number', step: '1', placeholder: '如 -10',
+    });
+    // 框 + 「%」是一个整体：只显示数字看不出是价格还是百分点
+    const tradePctWrap = h(
+      'span',
+      { class: 'tgtk-tpctwrap', hidden: S.tradePricing === 'pct' ? null : 'hidden' },
+      tradePct,
+      h('i', { class: 'tgtk-tpctunit' }, '%')
+    );
+    const tradeBulkLabel = h('span', { class: 'tgtk-label tgtk-tbulklabel' }, '新价');
+    const tradeBulkBar = h(
+      'div',
+      { class: 'tgtk-line tgtk-tbulkbar', hidden: S.tradeBulk ? null : 'hidden' },
+      tradeBulkLabel,
+      tradePricing,
+      tradePrice,
+      tradeAdjust,
+      tradePctWrap,
+      // 全选 / 反选放「新价」右边（用户习惯先定好价，再圈要改哪些）
+      h('span', { class: 'tgtk-tbulksp' }),
+      tradeAll,
+      tradeNone
+    );
+
+    const tradeStat = h('div', { class: 'tgtk-stat' }, '点「读取挂单」加载你的买单 / 卖单');
+    const tradeList = h('div', { class: 'tgtk-list tgtk-tradelist' });
+
+    // 预览模式底部：返回列表 + 取消全部 + 确认执行
+    const tradeBack = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button' }, '返回列表');
+    const tradeDropAll = h(
+      'button',
+      { class: 'tgtk-btn tgtk-mini', type: 'button', title: '清空待改清单，一笔都不改' },
+      '取消全部'
+    );
+    const tradeRunBtn = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button' }, '确认执行');
+    const tradePrevBar = h(
+      'div',
+      { class: 'tgtk-line tgtk-actions tgtk-tprevbar', hidden: 'hidden' },
+      tradeBack,
+      tradeDropAll,
+      tradeRunBtn
+    );
+    const tradeLog = h('div', { class: 'tgtk-logbox' });
+    const tradeActions = h(
+      'div',
+      { class: 'tgtk-line tgtk-actions' },
+      tradeRead, tradeBulkBtn, tradeCancelBtn, tradePreviewBtn
+    );
+
+    /* ---- 挂单（雏形）：粘角色 ID → 加进列表 → 填价量 → 批量挂出去 ---- */
+    const orderInput = h('input', {
+      class: 'tgtk-oinput', type: 'text',
+      placeholder: '角色 ID，多个用逗号 / 空格分隔',
+    });
+    const orderAddBtn = h('button', { class: 'tgtk-btn tgtk-mini tgtk-primary', type: 'button' }, '添加');
+    const orderPageBtn = h('button', {
+      class: 'tgtk-btn tgtk-mini', type: 'button', title: '把当前角色页的角色 ID 填进来',
+    }, '本页');
+    const orderClearBtn = h('button', {
+      class: 'tgtk-btn tgtk-mini', type: 'button', title: '清空待挂列表（已经挂出去的单不受影响）',
+    }, '清空');
+    const orderFillBtn = h('button', {
+      class: 'tgtk-btn tgtk-mini', type: 'button', title: '单价都填成当前现价（自动取到站点允许的档位）',
+    }, '按现价填');
+    const orderDirBtns = [
+      ['bid', '买入'], ['ask', '卖出'],
+    ].map(([m, t]) => h('button', { class: 'tgtk-btn tgtk-mini tgtk-odir', type: 'button', 'data-odir': m }, t));
+    /* 冰山单：站点 `chara/{bid|ask}/{角色}/{价}/{量}/true` 第 4 段的 /true。
+       盘口只露一角，隐藏真实挂单量（挂单列表里会带「冰」标记）。 */
+    const orderIce = h('input', { type: 'checkbox', class: 'tgtk-oice' });
+    orderIce.checked = !!S.orderIce;
+    orderIce.addEventListener('change', () => {
+      S.orderIce = !!orderIce.checked;
+      persist();
+      syncOrderStat();
+    });
+    const orderStat = h('div', { class: 'tgtk-stat' }, '待挂 0 笔');
+    const orderList = h('div', { class: 'tgtk-list tgtk-orderlist' });
+    const orderRunBtn = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button' }, '批量挂单');
+    const orderLog = h('div', { class: 'tgtk-logbox' });
+    const orderView = h(
+      'div',
+      { class: 'tgtk-order', hidden: 'hidden' },
+      h('div', { class: 'tgtk-line tgtk-oline' }, orderInput, orderAddBtn, orderPageBtn, orderClearBtn),
+      h(
+        'div',
+        { class: 'tgtk-line tgtk-oline' },
+        h('span', { class: 'tgtk-label' }, '方向'),
+        orderDirBtns,
+        h('span', { class: 'tgtk-tbulksp' }),
+        h(
+          'label',
+          { class: 'tgtk-chk tgtk-oicewrap', title: '冰山单：盘口只露一角（批量改价重挂时也会按冰山重挂）' },
+          orderIce,
+          h('span', null, '冰山单')
+        ),
+        orderFillBtn
+      ),
+      orderStat,
+      orderList,
+      h('div', { class: 'tgtk-line tgtk-actions' }, orderRunBtn),
+      orderLog
+    );
+
+    const tradeView = h(
+      'div',
+      { class: 'tgtk-view', 'data-view': 'trade' },
+      tradeSeg,
+      tradeActions,
+      tradeBulkBar,
+      tradeStat,
+      tradeList,
+      tradePrevBar,
+      orderView,
+      tradeLog
     );
 
     /* ---- 收藏 ---- */
@@ -8558,7 +11575,7 @@
       id: 'tgtk-synccode', rows: '3',
       placeholder: '点「导出」生成同步码；把另一台设备的同步码粘贴到这里点「导入」',
     });
-    const syncStat = h('div', { class: 'tgtk-stat' }, '收藏与置顶名单默认存在本机；用同步码或云同步把它们带到别的设备');
+    const syncStat = h('div', { class: 'tgtk-stat' }, '收藏、置顶/置底名单与常用设置默认存在本机；用同步码或云同步（Gist/接口）可带到另一台设备，组件版 ↔ 油猴版通用');
     const bSyncExport = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '导出同步码');
     const bSyncImport = h('button', { class: 'tgtk-btn', type: 'button' }, '导入同步码');
     const bSyncCreate = h('button', { class: 'tgtk-btn', type: 'button' }, '创建 Gist');
@@ -8617,8 +11634,9 @@
     syncBox.appendChild(h('div', { class: 'tgtk-line tgtk-actions' }, bSyncExport, bSyncImport, bFavImport));
     syncBox.appendChild(favImportBox);
     syncBox.appendChild(h('div', { class: 'tgtk-note' },
-      '同步码含收藏、置顶名单与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
-      '在 Bangumi 组件里，置顶名单与每行个数还会自动存进组件云设置（停用组件会一并删除）。'));
+      '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
+      '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。' +
+      '在 Bangumi 组件里，置顶名单与每行个数还会额外自动存进组件云设置（仅组件环境可用，停用组件会一并删除）。'));
 
     const favView = h(
       'div',
@@ -8652,8 +11670,9 @@
         MAGIC_DEFS[m].label
       )
     );
-    const mFrom = input('tgtk-mfrom', S.mFrom || currentCharacterId(), { placeholder: '炮塔角色 ID 或角色名' });
-    if (!S.mFrom && mFrom.value) S.mFrom = mFrom.value;
+    const mFrom = input('tgtk-mfrom', magicFromOf(S.magic) || currentCharacterId(), {
+      placeholder: '炮塔角色 ID 或角色名',
+    });
     const mFromFav = favBtn();
     const mTo = input('tgtk-mto', S.mTo, { placeholder: '目标角色 ID 或角色名' });
     const mToFav = favBtn();
@@ -8798,19 +11817,45 @@
     starEstimateRefresh = refreshStarEstimate;
     const sStat = h('div', { class: 'tgtk-stat' }, '给每个角色贡献指定数量的星之力（1 固资 = 1 星之力）；每批自动按这座塔的固资上限切分，不用手填单次');
     const sLog = h('div', { class: 'tgtk-logbox' });
-    const starBox = h(
-      'div',
-      { class: 'tgtk-starbox' },
-      h('div', { class: 'tgtk-blocktitle' }, '一键冲星'),
-      line('角色', sChar, sCharFav, clearBtn(sChar)),
-      line('数量', sAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '星之力 / 每个角色'))),
-      // 每批自动取塔上限，所以原来的「单次」输入框没用了；腾出的位置放收尾补资口径
-      line('结束补资', sEndWrap),
-      h('div', { class: 'tgtk-line tgtk-chkline' }, h('label', { class: 'tgtk-chk' }, sFill, ' 固资不足时自动献祭补充')),
-      h('div', { class: 'tgtk-line tgtk-actions' }, sRun, sEstimate, sStop),
-      sStat,
-      sLog
+    /* 折叠头：和个人页「圣殿置底」同一套（secthead / sectbody / caret） */
+    const makeSec = (title) => {
+      const count = h('span', { class: 'tgtk-sectcount' }, '');
+      const caret = h('span', { class: 'tgtk-caret' }, '▸');
+      const main = h(
+        'button',
+        { class: 'tgtk-sectmain', type: 'button', title: '点一下展开 / 收起' },
+        caret,
+        h('span', { class: 'tgtk-colname' }, title),
+        count
+      );
+      const head = h('div', { class: 'tgtk-secthead' }, main);
+      const body = h('div', { class: 'tgtk-sectbody', hidden: 'hidden' });
+      const setOpen = (v) => {
+        const open = !!v;
+        body.hidden = !open;
+        caret.textContent = open ? '▾' : '▸';
+        head.classList.toggle('tgtk-secton', open);
+      };
+      main.addEventListener('click', () => {
+        setOpen(body.hidden);
+        hideCharaSuggest();
+      });
+      return { head, body, setOpen, count };
+    };
+    const starSec = makeSec('一键冲星');
+    const sdSec = makeSec('星光碎片');
+
+    const starBox = h('div', { class: 'tgtk-starbox' }, starSec.head, starSec.body);
+    starSec.body.appendChild(line('角色', sChar, sCharFav, clearBtn(sChar)));
+    starSec.body.appendChild(line('数量', sAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '星之力 / 每个角色'))));
+    // 每批自动取塔上限，所以原来的「单次」输入框没用了；腾出的位置放收尾补资口径
+    starSec.body.appendChild(line('结束补资', sEndWrap));
+    starSec.body.appendChild(
+      h('div', { class: 'tgtk-line tgtk-chkline' }, h('label', { class: 'tgtk-chk' }, sFill, ' 固资不足时自动献祭补充'))
     );
+    starSec.body.appendChild(h('div', { class: 'tgtk-line tgtk-actions' }, sRun, sEstimate, sStop));
+    starSec.body.appendChild(sStat);
+    starSec.body.appendChild(sLog);
 
     /* ---- 星光碎片 ---- */
     const sdTarget = input('tgtk-sdtarget', S.sdTarget || '', { placeholder: '目标角色 ID 或角色名（自己的塔）' });
@@ -8824,44 +11869,103 @@
       { id: 'tgtk-sdsort', class: 'tgtk-btn tgtk-mini tgtk-sdsort', type: 'button', title: '切换燃料候选的排序' },
       '多→少'
     );
-    // 只按等级过滤：填几就只看 Lv 几的角色，留空看全部
-    const sdLevel = h('input', {
-      id: 'tgtk-sdlevel',
-      type: 'number',
-      min: '0',
-      step: '1',
-      value: S.sdLevel === '' || S.sdLevel === null || S.sdLevel === undefined ? '' : String(S.sdLevel),
-      placeholder: '全部等级',
-      title: '只看这个等级的角色；留空 = 全部等级，填 0 = 只看 Lv0（ST / 退市重组）',
-    });
+    // 等级区间：和持股页一致（留空 = 不限；0 = 普通 Lv0；-1/-2/-3 = ST1/ST2/ST3）
+    // 旧版只有一个「只看某一个等级」的框，第一次打开新版时把它的值迁移成「最低 = 最高」
+    const sdLvOld = S.sdLevel === '' || S.sdLevel === null || S.sdLevel === undefined ? '' : String(S.sdLevel);
+    if (sdLvOld !== '' && !S.sdLvMigrated) {
+      S.sdLvMin = sdLvOld;
+      S.sdLvMax = sdLvOld;
+      S.sdLvMigrated = true;
+      S.sdLevel = '';
+      persist();
+    }
+    const sdLvAttrs = { type: 'number', min: '-3', max: '20', step: '1' };
+    const sdLvMinEl = h(
+      'input',
+      Object.assign({ id: 'tgtk-sdlvmin', placeholder: '最低', value: S.sdLvMin === undefined || S.sdLvMin === null ? '' : String(S.sdLvMin) }, sdLvAttrs, {
+        title: '留空 = 不限；0 = 普通 Lv0；-1 / -2 / -3 = ST1 / ST2 / ST3（退市观察期）',
+      })
+    );
+    const sdLvMaxEl = h(
+      'input',
+      Object.assign({ id: 'tgtk-sdlvmax', placeholder: '最高', value: S.sdLvMax === undefined || S.sdLvMax === null ? '' : String(S.sdLvMax) }, sdLvAttrs, {
+        title: '留空 = 不限；区间写反了会自动换过来',
+      })
+    );
+    // 清空燃料队列：放在翻页行、全选左边；点一下只是「上膛」，再点一下才真清（防误触）
+    const sdClear = h(
+      'button',
+      {
+        id: 'tgtk-sdclear',
+        class: 'tgtk-btn tgtk-mini tgtk-sdclear',
+        type: 'button',
+        title: '清空整个燃料队列（点一次后要再点一次确认）',
+      },
+      '清空列表'
+    );
+    // 全选：一次最多加 50 只（有活股的），避免一下进上千只把队列撑爆
+    const sdAll = h(
+      'button',
+      {
+        id: 'tgtk-sdall',
+        class: 'tgtk-btn tgtk-mini',
+        type: 'button',
+        title: '把当前筛选结果里「有活股」的角色按当前排序加进队列（一次最多 50 只，可再点继续）',
+      },
+      '全选'
+    );
     const sdPick = h('div', { id: 'tgtk-sdpick', class: 'tgtk-pick' });
     const sdList = h('div', { class: 'tgtk-sdlist' });
+    // 翻页条插在这里（和排序、全选同一行）：左箭头 / 排序 / …… / 全选
+    const sdPageBox = h('div', { id: 'tgtk-sdpage', class: 'tgtk-sdpage' });
+    const sdPgRow = h(
+      'div',
+      { class: 'tgtk-line tgtk-sdpgrow' },
+      sdPageBox,
+      sdSort,
+      h('span', { class: 'tgtk-spacer' }),
+      sdClear,
+      sdAll
+    );
     const sdStat = h('div', { id: 'tgtk-sdstat', class: 'tgtk-stat' }, '读取自己的全部持仓，按持股从多到少排列，搜索 / 多选燃料都按点选顺序消耗');
     const sdAmount = h('input', {
       id: 'tgtk-sdamount',
       type: 'number',
       min: '1',
       step: '100',
-      value: String(num(S.sdAmount) || 100),
-      title: '这次合计消耗多少股；按燃料队列顺序依次扣，凑够就停',
+      value: S.sdAmount === '' || S.sdAmount === null || S.sdAmount === undefined ? '' : String(num(S.sdAmount) || ''),
+      placeholder: '不限',
+      title: '这次合计消耗多少股；按燃料队列顺序依次扣，凑够就停。留空 = 不设上限，把选中的燃料全部用完',
     });
     const sdRun = h('button', { id: 'tgtk-sdrun', class: 'tgtk-btn tgtk-primary', type: 'button' }, '充能');
     const sdEst = h('span', { id: 'tgtk-sdest', class: 'tgtk-sdest' }, '预计 +?');
     const sdLog = h('div', { class: 'tgtk-logbox' });
-    const sdBox = h(
-      'div',
-      { class: 'tgtk-starbox' },
-      h('div', { class: 'tgtk-blocktitle' }, '星光碎片'),
-      line('目标', sdTarget, sdTargetFav, h('span', { class: 'tgtk-inline' }, h('i', null, '自己的圣殿'))),
-      line('等级', sdLevel, h('span', { class: 'tgtk-inline' }, h('i', null, '留空 = 全部'))),
-      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdLoad, sdSort),
-      line('数量', sdAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '股 · 依次扣')), sdRun, sdEst),
-      // 燃料队列放在候选列表上面：选得多了队列会占好几行，放下面会把「选」按钮挤到很远
-      sdPick,
-      sdStat,
-      sdList,
-      sdLog
+    const sdBox = h('div', { class: 'tgtk-starbox' }, sdSec.head, sdSec.body);
+    sdSec.body.appendChild(
+      line('目标', sdTarget, sdTargetFav, h('span', { class: 'tgtk-inline' }, h('i', null, '自己的圣殿')))
     );
+    sdSec.body.appendChild(
+      line(
+        '等级',
+        sdLvMinEl,
+        h('span', { class: 'tgtk-dash' }, '—'),
+        sdLvMaxEl,
+        h('span', { class: 'tgtk-inline' }, h('i', null, '留空 = 全部 · -1/-2/-3 = ST'))
+      )
+    );
+    sdSec.body.appendChild(
+      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdLoad)
+    );
+    sdSec.body.appendChild(
+      line('数量', sdAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '股 · 留空 = 全部')), sdRun, sdEst)
+    );
+    // 燃料队列放在候选列表上面：选得多了队列会占好几行，放下面会把「选」按钮挤到很远
+    sdSec.body.appendChild(sdPick);
+    // 翻页 / 排序 / 全选同一行：翻页贴最左，全选贴最右
+    sdSec.body.appendChild(sdPgRow);
+    sdSec.body.appendChild(sdStat);
+    sdSec.body.appendChild(sdList);
+    sdSec.body.appendChild(sdLog);
 
     const magicView = h(
       'div',
@@ -8951,6 +12055,35 @@
     const pinStat = h('div', { class: 'tgtk-stat tgtk-pinstat' }, '');
     const pinListBox = h('div', { class: 'tgtk-pinlist' });
 
+    /* ---- 置顶的折叠头：和置底同一个结构（左边展开 / 收起，右边总开关） ---- */
+    const pinCaret = h('span', { class: 'tgtk-caret' }, '▸');
+    const pinHeadCount = h('span', { class: 'tgtk-sectcount' }, '');
+    const pinMain = h(
+      'button',
+      { class: 'tgtk-sectmain', type: 'button', title: '点一下展开 / 收起置顶设置' },
+      pinCaret,
+      h('span', { class: 'tgtk-colname' }, '个人页圣殿置顶'),
+      pinHeadCount
+    );
+    const pinHead = h('div', { class: 'tgtk-secthead' }, pinMain, pinSwitch);
+    const pinBody = h(
+      'div',
+      { class: 'tgtk-sectbody', hidden: 'hidden' },
+      h('div', { class: 'tgtk-line' }, pinAdd, pinAddBtn, pinFav, clearBtn(pinAdd)),
+      pinStat,
+      pinListBox
+    );
+    const setPinOpen = (v) => {
+      const open = !!v;
+      pinBody.hidden = !open;
+      pinCaret.textContent = open ? '▾' : '▸';
+      pinHead.classList.toggle('tgtk-secton', open);
+    };
+    pinMain.addEventListener('click', () => {
+      setPinOpen(pinBody.hidden);
+      hideCharaSuggest();
+    });
+
     /* ---- 名字 / ID → 角色（置顶、置底共用）----
      * 以前直接拿搜索结果第 1 条：输「白」搜出来第一条是「白穗」，于是置顶的是别人。
      * 现在先按「完全同名 > 前缀 > 包含」排，再在重名里优先挑「我有这座塔」的那个，
@@ -9024,13 +12157,16 @@
     /* ---- 个人页圣殿置底：平时收成一条，展开才是配置 ---- */
     const botHeadCount = h('span', { class: 'tgtk-sectcount' }, '');
     const botCaret = h('span', { class: 'tgtk-caret' }, '▸');
-    const botHead = h(
+    // 和置顶一样给一个总开关：关掉后名单保留、个人页恢复站点原顺序（不用把名单删光）
+    const botSwitch = h('button', { class: 'tgtk-pintoggle', type: 'button' });
+    const botMain = h(
       'button',
-      { class: 'tgtk-secthead', type: 'button', title: '点一下展开 / 收起置底设置' },
+      { class: 'tgtk-sectmain', type: 'button', title: '点一下展开 / 收起置底设置' },
       botCaret,
       h('span', { class: 'tgtk-colname' }, '个人页圣殿置底'),
       botHeadCount
     );
+    const botHead = h('div', { class: 'tgtk-secthead' }, botMain, botSwitch);
     const botInput = input('tgtk-botadd', '', { placeholder: '角色名 / ID，可多个' });
     const botAddBtn = h('button', { class: 'tgtk-btn', type: 'button' }, '添加');
     const botFav = favBtn('从收藏夹选角色置底');
@@ -9050,21 +12186,29 @@
       botCaret.textContent = open ? '▾' : '▸';
       botHead.classList.toggle('tgtk-secton', open);
     };
-    botHead.addEventListener('click', () => {
+    botMain.addEventListener('click', () => {
       setBotOpen(botBody.hidden);
       hideCharaSuggest();
     });
 
     const renderBotList = () => {
       const bots = botList();
+      const bon = TUI.botOn !== false;
       botListBox.textContent = '';
       botHeadCount.textContent = bots.length ? `已置底 ${bots.length} 座` : '';
+      botSwitch.textContent = bon ? '已开启' : '已关闭';
+      botSwitch.classList.toggle('tgtk-off', !bon);
+      botSwitch.title = bon
+        ? '点一下临时关掉，个人页恢复站点原来的顺序'
+        : '点一下开启置底';
       if (!bots.length) {
         botStat.textContent = '还没有置底的角色。展开后输入角色名或完整 ID，点「添加」。';
         return;
       }
       botStat.textContent =
-        `已置底 ${bots.length} 座 · 排在最后一页的最后一个` + (pinSnapBusy ? ' · 正在同步塔数据…' : '');
+        `已置底 ${bots.length} 座` +
+        (bon ? ' · 排在最后一页的最后一个' : ' · 当前已关闭，个人页按站点原顺序显示') +
+        (pinSnapBusy ? ' · 正在同步塔数据…' : '');
       bots.forEach((cid) => {
         const snap = pinSnapGet(cid);
         const nm = (snap && snap.Name) || pinNameGet(cid);
@@ -9110,6 +12254,14 @@
         }, 400);
       }
     };
+
+    botSwitch.addEventListener('click', () => {
+      TUI.botOn = TUI.botOn === false;
+      tuiSave();
+      renderBotList();
+      templeLiveRefresh(false);
+      pinToast(TUI.botOn ? '圣殿置底已开启' : '圣殿置底已关闭');
+    });
 
     const addBotNow = async () => {
       const raw = String(botInput.value || '').trim();
@@ -9177,6 +12329,7 @@
       pinSwitch.textContent = on ? '已开启' : '已关闭';
       pinSwitch.classList.toggle('tgtk-off', !on);
       pinSwitch.title = on ? '点一下临时关掉，个人页恢复站点原来的顺序' : '点一下开启置顶';
+      pinHeadCount.textContent = pins.length ? `已置顶 ${pins.length} 座` : '';
       pinListBox.textContent = '';
       if (!pins.length) {
         pinStat.textContent = '还没有置顶的圣殿。在上面输入角色名或完整 ID，点「置顶」加一个。';
@@ -9401,20 +12554,14 @@
       botHead,
       botBody,
       h('div', { class: 'tgtk-sep' }),
-      h(
-        'div',
-        { class: 'tgtk-line tgtk-pinline' },
-        h('span', { class: 'tgtk-colname' }, '个人页圣殿置顶'),
-        pinSwitch
-      ),
-      h('div', { class: 'tgtk-line' }, pinAdd, pinAddBtn, pinFav, clearBtn(pinAdd)),
-      pinStat,
-      pinListBox
+      pinHead,
+      pinBody
     );
     syncCols();
     syncSeamless();
     syncStarPill();
     setBotOpen(false);
+    setPinOpen(false);
     renderBotList();
     renderPinList();
     // 另一个标签页（旧版 / 新版）改了名单或列数：跟着刷新
@@ -9606,10 +12753,13 @@
       h('div', { class: 'tgtk-notefoot' }, noteStat, h('span', { class: 'tgtk-spacer' }), noteCopy, noteClear)
     );
 
-    /* ---- 一键每日任务：按道具页的配置依次执行三种道具，再买 3 次刮刮乐 ---- */
+    /* ---- 一键每日任务：按道具页的配置依次执行三种道具，再打「圣殿对战」 ---- */
     let dailyOpen = false;
     let dailyRunning = false;
     let dailyStop = false;
+    let duelInfoBusy = false;
+    // 对战那一行的实时状态（剩余原票 / 当前阶段）：refreshDuelInfo 写，refreshDaily 读
+    const dailyDuelStat = { bits: '' };
 
     const dailyChks = {};
     const dailyDescs = {};
@@ -9626,13 +12776,51 @@
       return h('label', { class: 'tgtk-chk tgtk-dailyrow' }, cb, h('b', null, MAGIC_DEFS[m].label), desc);
     });
 
+    /* 圣殿对战（原「刮刮乐」）：出战圣殿留空 = 用圣殿对战里第一座；
+       次数留空 = 把今天剩余的原票打完（站点每日 3 份，每份 1000cc；
+       可领股数以站点「领奖预览」为准，v2.3 起有幻想乡会心等额外牌位）。 */
     const dailyScratch = h('input', { type: 'checkbox' });
     dailyScratch.checked = dailyOn('scratch');
     dailyScratch.addEventListener('change', () => {
       S.dailyOn = Object.assign({}, S.dailyOn, { scratch: dailyScratch.checked });
       persist();
     });
-    const dailyScratchDesc = h('span', { class: 'tgtk-dailydesc' }, '买 3 次 · 每次 1000cc');
+    const dailyDuelHero = h('input', {
+      type: 'text',
+      class: 'tgtk-duelhero',
+      placeholder: '出战圣殿（留空=第一座）',
+      title: '填角色 ID 或角色名；留空就用「圣殿对战」列表里的第一座圣殿出战',
+    });
+    dailyDuelHero.value = String(S.duelHero || '');
+    dailyDuelHero.addEventListener('change', () => {
+      S.duelHero = String(dailyDuelHero.value || '').trim();
+      persist();
+      refreshDaily();
+    });
+    const dailyDuelTimes = h('input', {
+      type: 'number',
+      class: 'tgtk-dueltimes',
+      min: '0',
+      max: '5',
+      step: '1',
+      title: '留空 = 把今天剩余的原票打完；填 N = 最多打 N 份',
+    });
+    dailyDuelTimes.value = S.duelTimes === '' || S.duelTimes === undefined ? '' : String(S.duelTimes);
+    dailyDuelTimes.addEventListener('change', () => {
+      const v = num(dailyDuelTimes.value);
+      S.duelTimes = v > 0 ? Math.max(1, Math.min(5, Math.floor(v))) : '';
+      if (S.duelTimes) dailyDuelTimes.value = String(S.duelTimes);
+      persist();
+      refreshDaily();
+    });
+    const dailyScratchDesc = h('span', { class: 'tgtk-dailydesc' }, '对战 · 每份 1000cc');
+    const dailyScratchOpts = h(
+      'div',
+      { class: 'tgtk-duelopts' },
+      dailyDuelHero,
+      dailyDuelTimes,
+      h('span', { class: 'tgtk-duelunit' }, '份')
+    );
 
     const dailyRunBtn = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '开始');
     const dailyStopBtn = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button', hidden: 'hidden' }, '停止');
@@ -9644,7 +12832,8 @@
       'div',
       { class: 'tgtk-view', 'data-view': 'daily', hidden: 'hidden' },
       ...dailyRows,
-      h('label', { class: 'tgtk-chk tgtk-dailyrow' }, dailyScratch, h('b', null, '刮刮乐'), dailyScratchDesc),
+      h('label', { class: 'tgtk-chk tgtk-dailyrow' }, dailyScratch, h('b', null, '圣殿对战'), dailyScratchDesc),
+      dailyScratchOpts,
       h('div', { class: 'tgtk-line tgtk-actions' }, dailyRunBtn, dailyStopBtn, dailyBackBtn),
       dailyStat,
       dailyLog
@@ -9657,17 +12846,39 @@
     };
 
     const refreshDaily = () => {
-      const from = parseCharId(S.mFrom);
       const to = parseCharId(S.mTo);
-      const fromTxt = from ? '炮塔「' + charaName(from) + '」' : '炮塔未填';
-      const toTxt = to ? '目标「' + charaName(to) + '」' : '目标未填';
+      const toTxt = to ? '「' + charaName(to) + '」' : '（目标未填）';
       ['chaos', 'guidepost', 'fisheye'].forEach((m) => {
         const def = MAGIC_DEFS[m];
+        // 每个道具读自己的炮塔
+        const f = parseCharId(magicFromOf(m));
+        const fromTxt = f ? '「' + charaName(f) + '」' : '（炮塔未填）';
         const bits = [def.needTarget ? fromTxt + ' → ' + toTxt : fromTxt, magicTimes(m) + ' 次'];
         if (S.mFill) bits.push('固资不足自动补');
         dailyDescs[m].textContent = bits.join(' · ');
       });
-      dailyScratchDesc.textContent = '买 3 次 · 每次 1000cc';
+      const hero = parseCharId(S.duelHero);
+      const times = num(S.duelTimes) > 0 ? `${Math.floor(num(S.duelTimes))} 份` : '剩余全打';
+      const bits = [hero ? '「' + charaName(hero) + '」' : '第一座圣殿', times, '每份 1000cc'];
+      if (dailyDuelStat.bits !== undefined) bits.push(dailyDuelStat.bits);
+      dailyScratchDesc.textContent = bits.filter(Boolean).join(' · ');
+    };
+
+    /** 圣殿对战的实时状态（剩余原票 / 是否可打）：只在打开每日页和跑完一轮时刷一次 */
+    const refreshDuelInfo = () => {
+      if (duelInfoBusy) return;
+      duelInfoBusy = true;
+      duelLobby().then((L) => {
+        duelInfoBusy = false;
+        const st = (L && (L.state || L.State)) || {};
+        const rem = num(L && (L.remaining !== undefined ? L.remaining : L.Remaining));
+        const heroes = (L && (Array.isArray(L.Heroes) ? L.Heroes : Array.isArray(L.heroes) ? L.heroes : [])) || [];
+        const parts = [`剩余原票 ${rem}`];
+        if (!heroes.length) parts.push('没有可出战的圣殿');
+        else if (st.phase && st.phase !== 'idle') parts.push('当前 ' + st.phase);
+        dailyDuelStat.bits = parts.join(' · ');
+        refreshDaily();
+      }).catch(() => { duelInfoBusy = false; });
     };
 
     const openDaily = () => {
@@ -9675,9 +12886,14 @@
       refreshDaily();
       setDailyStatus('');
       syncTab();
-      const ids = [parseCharId(S.mFrom), parseCharId(S.mTo)].filter(Boolean);
+      const ids = ['chaos', 'guidepost', 'fisheye']
+        .map((m) => parseCharId(magicFromOf(m)))
+        .concat([parseCharId(S.mTo)])
+        .filter(Boolean);
       // force=true：平时 busy 为 false 时 loadNames 会直接跳过，这里要主动把名字补上
       if (ids.length) loadNames(ids, true).then(refreshDaily).catch(() => {});
+      // 顺手续一次对战状态（剩余原票）：读不到就留空，不挡着面板
+      if (dailyScratch.checked) refreshDuelInfo();
     };
     const closeDaily = () => {
       dailyOpen = false;
@@ -9690,7 +12906,15 @@
       const picks = ['chaos', 'guidepost', 'fisheye'].filter((m) => dailyChks[m].checked);
       const doScratch = dailyScratch.checked;
       if (!picks.length && !doScratch) return setDailyStatus('至少勾一项再开始');
-      if (picks.length && !parseCharId(S.mFrom)) return setDailyStatus('请先在「道具」页填炮塔角色 ID');
+      if (picks.length) {
+        const miss = picks.filter((m) => !parseCharId(magicFromOf(m)));
+        if (miss.length) {
+          return setDailyStatus(
+            '请先在「道具」页给「' + MAGIC_DEFS[miss[0]].label + '」' +
+              (miss.length > 1 ? ` 等 ${miss.length} 项` : '') + '填炮塔角色 ID'
+          );
+        }
+      }
 
       dailyRunning = true;
       dailyStop = false;
@@ -9744,56 +12968,44 @@
         }
 
         if (!dailyStop && doScratch) {
-          setDailyStatus('刮刮乐 × 3…');
-          dailyLogLine('tgtk-log-info', '▶ 刮刮乐 × 3（每次 1000cc）');
-          let ok = 0;
-          let fail = 0;
-          let gain = 0;
-          let value = 0;
-          let aborted = '';
-          /* 刮一张就是花 1000cc。请求报错不等于没花钱 —— 可能已经扣了、只是响应丢了。
+          setDailyStatus('圣殿对战…');
+          dailyLogLine('tgtk-log-info', '▶ 圣殿对战（每份原票 1000cc，股数以领奖预览为准）');
+          /* 一份原票 1000cc。请求报错不等于没花钱 —— 可能已经扣了、只是响应丢了。
              所以这里跟道具 / 充能保持同一条规矩：**失败就停**，把「结果未确认」说清楚，
-             别闷头把剩下两张也刮掉（那才是真的可能多花 2000cc）。
-             顺手占住「道具执行中」这个标记：刮的过程中你去点道具页的「执行」会被挡下来，
+             别闷头接着打下一份（那才是真的可能多花 1000cc）。
+             顺手占住「道具执行中」这个标记：对战过程中你去点道具页的「执行」会被挡下来，
              不会两批发 POST 撞在一起。 */
           const wasMagicBusy = magicRunning;
           magicRunning = true;
+          let r = null;
           try {
-            for (let i = 1; i <= 3; i++) {
-              if (dailyStop) break;
-              try {
-                const v = await api('event/scratch/bonus2', { method: 'POST', body: '{}' });
-                const items = Array.isArray(v) ? v : [];
-                const g = items.reduce((s, x) => s + num(x.Amount), 0);
-                const val = items.reduce((s, x) => s + num(x.Amount) * num(x.CurrentPrice), 0);
-                ok++;
-                gain += g;
-                value += val;
-                // 只挑当前价格最高的三种：同一次刮出来的股，单价高才是真赚到（总价在下面汇总行里）
-                const top = items
-                  .slice()
-                  .sort((a, b) => num(b.CurrentPrice) - num(a.CurrentPrice))
-                  .slice(0, 3)
-                  .map((x) => (x.Name || '#' + x.Id) + ' +' + fmt(num(x.Amount)))
-                  .join('、');
-                dailyLogLine('tgtk-log-ok', `#${i} ${top || '开出 1 张'}${items.length > 3 ? ' 等' : ''}`);
-              } catch (e) {
-                fail++;
-                const msg = e && e.message ? e.message : String(e);
-                dailyLogLine('tgtk-log-fail', `#${i} 请求异常，结果未确认：${msg}`);
-                dailyLogLine('tgtk-log-warn', `已停止后续刮刮乐（避免重复花费），请先核对账户记录再手动继续`);
-                aborted = msg;
-                break;
-              }
-              if (i < 3 && !dailyStop) await sleep(900);
-            }
+            r = await duelAutoRun({
+              hero: parseCharId(S.duelHero),
+              times: num(S.duelTimes) > 0 ? num(S.duelTimes) : 0,
+              owner: gcMyUid() || (TGT.me && TGT.me.id) || '',
+              // duelAutoRun 用短名（info/warn/fail/ok）保持与 UI 解耦，样式映射放在这里
+              log: (cls, text) => dailyLogLine('tgtk-log-' + cls, text),
+              isStop: () => dailyStop,
+            });
+          } catch (e) {
+            r = { runs: 0, ok: 0, fail: 1, gain: 0, value: 0, aborted: (e && e.message) || String(e) };
+            dailyLogLine('tgtk-log-fail', `✗ 对战异常：${r.aborted}（结果未确认）`);
           } finally {
             magicRunning = wasMagicBusy;
           }
-          const t = `刮刮乐 成功 ${ok} / 失败 ${fail}` + (aborted ? '（已中断）' : '') + (gain ? ` · 共 ${fmt(gain)} 股` : '') + (value ? ` · 约 ₵${fmt(value)}` : '');
+          const rr = r || {};
+          const t = `圣殿对战 成功 ${num(rr.ok)} / 失败 ${num(rr.fail)}` +
+            (rr.aborted ? '（已中断）' : '') +
+            (num(rr.gain) ? ` · 共 ${fmt(num(rr.gain))} 股` : '') +
+            (num(rr.value) ? ` · 约 ₵${fmt(num(rr.value))}` : '');
           dailyLogLine('tgtk-log-sum', t);
-          if (fail) bad++;
-          done++;
+          if (!num(rr.ok) && !num(rr.fail)) {
+            // 一份都没打（没票 / 没圣殿 / 读不到状态）：不算失败，别把「完成 4 项」写成有错
+            dailyLogLine('tgtk-log-warn', '· 本轮没有开打，上面的提示就是原因');
+          } else {
+            if (num(rr.fail) || rr.aborted) bad++;
+            done++;
+          }
         }
 
         setDailyStatus((dailyStop ? '已停止 · ' : '完成 · ') + `${done} 项` + (bad ? `（${bad} 项有失败）` : ''));
@@ -9803,6 +13015,8 @@
         dailyRunBtn.textContent = '开始';
         dailyStopBtn.hidden = true;
         refreshDaily();
+        // 跑完一轮后剩余原票会变，顺手刷一下那一行的状态（没勾对战就不用发这个请求）
+        if (dailyScratch.checked) refreshDuelInfo();
       }
     };
 
@@ -9817,7 +13031,7 @@
     const dailyBtn = h('button', {
       class: 'tgtk-ico',
       type: 'button',
-      title: '一键每日任务：按道具页的配置执行三种道具 + 刮刮乐 ×3',
+      title: '一键每日任务：按道具页的配置执行三种道具 + 圣殿对战',
     }, '');
     dailyBtn.innerHTML =
       '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M8.6 1.5 3.4 8.6h3.3l-.5 5.9 5.2-7.1H8.1z"/></svg>';
@@ -9827,11 +13041,44 @@
     });
 
     const titleEl = h('span', { class: 'tgtk-title' }, '小圣杯工具箱');
-    const tabbar = h('div', { class: 'tgtk-tabbar' }, tabBtns);
+    /* 标签栏：左箭头 + 8 个固定槽位 + 右箭头。
+       用「槽位」而不是直接隐藏 tab —— 隐藏会让剩下的 tab 均分整行，
+       第 2 页只有 1 个「买卖」时会被拉成一整条。 */
+    const tabPrev = h('button', {
+      class: 'tgtk-tabarrow', type: 'button', title: '上一组功能',
+    }, '◀');
+    const tabNext = h('button', {
+      class: 'tgtk-tabarrow', type: 'button', title: '下一组功能',
+    }, '▶');
+    const tabSlots = [];
+    const tabbar = h('div', { class: 'tgtk-tabbar' }, tabPrev);
+    for (let i = 0; i < TAB_PER_PAGE; i++) {
+      const slot = h('div', { class: 'tgtk-tabslot' });
+      tabSlots.push(slot);
+      tabbar.appendChild(slot);
+    }
+    tabbar.appendChild(tabNext);
+    /** 只负责把某一页的 tab 塞进槽位（不改变当前选中的 tab） */
+    const renderTabPage = (page) => {
+      const p = Math.min(tabPages - 1, Math.max(0, page));
+      tabPage = p;
+      // 先全部清空再放：不清的话上一页的 tab 会留在槽位里，两页混在一起
+      tabSlots.forEach((slot) => { slot.textContent = ''; });
+      tabSlots.forEach((slot, i) => {
+        const b = tabBtns[p * TAB_PER_PAGE + i];
+        if (b) slot.appendChild(b);
+      });
+      tabPrev.disabled = p <= 0;
+      tabNext.disabled = p >= tabPages - 1;
+      tabPrev.hidden = tabPages <= 1;
+      tabNext.hidden = tabPages <= 1;
+    };
+    tabPrev.addEventListener('click', () => renderTabPage(tabPage - 1));
+    tabNext.addEventListener('click', () => renderTabPage(tabPage + 1));
     const bodyEl = h(
       'div',
       { class: 'tgtk-body' },
-      templeView, holdView, fantasyView, favView, magicView, icoView, coverView, logView, dailyView
+      templeView, holdView, fantasyView, favView, magicView, icoView, coverView, logView, tradeView, dailyView
     );
     const panel = h(
       'section',
@@ -9877,7 +13124,7 @@
       dailyLog,
       tabbar,
       bodyEl,
-      views: { temple: templeView, hold: holdView, fantasy: fantasyView, fav: favView, magic: magicView, ico: icoView, cover: coverView, log: logView },
+      views: { temple: templeView, hold: holdView, fantasy: fantasyView, fav: favView, magic: magicView, ico: icoView, cover: coverView, log: logView, trade: tradeView },
       // 塔
       thr,
       field,
@@ -9891,23 +13138,61 @@
       tRun,
       tCopy,
       templeStat,
+      templeNote,
       templeList,
       // 持股
       hSearch,
       lvMin,
       lvMax,
       minAmt,
+      maxAmt,
       sortSel,
       hRun,
       hCopy,
       holdStat,
+      holdPager,
       holdList,
       // 幻想乡
       fInput,
       fInputFav,
+      fModes,
       fRun,
       fStat,
       fList,
+      // 买卖
+      tradeModeBtns,
+      tradeRead,
+      tradeBulkBtn,
+      tradeCancelBtn,
+      tradePreviewBtn,
+      tradeActions,
+      tradeBulkBar,
+      tradeAll,
+      tradeNone,
+      tradeStat,
+      tradeList,
+      tradePricing,
+      tradePrice,
+      tradeAdjust,
+      tradePct,
+      tradePctWrap,
+      tradePrevBar,
+      tradeBack,
+      tradeDropAll,
+      tradeRunBtn,
+      tradeLog,
+      // 挂单（雏形）
+      orderView,
+      orderInput,
+      orderAddBtn,
+      orderPageBtn,
+      orderClearBtn,
+      orderFillBtn,
+      orderDirBtns,
+      orderStat,
+      orderList,
+      orderRunBtn,
+      orderLog,
       // 收藏
       favPick,
       favSortSel,
@@ -9953,12 +13238,16 @@
       // 星光碎片
       sdTarget,
       sdTargetFav,
-      sdLevel,
+      sdLvMinEl,
+      sdLvMaxEl,
+      sdAll,
       sdQuery,
       sdQueryFav,
       sdLoad,
       sdSort,
+      sdClear,
       sdPick,
+      sdPageBox,
       sdList,
       sdStat,
       sdAmount,
@@ -9988,12 +13277,18 @@
       logList,
     };
 
+    // 面板一建好就把「当前筛选」写出来（此时 els 才可用）
+    updateTempleNote();
+
     /* ---- 交互 ---- */
 
     const syncTab = () => {
       hideCharaSuggest();
       hideFavPop();
       tabBtns.forEach((b) => b.classList.toggle('tgtk-on', b.dataset.tab === S.tab));
+      // 当前 tab 在第几页就翻到第几页（手动翻页看别的组不会被这里打断：这里只在切 tab 时跑）
+      const tabIdx = Math.max(0, tabDefs.findIndex(([k]) => k === S.tab));
+      renderTabPage(Math.floor(tabIdx / TAB_PER_PAGE));
       Object.keys(els.views).forEach((k) => {
         els.views[k].hidden = dailyOpen || k !== S.tab;
       });
@@ -10016,14 +13311,16 @@
       if (S.tab === 'fav') {
         clearFavAddAutofill();
         syncFavPick();
-        // 面板重建 / 首次打开时列表还是空的（以前只有增删、刷新才画），这里补画一次
+        // 以前只有增删 / 点「刷新全部」才画列表：刷新页面后整页都是「--」。
+        // 现在先用上次落盘的详情画出来（秒出），缓存过期再静默补一次。
         if (els.favList && !els.favList.childElementCount) {
-          renderFavs();
-          setFavStatus(favCountText());
+          favAutoLoad();
         }
       }
       // ICO 页第一次打开时自动读一次，省得每次都要点按钮
       if (S.tab === 'ico' && !icoLoaded) loadIco();
+      // 买卖页同理：第一次进去自动读一次挂单（之后靠「读取挂单」手动刷）
+      if (S.tab === 'trade' && !tradeRows.length && !tradeBusy) loadTrades();
     };
 
     const syncSource = () => {
@@ -10051,29 +13348,40 @@
         syncSource();
         templeAll = [];
         templeList.textContent = '';
+        updateTempleNote();
         setTempleStatus('已切换数据源，点「扫描」重新读取');
       })
     );
 
+    thrOp.addEventListener('change', () => {
+      S.thrOp = thrOp.value === '=' || thrOp.value === '>' ? thrOp.value : '<';
+      templePage = 1;
+      persist();
+      renderTemples();
+    });
     thr.addEventListener('change', () => {
       S.threshold = Math.max(0, num(thr.value));
       thr.value = String(S.threshold);
+      templePage = 1;
       persist();
       renderTemples();
     });
     field.addEventListener('change', () => {
       S.field = field.value;
+      templePage = 1;
       persist();
       renderTemples();
     });
     coverSel.addEventListener('change', () => {
       S.cover = coverSel.value;
+      templePage = 1;
       persist();
       renderTemples();
     });
     tUser.addEventListener('input', () => {
       S.username = tUser.value;
       persist();
+      updateTempleNote();
     });
     tChars.addEventListener('input', () => {
       S.chars = tChars.value;
@@ -10081,13 +13389,56 @@
     });
     chkAssets.addEventListener('change', () => {
       S.filAssets = !!chkAssets.checked;
+      templePage = 1;
       persist();
       renderTemples();
     });
     chkCover.addEventListener('change', () => {
       S.filCover = !!chkCover.checked;
+      templePage = 1;
       persist();
       renderTemples();
+    });
+    chkLevel.addEventListener('change', () => {
+      S.filLevel = !!chkLevel.checked;
+      templePage = 1;
+      persist();
+      renderTemples();
+    });
+    // 筛塔的等级区间 / 排序：改了都回到第 1 页（否则页码可能越界、看着像「筛没了」）
+    [tLvMin, tLvMax].forEach((el, i) => {
+      el.addEventListener('input', () => {
+        // 等级最多两位：多敲的直接截掉，省得 100 这种值混进去
+        let v = String(el.value || '').replace(/[^\d]/g, '');
+        if (v.length > 2) v = v.slice(0, 2);
+        if (v !== el.value) el.value = v;
+        S[i === 0 ? 'tplLvMin' : 'tplLvMax'] = v;
+        templePage = 1;
+        persist();
+        updateTempleNote();
+        if (templeAll.length) renderTemples();
+      });
+    });
+    tSortSel.addEventListener('change', () => {
+      S.tplSort = tSortSel.value;
+      templePage = 1;
+      persist();
+      updateTempleNote();
+      if (templeAll.length) renderTemples();
+    });
+    tplDmgSel.addEventListener('change', () => {
+      S.tplDamage = ['bad', 'partial', 'good'].includes(tplDmgSel.value) ? tplDmgSel.value : '';
+      templePage = 1;
+      persist();
+      updateTempleNote();
+      if (templeAll.length) renderTemples();
+    });
+    tplStarSel.addEventListener('change', () => {
+      S.tplStar = tplStarSel.value === 'starred' || tplStarSel.value === 'unstarred' ? tplStarSel.value : '';
+      templePage = 1;
+      persist();
+      updateTempleNote();
+      if (templeAll.length) renderTemples();
     });
     chkOnlyMine.addEventListener('change', async () => {
       S.onlyMine = !!chkOnlyMine.checked;
@@ -10102,19 +13453,29 @@
 
     hSearch.addEventListener('input', () => {
       S.holdQuery = hSearch.value;
+      holdPage = 1;
       persist();
       if (holdAll.length) renderHoldings();
     });
-    [lvMin, lvMax, minAmt].forEach((el, i) => {
+    [lvMin, lvMax, minAmt, maxAmt].forEach((el, i) => {
       el.addEventListener('input', () => {
-        S[['lvMin', 'lvMax', 'minAmount'][i]] = el.value;
+        S[['lvMin', 'lvMax', 'minAmount', 'maxAmount'][i]] = el.value;
+        holdPage = 1;
         persist();
         if (holdAll.length) renderHoldings();
       });
     });
     sortSel.addEventListener('change', () => {
       S.sortBy = sortSel.value;
+      holdPage = 1;
       persist();
+      if (holdAll.length) renderHoldings();
+    });
+    towerSel.addEventListener('change', () => {
+      S.holdTower = towerSel.value;
+      holdPage = 1;
+      persist();
+      if (S.holdTower && !holdTplMap) loadHoldTemples();
       if (holdAll.length) renderHoldings();
     });
 
@@ -10127,10 +13488,417 @@
     tCopy.addEventListener('click', () => copyTemple());
     hRun.addEventListener('click', scanHoldings);
     hCopy.addEventListener('click', () => copyHolding());
+    // 查询对象切换：清掉上次结果，免得多算/少算两种数据混在一张列表里
+    const syncFMode = () => {
+      const mode = S.fmode === 'live' ? 'live' : S.fmode === 'valhalla' ? 'valhalla' : 'fantasy';
+      fModes.forEach((b) => b.classList.toggle('tgtk-on', b.dataset.fmode === mode));
+      fStat.textContent = F_MODE_TEXT[mode];
+    };
+    fModes.forEach((b) =>
+      b.addEventListener('click', () => {
+        const m = b.dataset.fmode;
+        S.fmode = m === 'live' ? 'live' : m === 'valhalla' ? 'valhalla' : 'fantasy';
+        persist();
+        fantasyRows = [];
+        fList.textContent = '';
+        syncFMode();
+      })
+    );
+    syncFMode();
+
     fRun.addEventListener('click', queryFantasy);
 
+    /* ---- 买卖交互 ---- */
+    const syncTradeMode = () => {
+      const m = tradeKind();
+      const onOrder = S.tradeTab === 'order';
+      tradeModeBtns.forEach((b) => {
+        const isOrderTab = b.dataset.tmode === 'order';
+        // 「挂单」是独立页；买入 / 卖出只在列表页才算选中
+        b.classList.toggle('tgtk-on', isOrderTab ? onOrder : (!onOrder && b.dataset.tmode === m));
+      });
+    };
+    /** 挂单页里那两个方向按钮：当前方向亮粉色 */
+    const syncOrderDir = () => {
+      const m = tradeKind();
+      orderDirBtns.forEach((b) => b.classList.toggle('tgtk-primary', b.dataset.odir === m));
+    };
+    /** 列表页 ⇄ 挂单页：只切显示，不动数据 */
+    const syncTradeTab = () => {
+      const isOrder = S.tradeTab === 'order';
+      [tradeActions, tradeStat, tradeList, tradeLog].forEach((el) => {
+        if (el) el.hidden = isOrder;
+      });
+      orderView.hidden = !isOrder;
+      if (isOrder) {
+        if (tradeBulkBar) tradeBulkBar.hidden = true;
+        if (tradePrevBar) tradePrevBar.hidden = true;
+        renderOrderRows();
+        syncOrderDir();
+      } else {
+        syncTradePanel();
+      }
+      syncTradeMode();
+    };
+    const syncTradePanel = () => {
+      // 批量模式的附加行 / 预览模式的底部条，按状态显示
+      // 撤单也要用这一行的「全选 / 反选」，只是把「新价」那套设置藏起来
+      const barOn = (S.tradeBulk || tradeCancel) && !S.tradePrev;
+      if (els.tradeBulkBar) els.tradeBulkBar.hidden = !barOn;
+      const cancelBar = tradeCancel && !S.tradeBulk;
+      if (els.tradeBulkBar) els.tradeBulkBar.classList.toggle('tgtk-tcancelbar', cancelBar);
+      if (tradeBulkLabel) tradeBulkLabel.textContent = cancelBar ? '撤单' : '新价';
+      if (els.tradePrevBar) els.tradePrevBar.hidden = !S.tradePrev;
+      if (els.tradeBulkBtn) els.tradeBulkBtn.classList.toggle('tgtk-primary', !!S.tradeBulk && !S.tradePrev);
+      // 「预览」和「批量改价」一样是开关：正在预览时才亮粉色
+      if (els.tradePreviewBtn) els.tradePreviewBtn.classList.toggle('tgtk-primary', !!S.tradePrev);
+      // 撤单是破坏性操作：选中时用红色，别和「批量改价」的粉色混在一起
+      if (els.tradeCancelBtn) els.tradeCancelBtn.classList.toggle('tgtk-danger', !!tradeCancel && !S.tradePrev);
+    };
+    tradeModeBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        // 「挂单」页：和买入 / 卖出并列的第三个 tab，不参与方向切换
+        if (b.dataset.tmode === 'order') {
+          if (S.tradeTab === 'order') return;
+          S.tradeTab = 'order';
+          S.tradePrev = false;
+          tradePrevKind = '';
+          syncTradeTab();
+          return;
+        }
+        const prevKind = tradeKind();
+        const nextKind = b.dataset.tmode === 'ask' ? 'ask' : 'bid';
+        const wasOrder = S.tradeTab === 'order';
+        S.tradeTab = 'list';
+        if (wasOrder) {
+          // 从挂单页切回列表：方向没变就只恢复显示，不重读
+          syncTradeTab();
+          if (nextKind === prevKind) return;
+        } else if (nextKind === prevKind) {
+          return; // 点的就是当前方向，什么都不用做
+        }
+        // 走之前把这一边存下来：没被手动改过才留（改过的数据已经不新鲜了）
+        if (tradeRows.length && !tradeManualDirty()) {
+          tradeRowsCache[prevKind] = { rows: tradeRows, at: Date.now() };
+        } else {
+          delete tradeRowsCache[prevKind];
+        }
+        S.tradeMode = nextKind;
+        persist();
+        syncTradeMode();
+        // 换了方向就把旧列表清掉：买单和卖单混在一张表里最容易看错
+        tradeRows = [];
+        tradeSel = Object.create(null);
+        tradeManual = Object.create(null);
+        tradeManualAmt = Object.create(null);
+        tradePlan = [];
+        tradeArmKey = '';
+        tradeCancel = false;
+        tradePrevKind = '';
+        S.tradePrev = false;
+        // 盘口缓存（chara/depth）一次返回 Asks + Bids 两边的价，买卖方向共用同一份，
+        // 切方向时**不要**清：清了就得重新拉一轮，切回来又变成「买一 --」。
+        if (els.tradeLog) els.tradeLog.textContent = '';
+        syncTradePanel();
+        syncTradeStat();
+        /* 上一轮读过的这一边还在有效期内 → 直接摆出来，不再打一遍接口。
+           用户报过「每点一次买入 / 卖出都要重读」，来回对比两个方向时特别费。 */
+        const hit = tradeRowsCache[nextKind];
+        if (hit && Date.now() - hit.at < TRADE_ROWS_TTL) {
+          tradeRows = hit.rows;
+          tradeErr = '';
+          tradeBusy = false;
+          renderTrades();
+          // 状态行只写笔数：以前带一长串「（用的是刚才读的数据，59 秒内有效…）」，
+          // 用户嫌啰嗦，直接去掉（要最新的自己点「读取挂单」）
+          syncTradeStat();
+          return;
+        }
+        loadTrades();
+      })
+    );
+    syncTradeMode();
+    syncTradePanel();
+    syncTradeTab();
+
+    // 批量模式的定价方式：统一价 / 统一增减 / 按百分比，右边那个框就是填值的地方
+    const syncTradePricing = () => {
+      const m = tradePricing.value;
+      S.tradePricing = m === 'pct' ? 'pct' : m === 'adjust' ? 'adjust' : m === 'manual' ? 'manual' : 'same';
+      tradePrice.hidden = S.tradePricing !== 'same' ? 'hidden' : null;
+      if (tradeAdjust) tradeAdjust.hidden = S.tradePricing !== 'adjust' ? 'hidden' : null;
+      // 百分比框外面套一层「框 + %」：单看一个数字不知道是钱还是百分点
+      if (tradePctWrap) tradePctWrap.hidden = S.tradePricing !== 'pct' ? 'hidden' : null;
+      tradePrice.placeholder = '统一价';
+    };
+    tradePricing.addEventListener('change', () => {
+      persist();
+      syncTradePricing();
+    });
+    syncTradePricing();
+    tradePrice.addEventListener('input', () => {
+      S.tradePrice = tradePrice.value;
+      persist();
+    });
+    if (tradeAdjust) {
+      tradeAdjust.addEventListener('input', () => {
+        S.tradeAdjust = tradeAdjust.value;
+        persist();
+      });
+    }
+    tradePct.addEventListener('input', () => {
+      S.tradePct = tradePct.value;
+      persist();
+    });
+
+    tradeRead.addEventListener('click', () => {
+      loadTrades();
+    });
+    tradeBulkBtn.addEventListener('click', () => {
+      if (S.tradePrev) {
+        // 在预览里点批量改价 = 回列表
+        S.tradePrev = false;
+        tradePrevKind = '';
+        tradePlan = [];
+      } else {
+        S.tradeBulk = !S.tradeBulk;
+        // 改价和撤单互斥：进改价就退出撤单
+        if (S.tradeBulk) tradeCancel = false;
+      }
+      persist();
+      // 进 / 出批量都清掉「单笔确认」的上膛状态：模式变了还留着，
+      // 回到单笔时按钮直接显示「确认」，用户根本没改过值就可能误点。
+      tradeArmKey = '';
+      clearTimeout(tradeArmTimer);
+      // 退出批量就清掉选中，免得上一次选的一批还留着
+      if (!S.tradeBulk) tradeSel = Object.create(null);
+      syncTradePanel();
+      renderTrades();
+      setTradeStatus(
+        S.tradeBulk
+          ? '批量改价：点每行的「选中」攒一批（或「全选」），再点「预览」'
+          : '单笔改价：直接改某行的价 / 量，点它右边的「修改」（会再问一次）'
+      );
+    });
+    tradeCancelBtn.addEventListener('click', () => {
+      if (S.tradePrev) {
+        S.tradePrev = false;
+        tradePrevKind = '';
+        tradePlan = [];
+      } else {
+        tradeCancel = !tradeCancel;
+        // 进撤单就退出批量改价（同一套选中，但语义不能混）
+        if (tradeCancel) S.tradeBulk = false;
+      }
+      persist();
+      tradeArmKey = '';
+      clearTimeout(tradeArmTimer);
+      if (!tradeCancel) tradeSel = Object.create(null);
+      syncTradePanel();
+      renderTrades();
+      setTradeStatus(
+        tradeCancel
+          ? '批量撤单：点每行的「选中」挑要撤的单，再点「预览」核对后确认'
+          : '单笔改价：直接改某行的价 / 量，点它右边的「修改」（会再问一次）'
+      );
+    });
+    tradeAll.addEventListener('click', () => {
+      tradeRows.forEach((x) => { tradeSel[tradeKey(x)] = true; });
+      renderTrades();
+      syncTradeStat();
+    });
+    tradeNone.addEventListener('click', () => {
+      tradeRows.forEach((x) => {
+        const k = tradeKey(x);
+        if (tradeSel[k]) delete tradeSel[k];
+        else tradeSel[k] = true;
+      });
+      renderTrades();
+      syncTradeStat();
+    });
+    tradePreviewBtn.addEventListener('click', () => {
+      tradeRunArmed = false;
+      clearTimeout(tradeRunTimer);
+      if (S.tradePrev) {
+        // 再点一次 = 回列表（和「批量改价」同一个开关手感）
+        S.tradePrev = false;
+        tradePrevKind = '';
+        tradePlan = [];
+        syncTradePanel();
+        renderTrades();
+        syncTradeStat();
+        return;
+      }
+      showTradePreview();
+      syncTradePanel();
+    });
+    tradeBack.addEventListener('click', () => {
+      S.tradePrev = false;
+      tradePrevKind = '';
+      tradePlan = [];
+      tradeRunArmed = false;
+      clearTimeout(tradeRunTimer);
+      syncTradePanel();
+      renderTrades();
+      syncTradeStat();
+      /* ⚠️ 这里原本还有一句 setTradeStatus('')。它和统计行写的是**同一个元素**，
+         写空等于把刚 syncTradeStat() 出来的「我的买单 34 笔」抹掉，
+         返回列表后统计行一片空白。状态行交给 syncTradeStat 就够了。 */
+    });
+    tradeDropAll.addEventListener('click', () => {
+      // 只清待改清单，不动挂单本身（一个写请求都不会发）
+      const wasCancel = tradePrevKind === 'cancel';
+      // 「取消全部」= 一行都不改，顺手把点过的「冰山 / 明单」也退回原类型，
+      // 否则下一次预览里它还会以「只改类型」的身份冒出来
+      tradeRows.forEach((x) => { delete x.iceWant; });
+      tradePlan = [];
+      S.tradePrev = false;
+      tradePrevKind = '';
+      tradeRunArmed = false;
+      clearTimeout(tradeRunTimer);
+      syncTradePanel();
+      renderTrades();
+      syncTradeStat();
+      // 状态行和统计行是同一个元素：这句会把统计覆盖掉，所以把笔数一并写进去，别让信息变少
+      setTradeStatus(
+        wasCancel
+          ? `已取消撤单（一单都没撤）· 我的${tradeKindText()} ${tradeRows.length} 笔`
+          : `已取消全部改价（挂单没动）· 我的${tradeKindText()} ${tradeRows.length} 笔`
+      );
+    });
+    /* ---- 挂单页交互（雏形） ---- */
+    const paintOrderBtn = () => {
+      if (orderRunBtn) orderRunBtn.textContent = orderArmed ? '再点一次确认挂单' : '批量挂单';
+    };
+    orderAddBtn.addEventListener('click', () => {
+      // 加完顺手收起候选浮层：不清的话「添加」成功后浮层还挂着上一次的候选
+      hideCharaSuggest();
+      addOrderIds(orderInput.value).then(() => { orderInput.value = ''; });
+    });
+    // 联想直接复用组件里那套 attachCharaSuggest（走 chara/search/character 全站搜索 +
+    // 本机角色合并 + 等级排序，收藏页 / 置顶用的就是它），点一条就进待挂列表。
+    attachCharaSuggest(orderInput, {
+      numId: true, // 纯数字也当前缀搜（输 1021 列出 ID 以 1021 开头的）
+      below: true, // 浮层贴下方：右边是「添加 / 本页 / 清空」，贴右侧会挡住它们
+      onPick: (it) => {
+        hideCharaSuggest();
+        orderInput.value = '';
+        const id = String(it && it.id);
+        if (!id) return;
+        if (orderRows.some((x) => String(x.cid) === id)) {
+          setOrderStatus(`「${(it && it.name) || '#' + id}」已经在待挂列表里了`);
+          return;
+        }
+        addOrderIds(id);
+      },
+    });
+    orderInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') return hideCharaSuggest();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        hideCharaSuggest();
+        addOrderIds(orderInput.value).then(() => { orderInput.value = ''; });
+      }
+    });
+    orderPageBtn.addEventListener('click', () => {
+      const m = /\/(?:character|chara)\/(\d+)/.exec(location.href);
+      if (!m) {
+        setOrderStatus('当前页面不是角色页（地址里没有 /character/数字）');
+        return;
+      }
+      const cur = orderInput.value.trim();
+      orderInput.value = cur ? cur + ' ' + m[1] : m[1];
+      setOrderStatus(`已带入 #${m[1]}，点「添加」`);
+    });
+    orderClearBtn.addEventListener('click', () => {
+      orderRows = [];
+      renderOrderRows();
+      setOrderStatus('已清空待挂列表（已经挂出去的单不受影响）');
+    });
+    orderFillBtn.addEventListener('click', () => {
+      if (!orderRows.length) {
+        setOrderStatus('先添加角色');
+        return;
+      }
+      let n = 0;
+      orderRows.forEach((r) => {
+        if (r.current > 0) {
+          r.price = orderPriceOf(r.current);
+          n++;
+        }
+      });
+      renderOrderRows();
+      setOrderStatus(`已把 ${n} 个角色的单价填成现价（可以再改）`);
+    });
+    orderDirBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        S.tradeMode = b.dataset.odir === 'ask' ? 'ask' : 'bid';
+        persist();
+        syncOrderDir();
+        syncTradeMode();
+        syncOrderStat();
+      })
+    );
+    orderRunBtn.addEventListener('click', () => {
+      const ready = orderRows.filter((r) => num(r.price) > 0 && Math.floor(num(r.amount)) > 0);
+      if (!ready.length) {
+        setOrderStatus('没有可挂的单：单价和数量都要填');
+        return;
+      }
+      if (orderArmed) {
+        orderArmed = false;
+        clearTimeout(orderTimer);
+        paintOrderBtn();
+        runOrderPlan();
+        return;
+      }
+      orderArmed = true;
+      paintOrderBtn();
+      clearTimeout(orderTimer);
+      orderTimer = setTimeout(() => {
+        orderArmed = false;
+        paintOrderBtn();
+      }, 4000);
+      setOrderStatus(`再点一次「确认挂单」才真的挂出去（${ready.length} 笔，${tradeKind() === 'ask' ? '卖出' : '买入'}）`);
+    });
+
+    /** 「确认执行 / 确认撤单」是**撤 + 挂**的不可逆操作，点一次只上膛 */
+    const paintRunBtn = () => {
+      if (!tradeRunBtn) return;
+      const isCancel = tradePrevKind === 'cancel';
+      tradeRunBtn.textContent = tradeRunArmed
+        ? (isCancel ? '再点一次确认撤单' : '再点一次确认改价')
+        : (isCancel ? '确认撤单' : '确认执行');
+    };
+    tradeRunBtn.addEventListener('click', () => {
+      if (tradeRunArmed) {
+        tradeRunArmed = false;
+        clearTimeout(tradeRunTimer);
+        paintRunBtn();
+        if (tradePrevKind === 'cancel') runTradeCancel();
+        else runTradePlan();
+        return;
+      }
+      if (!tradePlan.length) {
+        setTradeStatus('清单是空的，没什么可执行');
+        return;
+      }
+      tradeRunArmed = true;
+      paintRunBtn();
+      clearTimeout(tradeRunTimer);
+      tradeRunTimer = setTimeout(() => {
+        tradeRunArmed = false;
+        paintRunBtn();
+      }, 4000);
+      setTradeStatus(
+        tradePrevKind === 'cancel'
+          ? '撤单不可恢复：再点一次按钮才真的撤'
+          : '撤旧单再重挂：再点一次按钮才真的开始'
+      );
+    });
+
     /* ---- 收藏交互 ---- */
-    favRun.addEventListener('click', refreshFavs);
+    favRun.addEventListener('click', () => refreshFavs());
     favCopy.addEventListener('click', () => copyFavs());
 
     /* ---- 清理已退市角色（手动点，两次确认，避免误删） ---- */
@@ -10353,6 +14121,7 @@
         const mg = mergeFavData(data);
         const pm = mergePinList(data.pins);
         const bm = mergeBotList(data.bots);
+        const sm = applySyncedSettings(data.settings);
         if (data.sync) {
           if (data.sync.mode) S.syncMode = data.sync.mode;
           if (data.sync.url) S.syncUrl = data.sync.url;
@@ -10380,7 +14149,8 @@
         setSyncStatus(
           (mg.folders + mg.items ? `已导入并合并：${mg.folders} 个文件夹 / ${mg.items} 个角色` : '已导入同步码，收藏数据已是最新') +
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
-            (bm.added ? ` · 置底 +${bm.added}` : '')
+            (bm.added ? ` · 置底 +${bm.added}` : '') +
+            (sm ? ' · 设置已同步' : '')
         );
       } catch (e) {
         syncSuppress = false;
@@ -10496,9 +14266,10 @@
       mToWrap.hidden = !def.needTarget;
       mFillMaxWrap.hidden = !S.mFill;
       mTip.textContent = def.tip;
-      // 换道具 = 换一本次数（三种各存各的），顺带把当天的上限写进悬停提示
+      // 换道具 = 换一本次数 + 炮塔（三种各存各的），顺带把当天的上限写进悬停提示
       mTimes.value = String(magicTimes(S.magic));
       mTimes.title = `本次执行次数；${def.name}每日上限 ${def.daily} 次`;
+      mFrom.value = magicFromOf(S.magic);
       setMagicStatus('');
       refreshMagicPreview();
     };
@@ -10514,7 +14285,7 @@
     if (els) els.syncMagic = syncMagic;
 
     mFrom.addEventListener('input', () => {
-      S.mFrom = mFrom.value;
+      setMagicFrom(S.magic, mFrom.value);
       persist();
       refreshMagicPreview();
     });
@@ -10625,21 +14396,62 @@
     });
     sdQuery.addEventListener('input', () => {
       S.sdQuery = sdQuery.value;
+      sdPage = 1;
       persist();
       if (sdHold.length) renderFuel();
     });
     sdLoad.addEventListener('click', loadFuel);
     sdSort.addEventListener('click', () => {
       S.sdSortAsc = !S.sdSortAsc;
+      sdPage = 1;
       persist();
       renderFuel();
     });
-    sdLevel.addEventListener('input', () => {
-      const raw = String(sdLevel.value || '').trim();
-      // 留空 = 全部等级；填 0 = 只筛 Lv0。两者必须区分开（以前 0 被 || '' 吃掉了）
-      S.sdLevel = raw === '' ? '' : Math.max(0, Math.floor(num(raw)));
+    // 全选：按当前排序把「还没进队列」的有活股角色加进来，一次最多 50 只（可连点）
+    sdAll.addEventListener('click', () => {
+      if (!sdHold.length) {
+        setSdStatus('先点「读取持股」把候选拉出来');
+        return;
+      }
+      const rows = sdCandidates().filter((x) => num(x.UserAmount) > 0);
+      if (!rows.length) {
+        setSdStatus('当前筛选结果里没有可用活股（0 活股不能当燃料）');
+        return;
+      }
+      const SD_ALL_MAX = 50;
+      const q = sdQueue();
+      let add = 0;
+      for (let i = 0; i < rows.length && add < SD_ALL_MAX; i++) {
+        const id = String(rows[i].CharacterId);
+        if (q.indexOf(id) >= 0) continue;
+        q.push(id);
+        add++;
+      }
+      // 还没进队列的（可能还很多，提示「再点继续」）
+      const left = rows.filter((x) => q.indexOf(String(x.CharacterId)) < 0).length;
+      if (!add) {
+        setSdStatus(`当前筛选结果的 ${rows.length} 只都已经在队列里了`);
+        return;
+      }
+      S.sdFroms = q;
       persist();
-      if (sdHold.length) renderFuel();
+      renderFuel();
+      setSdStatus(
+        `已加进队列 ${add} 只（队列共 ${q.length} 只）` +
+          (left ? ` · 还有 ${left} 只，再点「全选」继续` : '')
+      );
+    });
+    // 等级区间：两个框都走同一套解析（'' = 不限，-3 ~ 20）
+    [sdLvMinEl, sdLvMaxEl].forEach((el, i) => {
+      el.addEventListener('input', () => {
+        const raw = String(el.value || '').trim();
+        // 输入过程中的「-」还不是数字：先别把列表切成「全部」，等用户把 -1 敲完
+        if (raw !== '' && !/^-?\d+$/.test(raw)) return;
+        S[i === 0 ? 'sdLvMin' : 'sdLvMax'] = raw === '' ? '' : Math.max(-3, Math.min(20, Math.floor(num(raw))));
+        sdPage = 1;
+        persist();
+        if (sdHold.length) renderFuel();
+      });
     });
     // 列表事件委托：全量渲染时不给每行单独挂监听器
     sdList.addEventListener('click', (e) => {
@@ -10660,31 +14472,87 @@
       }
       pickFuel(id);
     });
-    // 队列摘要上的 × / 清空：万一队列里有列表里看不到的历史 ID，也能随时取消
+    // 队列摘要上的 ×：移出单只（清空按钮已经挪到翻页行）
     sdPick.addEventListener('click', (e) => {
       const t = e.target && e.target.closest ? e.target : null;
       const rm = t && t.closest ? t.closest('[data-sdremove]') : null;
-      const clr = t && t.closest ? t.closest('[data-sdclear]') : null;
-      if (!rm && !clr) return;
-      const q = sdQueue();
-      if (clr) S.sdFroms = [];
-      else {
-        const id = String(rm.getAttribute('data-sdremove'));
-        S.sdFroms = q.filter((x) => x !== id);
-      }
+      if (!rm) return;
+      const id = String(rm.getAttribute('data-sdremove'));
+      S.sdFroms = sdQueue().filter((x) => x !== id);
       persist();
       renderFuel();
     });
+    // 数量：留空 = 不设上限（把选中的燃料全部用完）
     sdAmount.addEventListener('input', () => {
-      S.sdAmount = Math.max(1, Math.floor(num(sdAmount.value) || 1));
+      const raw = String(sdAmount.value || '').trim();
+      S.sdAmount = raw === '' ? '' : Math.max(1, Math.floor(num(raw) || 1));
       persist();
       renderSdEstimate();
     });
     sdAmount.addEventListener('blur', () => {
+      if (S.sdAmount === '') {
+        sdAmount.value = '';
+        renderSdEstimate();
+        return;
+      }
       sdAmount.value = String(Math.max(1, Math.floor(num(S.sdAmount) || 1)));
       renderSdEstimate();
     });
-    sdRun.addEventListener('click', runStardust);
+    // 清空列表：点一下只是上膛，3 秒内再点一次才真清（不可逆，防手滑）
+    let sdClearArmed = false;
+    let sdClearTimer = 0;
+    const sdClearReset = () => {
+      sdClearArmed = false;
+      sdClear.textContent = '清空列表';
+      sdClear.classList.remove('tgtk-danger');
+    };
+    sdClear.addEventListener('click', () => {
+      const q = sdQueue();
+      if (!q.length) {
+        setSdStatus('燃料队列已经是空的');
+        return;
+      }
+      if (!sdClearArmed) {
+        sdClearArmed = true;
+        sdClear.textContent = '再点确认';
+        sdClear.classList.add('tgtk-danger');
+        setSdStatus(`将清空燃料队列里的 ${q.length} 只；再点一次「再点确认」`);
+        clearTimeout(sdClearTimer);
+        sdClearTimer = setTimeout(sdClearReset, 3000);
+        return;
+      }
+      clearTimeout(sdClearTimer);
+      sdClearReset();
+      S.sdFroms = [];
+      persist();
+      renderFuel();
+      setSdStatus('燃料队列已清空');
+    });
+    // 充能：同样两次点击确认
+    let sdRunArmed = false;
+    let sdRunTimer = 0;
+    const sdRunReset = () => {
+      sdRunArmed = false;
+      sdRun.textContent = '充能';
+    };
+    sdRun.addEventListener('click', () => {
+      if (sdRunning) return;
+      if (!sdRunArmed) {
+        sdRunArmed = true;
+        sdRun.textContent = '再点确认';
+        setSdStatus(
+          S.sdAmount === ''
+            ? '留空 = 用完选中的全部燃料；再点一次「再点确认」开始充能'
+            : `将消耗 ${fmt(num(S.sdAmount))} 股；再点一次「再点确认」开始充能`
+        );
+        clearTimeout(sdRunTimer);
+        sdRunTimer = setTimeout(sdRunReset, 3000);
+        return;
+      }
+      clearTimeout(sdRunTimer);
+      sdRunReset();
+      runStardust();
+    });
 
     /* ---- ICO 交互 ---- */
     icoLoad.addEventListener('click', () => loadIco());
@@ -10818,6 +14686,8 @@
     // 星光碎片：目标 + 燃料（燃料以前完全没挂联想，输数字 ID 和角色名都不弹）
     attachCharaSuggest(sdTarget, { blur: true, numId: true });
     attachCharaSuggest(sdQuery, { blur: true, numId: true, append: true });
+    // 一键每日 → 圣殿对战：出战圣殿可以填角色 ID，也可以直接输角色名
+    attachCharaSuggest(dailyDuelHero, { blur: true, numId: true });
     attachCharaSuggest(favAddInput, {
       noEnter: true,
       numId: true,
@@ -11828,7 +15698,8 @@
     ensure();
     // 900 → 2000：切角色有 hashchange / popstate + 下面的观察器立刻兜，
     // 定时器只负责「站点悄悄重绘后补挂」，没必要 0.9 秒一次。
-    starTimer = setInterval(ensure, 2000);
+    // 页面在后台时这些「补挂 / 重扫」没有任何意义（没人看），直接跳过省掉空转。
+    starTimer = setInterval(() => { if (HDOC.hidden) return; ensure(); }, 2000);
     // SPA / hash 路由切角色时立刻刷新，不等定时器，避免星星状态滞后
     if (!starListenersBound) {
       starListenersBound = true;
@@ -11845,6 +15716,7 @@
       // 不要每次 clearTimeout + setTimeout 重排（原来那样等于把防抖变成「永远往后推」）。
       let moTimer = null;
       let moDelay = -1;
+      let moFast = 0;
       /** 排队跑一次 ensure：星标丢了就下一帧立刻补（0ms），否则走 300ms 防抖。
        *  新版角色浮窗是 React 渲染的，点开 / 关闭塔图会把交易框整块重建，
        *  星标跟着被删；原来一律等 300ms，那 0.3 秒的空档就是肉眼看到的「闪一下」。 */
@@ -11867,7 +15739,10 @@
         // 只在「角色变了 / 星星标被重建弄丢」时才 ensure，避免自身渲染触发无限回调。
         const lostNow = !starBadge || !starBadge.isConnected ||
           (starAnchorAfter && !starAnchorAfter.isConnected);
-        moQueue(lostNow ? 0 : 300);
+        // 0ms 只给「偶尔丢一次」用：连续丢说明和 React 重绘在打架，
+        // 0ms 连发会把主线程占满 → 第 4 次起退到 80ms（仍然几乎无感，但不会死循环）
+        if (lostNow) moFast++; else moFast = 0;
+        moQueue(lostNow ? (moFast > 3 ? 80 : 0) : 300);
       }) : null;
       if (mo) {
         const observeDoc = (d) => {
@@ -11877,7 +15752,7 @@
         };
         DOCS.forEach(observeDoc);
         // iframe 后期才加载出来：定时补挂观察
-        setInterval(() => allDocs().forEach(observeDoc), 3000);
+        setInterval(() => { if (HDOC.hidden) return; allDocs().forEach(observeDoc); }, 3000);
       }
     }
   }
@@ -11989,7 +15864,9 @@ html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-
 #grailBox.tgtk-gx-sz-l #lastTemples{zoom:1.15}
 /* 圣殿尺寸：新版 React 页面（容器由 JS 打 data 标记）
    「小」不再整体缩放，而是强制一行 6 个 —— 格子变窄，塔图自然变小，且不会左偏 */
-[data-tgtk-templesz="s"]{display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;
+/* ⚠️ 加 :not([data-tgtk-tcols])：被「每行 N 个」管着的网格（data-tgtk-tcols）不让这条盖掉，
+   否则角色页尺寸=小 时会把个人圣殿页/浮窗死死钉在 6 列，改 4/5 都没反应 */
+[data-tgtk-templesz="s"]:not([data-tgtk-tcols]){display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;
   justify-items:center;gap:6px !important;margin-left:0;margin-right:0;zoom:1}
 [data-tgtk-templesz="l"]{zoom:1.15;justify-content:center}
 /* 个人主页：折叠 / 展开按钮 */
@@ -12052,11 +15929,40 @@ html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-
 .tgtk-brk{display:block;flex:0 0 100%;width:100%;height:0;margin:0;padding:0;border:0}
 html[data-theme="dark"] .tgtk-tbtn{background:rgba(38,43,54,.92);color:#ffb3cf;border-color:rgba(255,179,207,.5)}
 html[data-theme="dark"] .tgtk-tbtn:hover{background:#d4568e;color:#fff}
+/* 挂进新版「更多操作」的按钮行（#tg-temple-actions）：
+   display:contents 让三颗按钮直接成为那一行的子项，和「更换封面 / 星之力…」一起换行。
+   尺寸跟着站点的药丸小按钮走（站点是 btn-xs，26px 高 + 全圆角）。 */
+.tgtk-ttoolbar.tgtk-inact{display:contents;margin:0;gap:0}
+/* 尺寸抬到和站点那排小按钮一样高（26px），配色强制回「白底 + 粉描边 + 粉图标」。
+   ⚠️ 必须 !important：面板开着深色主题时 html[data-theme="dark"] 那条会把 .tgtk-tbtn
+   改成深底浅粉，压在深色卡片上就变成一团灰线，和站点那排粉描边按钮完全不搭
+   （用户 2026-12-13 指出的「样式变了」就是这个）。 */
+.tgtk-inact .tgtk-tbtn{height:26px !important;min-width:26px !important;padding:0 7px !important;
+  font-size:11px !important;background:rgba(255,255,255,.92) !important;color:#d4568e !important;
+  border-color:rgba(212,86,142,.6) !important;opacity:1}
+.tgtk-inact .tgtk-tbtn:hover{background:#d4568e !important;color:#fff !important;border-color:#d4568e !important}
+.tgtk-inact .tgtk-tbtn.tgtk-ticon{width:26px !important;min-width:26px !important;height:26px !important;padding:0 !important}
+.tgtk-inact .tgtk-tbtn.tgtk-ticon svg{width:15px !important;height:15px !important}
 /* 新版「点别人塔图」的纯图片弹窗没有信息行：工具条浮在塔图右下，与资产数字齐平 */
 .tgtk-ttoolbar.tgtk-tfloat{position:absolute;right:10px;bottom:12px;z-index:5;margin:0;
   flex-direction:column;align-items:flex-end;gap:5px;padding:6px;border-radius:8px;
   background:rgba(255,255,255,.86);box-shadow:0 4px 16px rgba(0,0,0,.18)}
 html[data-theme="dark"] .tgtk-ttoolbar.tgtk-tfloat{background:rgba(32,36,46,.9)}
+/* 2026-12 新版塔卡弹窗（.tc-card）的「别人塔」：复制/修改 不再压在卡面的「精炼 / 固资」上，
+   而是贴到圣殿卡右侧外面竖着排；复制链接挪到角色名右边（.tgtk-tnamelink）。
+   卡体会挡住外挂按钮 → 弹窗盒允许溢出显示（卡本身有圆角，不靠外层裁圆）。 */
+.tinygrail .modal-box:has(#tg-temple-detail),.modal-box:has(#tg-temple-detail){overflow:visible !important}
+/* 外挂的「复制 / 修改」不再塞进弹窗盒（不占卡宽、不拉长卡），而是独立 fixed 定位、挂在 <dialog> 下
+   （top layer 内、弹窗盒之外）：JS 按卡片 rect 把它摆到卡右侧外 6px。 */
+.tgtk-ttoolbar.tgtk-tside{position:fixed;left:0;top:0;z-index:8;margin:0;display:flex;flex-direction:column;align-items:stretch;gap:5px;
+  width:max-content;padding:6px;border-radius:8px;background:rgba(255,255,255,.86);
+  box-shadow:0 4px 16px rgba(0,0,0,.18)}
+html[data-theme="dark"] .tgtk-ttoolbar.tgtk-tside{background:rgba(32,36,46,.9)}
+.tgtk-ttoolbar.tgtk-tside .tgtk-tbtn{min-width:40px !important}
+.tgtk-tnamelink{display:inline-flex !important;align-items:center;vertical-align:middle;
+  margin:0 0 0 5px !important;position:relative;top:-1px}
+.tgtk-tnamelink .tgtk-tbtn.tgtk-ticon{width:18px !important;min-width:18px !important;height:18px !important;padding:1px !important}
+.tgtk-tnamelink .tgtk-tbtn.tgtk-ticon svg{width:12px !important;height:12px !important}
 /* ============ LINK 圣殿：换序 / 无缝拼接 / LINK 图裁剪 ============ */
 /* 换序按钮：沿用「自由裁剪」那套小图标按钮的尺寸与描边，只额外贴到卡片右下角 */
 .tgtk-swapbtn{position:absolute;right:0;bottom:0;z-index:6;margin:0}
@@ -12210,20 +16116,29 @@ html[data-theme="dark"] .tgtk-crop-hint{color:#727b8d}
    打开 / 关掉塔图时闪的那一下就是这么来的。:has 让新节点一挂上就命中，同一帧生效。
    两条规则必须分开写：不支持 :has 的浏览器会把整条规则连同它一起丢掉，
    写在同一条里连 [data-tgtk-tcols] 这个兜底也没了。 */
-#tg-user-tinygrail div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
+/* 两个「圣殿网格」是**不同容器**，默认列数也不一样（用户 2026-12-14 实测后指认）：
+   · #tinygrail        = bangumi 个人首页 /user/xxx 里内嵌的那块 → 站点默认一行 **6** 个，
+                         **不该被「每行 N 个」影响**（用户两次反馈的 bug 就是它）
+   · #tg-modal         = 小圣杯个人圣殿页（从小圣杯主页点头像弹出的那个大弹窗）
+                         → 站点默认一行 **4** 个，**该受设置控制**
+   所以下面只列 #tg-modal + 角色页 / 交易箱，绝不包含 #tinygrail / #tg-user-tinygrail。 */
 #tg-modal div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
 [id^="tg-trade-box"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
-[id^="tg-character"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
-#tinygrail div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col){
+[id^="tg-character"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col){
   grid-template-columns:repeat(var(--tgtk-tcols,4),minmax(0,1fr)) !important}
 [data-tgtk-tcols]{grid-template-columns:repeat(var(--tgtk-tcols,4),minmax(0,1fr)) !important}
+/* 浮窗（#tg-modal 等）里的圣殿网格也按「每行 N 个」来：用 html[style] 抬一点权重，
+   别被任何结构选择器的 !important 压回去 */
+html[style*="--tgtk-tcols"] [data-tgtk-tcols]{grid-template-columns:repeat(var(--tgtk-tcols,4),minmax(0,1fr)) !important}
 /* 角色页「圣殿尺寸：小」= 一行 6 个。class 挂在 <html> 上（React 换不掉），
    同样用结构选择器：点塔图再关闭时节点被整体重绘也不会闪回默认列数。 */
-html.tgtk-gx-size-s div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col){
+html.tgtk-gx-size-s #tg-modal div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col):not([data-tgtk-tcols]),
+html.tgtk-gx-size-s [id^="tg-trade-box"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col):not([data-tgtk-tcols]),
+html.tgtk-gx-size-s [id^="tg-character"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col):not([data-tgtk-tcols]){
   grid-template-columns:repeat(6,minmax(0,1fr)) !important}
 /* 角色页圣殿网格：id 偶尔会换，靠「直接子节点是塔卡（data-user-name）」认，
    这样 React 换掉整个列表的那一帧也能立刻按 6 列排，不会先闪一下 4/5 列 */
-html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]){
+html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([data-tgtk-tcols]){
   display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;
   justify-items:center;gap:6px !important;margin-left:0;margin-right:0;zoom:1}
 /* 旧版 ICO「下一级」：仿新版的小号描边胶囊，摆在「追加注资请在下方输入金额」右边 */
@@ -12319,10 +16234,42 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function applySeamless() {
     for (const d of allDocs()) seamlessFor(d);
   }
+  /** 只切 html 上的 tgtk-seamless 类（不扫网格）：启动第一拍就能让无缝 LINK 样式生效，
+   *  以前只在 gxReapply（DOM 观察器回调）里加，刷新后首屏静态时可能十几秒才轮到。 */
+  function applySeamlessClass() {
+    for (const d of allDocs()) {
+      try {
+        const el = d && d.documentElement;
+        if (!el) continue;
+        if (S.seamlessLink !== false) el.classList.add('tgtk-seamless');
+        else el.classList.remove('tgtk-seamless');
+      } catch (e) {}
+    }
+  }
 
   /** 新版个人圣殿页：一行显示几个（工具箱「圣殿」页的 4 / 5 / 6）。
    *  站点 TemplesTab 自己的 ResizeObserver 会往网格上写内联 grid-template-columns，
    *  所以只能给它打标记、由样式表用 !important + CSS 变量压回去。 */
+  /** 这个网格是不是长在浮层里（弹窗 / 抽屉）：沿祖先链找 position:fixed 的容器。
+   *  bgm 个人主页点开的「小圣杯」弹窗就是这样 —— 站点原生一行 6 个，
+   *  不该被「每行 N 个」压成 4 个（用户 2026-12-13 反馈）。
+   *  ⚠️ 只在**首次**给某个网格打标记前算一次，结果记在 data-tgtk-nofloat 上，
+   *  不在 tick 里反复走祖先链（getComputedStyle 很贵）。 */
+  function tgtkInFloat(g, doc) {
+    try {
+      const win = doc.defaultView || window;
+      let p = g.parentElement;
+      let n = 0;
+      while (p && p !== doc.body && n < 14) {
+        const st = win.getComputedStyle(p);
+        if (st && st.position === 'fixed') return true;
+        p = p.parentElement;
+        n++;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function templeColsFor(doc) {
     try {
       const el = doc && doc.documentElement;
@@ -12332,17 +16279,25 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         el.style.setProperty('--tgtk-tcols', String(n));
       }
       // 只认「圣殿」网格：class 是 grid w-full gap-4，每格是 flex w-full min-w-0 flex-col gap-1
-      const hosts = doc.querySelectorAll(
-        '#tg-user-tinygrail, #tg-modal, [id^="tg-trade-box"], [id^="tg-character"], #tinygrail'
-      );
-      for (let i = 0; i < hosts.length; i++) {
-        const grids = hosts[i].querySelectorAll('div.grid.w-full.gap-4');
-        for (let j = 0; j < grids.length; j++) {
-          const g = grids[j];
-          const c = g.firstElementChild;
-          if (!c || !c.classList || !c.classList.contains('min-w-0') || !c.classList.contains('flex-col')) continue;
-          if (!g.hasAttribute('data-tgtk-tcols')) g.setAttribute('data-tgtk-tcols', '1');
+      // 「每行 N 个」到底该作用于哪个网格 —— 不看容器名，看**它是不是浮层里的**：
+      //   · 小圣杯个人圣殿页（从小圣杯主页点头像弹出的大弹窗）→ 是浮层 → 生效（站点默认 4 个）
+      //   · bangumi 个人首页 /user/xxx 内嵌的那块 → 页面流里的 → **不碰**（站点默认 6 个）
+      // 两个网格是同一套组件渲染的、祖先也可能都叫 #tinygrail，只有「浮没浮起来」分得开
+      // （用户 2026-12-14 指认：这两处默认列数不同，必须区别对待）。
+      const grids = doc.querySelectorAll('div.grid.w-full.gap-4');
+      for (let j = 0; j < grids.length; j++) {
+        const g = grids[j];
+        if (g.hasAttribute('data-tgtk-tcols')) continue; // 已经管着的
+        if (g.hasAttribute('data-tgtk-nofloat')) continue; // 之前判定过不归我们管
+        const c = g.firstElementChild;
+        if (!c || !c.classList || !c.classList.contains('min-w-0') || !c.classList.contains('flex-col')) continue;
+        const inGrail = g.closest && g.closest('#tinygrail, #tg-user-tinygrail');
+        if (inGrail && !tgtkInFloat(g, doc)) {
+          // bangumi 个人首页里内嵌的那块：保持站点默认，记下来别每轮再算
+          g.setAttribute('data-tgtk-nofloat', '1');
+          continue;
         }
+        g.setAttribute('data-tgtk-tcols', '1');
       }
     } catch (e) {}
   }
@@ -12662,16 +16617,19 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
    *  接口里的 Level 是按「当前固资」算的（塔没补满时会低报一级，比如上限 2500、
    *  当前只有 487 会返回 Lv1），直接拿来统计各级圣殿数量就会错。
    *  上限异常（0）时才退回 Level。 */
+  /** 塔等级：按固定资产上限算。**≥500 才是 1 级，<500 是 0 级**
+   *  （股数 <500 时献祭只能一次性全献，得到的就是一座固资上限 300 这样的 0 级塔）。
+   *  以前写成 `>0 就算 1 级`，会把 0 级塔统计成 1 级。 */
   function gxTempleLv(t) {
     const cap = num(t && t.Sacrifices);
     if (cap >= 12500) return 3;
     if (cap >= 2500) return 2;
-    if (cap > 0) return 1;
-    return Math.max(1, Math.min(3, num(t && t.Level) || 1));
+    if (cap >= 500) return 1;
+    return 0;
   }
 
   function gxTempleCounts(temples) {
-    const cnt = { 1: 0, 2: 0, 3: 0 };
+    const cnt = { 0: 0, 1: 0, 2: 0, 3: 0 };
     (temples || []).forEach((t) => {
       cnt[gxTempleLv(t)]++;
     });
@@ -12835,7 +16793,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       return;
     }
     const cnt = gxTempleCounts(temples);
-    const text = ` (${cnt[3]} + ${cnt[2]} + ${cnt[1]})`;
+    // 0 级塔（固资上限 <500）只在真的有的时候才显示，别平时多一截
+    const text = ` (${cnt[3]} + ${cnt[2]} + ${cnt[1]}${cnt[0] ? ` + 0级${cnt[0]}` : ''})`;
     if (!span) {
       span = h('span', { class: 'sub tgtk-gx-temples', title: '3级 / 2级 / 1级 圣殿数量' });
       const slot = gxTempleSlot(bold);
@@ -12956,15 +16915,23 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       for (const el of cands) {
         if (!el.isConnected || out.includes(el)) continue;
         if (el.closest('#grailBox') || el.closest('#tgtk-panel') || el.closest('#topWeek')) continue;
+        // 站点 2026-12 新增的圣殿对战页：榜单容器叫 duel-temple-rank（也含 temple），
+        // 每个 rank 行里又都有 #tg-temple，光按 class 匹配会把「一行 6 个」打到它身上 ——
+        // 真机表现：圣殿胜率榜每一行被拆成等宽 6 列、整页花掉
+        if (el.closest('.tg-duel') || el.closest('#tg-duel-modal')) continue;
         if (el.closest('#tg-trade-box-temple') || /tgtk-/.test(String(el.className || ''))) continue;
         const kids = el.children;
         if (kids.length < 4) continue;
         // 塔图可能是 <img>，也可能是带 background-image 的 div
         let withPic = 0;
+        let withCard = 0;
         for (const k of kids) {
           if (k.querySelector('img') || k.querySelector('[style*="background-image"]')) withPic++;
+          // 真正的塔卡：带 data-character-id + data-sacrifices（Temple.jsx 的 #tg-temple）
+          if (k.querySelector('[data-character-id][data-sacrifices]')) withCard++;
         }
         if (withPic < kids.length - 1) continue;
+        if (withCard < kids.length - 1) continue;
         if (!(el.offsetWidth > 200)) continue;
         out.push(el);
       }
@@ -12987,7 +16954,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       st = doc.getElementById('tgtk-gx-temple-css');
     } catch (e) {}
     const rules = sz === 's'
-      ? '#tg-trade-box-temple-list{display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;' +
+      ? '#tg-trade-box-temple-list:not([data-tgtk-tcols]){display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;' +
         'justify-items:center;gap:6px !important;margin-left:0;margin-right:0;zoom:1}'
       : sz === 'l'
       ? '#tg-trade-box-temple-list{zoom:1.15;justify-content:center}'
@@ -13547,7 +17514,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       return;
     }
     const cnt = gxTempleCounts(temples);
-    const text = ` (${cnt[3]} + ${cnt[2]} + ${cnt[1]})`;
+    // 0 级塔（固资上限 <500）只在真的有的时候才显示，别平时多一截
+    const text = ` (${cnt[3]} + ${cnt[2]} + ${cnt[1]}${cnt[0] ? ` + 0级${cnt[0]}` : ''})`;
     if (!span) span = h('span', { class: 'tgtk-gx-temples-n', 'data-tgtk': '1', title: '3级 / 2级 / 1级 圣殿数量' });
     if (span.parentElement !== host) {
       try {
@@ -15737,7 +19705,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       const row = det.querySelector('#tg-temple-info-progress > div');
       // 同一个角色可能有好几座塔（自己的 + 别人的）：塔主能读就读，
       // 复制 / 修改时靠它从 chara/temple/{cid} 里挑对那一条
-      let uName = String(det.getAttribute('data-user-name') || '');
+      let uName = String(det.getAttribute('data-user-name') || det.getAttribute('data-name') || '');
       let uId = String(det.getAttribute('data-user-id') || '');
       if (!uName || !uId) {
         try {
@@ -15748,8 +19716,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           }
         } catch (e) {}
       }
+      // 站点 2026-12 改版：卡片底部变成「圣殿精炼 + 更多操作」两个大按钮，
+      // 原来那排小按钮（更换封面 / LINK / 混沌魔方 / 星之力…）收进了 #tg-temple-actions。
+      // 我们的「复制塔图 / 裁剪 GIF / 裁剪塔图」要跟着它们走，横着排在「星之力」后面。
+      const actBar = det.querySelector('#tg-temple-actions');
       return {
-        doc, kind: 'new', root: det, host: row || det, cid,
+        doc, kind: 'new', root: det, host: row || det, actBar, cid,
         uid: uId || (TGT.last && TGT.last.uid) || '',
         userName: uName || (TGT.last && TGT.last.userName) || '',
         cover: tgCoverUrl(det) || (TGT.last && TGT.last.cover) || '',
@@ -15913,6 +19885,23 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return null;
   }
 
+  /** 别人塔「复制/修改」侧栏：按卡片位置 fixed 摆到卡右侧外 6px（vertical 居中，不出屏） */
+  function tgPlaceSide(bar, root) {
+    try {
+      const card = (root.querySelector && (root.querySelector('.tc-card') || root.querySelector('article'))) || root;
+      const r = card.getBoundingClientRect();
+      const win = (bar.ownerDocument && bar.ownerDocument.defaultView) || window;
+      const vw = win.innerWidth || 1200, vh = win.innerHeight || 800;
+      const w = bar.offsetWidth || 52, hgt = bar.offsetHeight || 80;
+      let left = r.right + 6;
+      if (left + w > vw - 6) left = Math.max(6, vw - w - 6);
+      // 贴在卡片底边上方 12px（原先垂直居中还压在塔图中间，用户要求移到下面）
+      let top = r.bottom - hgt - 12;
+      top = Math.max(6, Math.min(top, vh - hgt - 6));
+      bar.style.left = Math.round(left) + 'px';
+      bar.style.top = Math.round(top) + 'px';
+    } catch (e) {}
+  }
   /** 每轮按「自己的塔 / 别人的塔」挂按钮；React 重绘后由观察器再挂 */
   function tgTempleTools() {
     tgHidePopups(); // 裁剪开着时，站点弹窗重绘后也要继续压住
@@ -15925,7 +19914,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     for (const d of allDocs()) {
       const stale = d.getElementById('tgtk-ttoolbar');
-      if (stale && (!found || found.doc !== d || stale.parentElement !== found.host)) stale.remove();
+      const keep = found && (found.actBar || found.host);
+      const sideOk = !!(stale && found && found.doc === d && stale.classList.contains('tgtk-tside') &&
+        stale.parentElement && stale.parentElement.tagName === 'DIALOG');
+      if (stale && !sideOk && (!found || found.doc !== d || stale.parentElement !== keep)) stale.remove();
       const staleL = d.getElementById('tgtk-tlinkbar');
       if (staleL && (!found || found.doc !== d || staleL.parentElement !== found.host)) staleL.remove();
       const staleB = d.getElementById('tgtk-tbrk');
@@ -15939,12 +19931,19 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     // LINK 连接圣殿：一律不给「复制 / 修改」（自己和别人的都不给）；
     // 还没判定出归属之前也先不显示，避免开弹窗时那两颗按钮闪一下。
     const mode = state === 'own' ? 'own' : (found.link ? 'pending' : state);
+    // 新版卡片的「更多操作」按钮行：三颗塔图按钮要挂进这里（星之力后面）
+    const actBar = kind === 'new' ? found.actBar : null;
     let bar = doc.getElementById('tgtk-ttoolbar');
     if (!bar) bar = h('span', { id: 'tgtk-ttoolbar', class: 'tgtk-ttoolbar', 'data-tgtk': '1' });
     // 旧版塔图操作行里的按钮要再小一半，跟旁边的文字按钮才协调
     bar.classList.toggle('tgtk-oldmini', kind === 'old');
     if (bar.dataset.tgtkMode !== mode) {
       bar.textContent = '';
+      // 上一次画「别人塔」时把链接键搬到了角色名旁：重建前先收回来，免得页面上留一颗旧的
+      for (const d of allDocs()) {
+        const stray = d.getElementById('tgtk-tnamelink');
+        if (stray && stray.parentElement !== bar) stray.remove();
+      }
       bar.dataset.tgtkMode = mode;
       if (mode === 'own') {
         // 复制塔图地址：GIF 塔是 canvas，右键拿不到链接；这里直接取 Cover 塞进剪贴板，
@@ -15981,7 +19980,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         }, TGT_COVERLINK));
       }
     }
-    bar.style.display = mode === 'pending' ? 'none' : '';
+    bar.style.display = mode === 'pending' ? 'none' : (actBar ? 'contents' : '');
     let brk = doc.getElementById('tgtk-tbrk');
     if (kind === 'old' && mode === 'own') {
       // 自己的塔：裁剪按钮紧贴 [闪光结晶] 左边（截图圈出的位置）
@@ -16003,11 +20002,22 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       bar.style.marginLeft = '';
       bar.classList.remove('tgtk-tfloat');
     } else if (bar.parentElement !== host) {
-      host.appendChild(bar);
+      // 已经挂在 dialog 外的侧栏（.tgtk-tside）不回收到卡里，由下面 new 分支摆位
+      const inDlg = bar.parentElement && bar.parentElement.tagName === 'DIALOG' && bar.classList.contains('tgtk-tside');
+      if (!(inDlg && kind === 'new' && mode === 'other')) host.appendChild(bar);
     }
-    if (kind === 'new') {
+    if (kind === 'new' && actBar) {
+      // 新版卡片：挂进「更多操作」的按钮行末尾（星之力后面），跟着一起换行。
+      // display:contents 让三个按钮直接成为那一行 flex 的子项，不额外占一个格子。
+      bar.classList.remove('tgtk-tfloat', 'tgtk-oldmini');
+      bar.classList.add('tgtk-inact');
+      bar.style.marginLeft = '';
+      if (bar.parentElement !== actBar) actBar.appendChild(bar);
+      bar.style.display = mode === 'pending' ? 'none' : 'contents';
+    } else if (kind === 'new') {
+      bar.classList.remove('tgtk-inact');
       if (host !== root) {
-        // 有「固定资产 N / N」这一行：工具条贴到这行最右边
+        // 旧版新版卡片（站点还没上这次改版的缓存 / 灰度）：贴信息行最右边
         host.style.display = 'flex';
         host.style.alignItems = 'center';
         host.style.gap = '6px';
@@ -16016,8 +20026,44 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       } else {
         // 纯图片弹窗：浮在塔图右下，与资产数字大致齐平
         root.style.position = 'relative';
-        bar.classList.add('tgtk-tfloat');
         bar.style.marginLeft = '';
+        const tcName = root.querySelector('.tc-card .tc-name') || root.querySelector('.tc-name');
+        if (mode === 'other' && tcName) {
+          /* 新版塔卡（2026-12，.tc-card）：
+             · 复制 / 修改 → 贴到圣殿卡右侧外面（.tgtk-tside），不再盖住「精炼 / 固资」
+             · 复制链接（图标键）→ 挪到角色名右边（.tgtk-tnamelink）
+             复制/修改留在 bar 里，链接键被搬出去后 bar 只剩两颗。 */
+          bar.classList.remove('tgtk-tfloat');
+          bar.classList.add('tgtk-tside');
+          const dlg = (root.closest && root.closest('dialog')) || root.ownerDocument.body;
+          if (dlg && bar.parentElement !== dlg) { try { dlg.appendChild(bar); } catch (e) {} }
+          const linkBtn = bar.querySelector('.tgtk-tbtn.tgtk-ticon');
+          tgPlaceSide(bar, root);
+          if (linkBtn) {
+            linkBtn.id = 'tgtk-tnamelink';
+            linkBtn.classList.add('tgtk-tnamelink');
+            const ownerEl = root.querySelector('.tc-card .tc-owner') || root.querySelector('.tc-owner');
+            if (ownerEl) {
+              // 放到用户名（@昵称）右边：角色名再长也挤不到它
+              if (linkBtn.parentElement !== ownerEl) ownerEl.appendChild(linkBtn);
+            } else {
+              const hostEl = tcName.parentElement;
+              if (hostEl && (linkBtn.parentElement !== hostEl || linkBtn.previousElementSibling !== tcName)) {
+                hostEl.insertBefore(linkBtn, tcName.nextSibling);
+              }
+            }
+          }
+        } else {
+          bar.classList.remove('tgtk-tside');
+          bar.classList.add('tgtk-tfloat');
+        }
+      }
+    }
+    // 不再是「新版塔卡 + 别人」时，把搬到角色名旁的那颗链接键清掉（避免残留在旧卡上）
+    if (!(kind === 'new' && mode === 'other' && !actBar && root.querySelector('.tc-name'))) {
+      for (const d of allDocs()) {
+        const stray = d.getElementById('tgtk-tnamelink');
+        if (stray && (stray.parentElement !== bar)) stray.remove();
       }
     }
 
@@ -16531,7 +20577,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (!d || d.getElementById('tgtk-gifov-style')) return;
       const st = d.createElement('style');
       st.id = 'tgtk-gifov-style';
-      st.textContent = '.tgtk-gifov{position:absolute;inset:0;z-index:1;pointer-events:none}' +
+      /* z-index 必须是 0（不能是 1）：站点的「+N 精炼/塔等级」和右上角星之力都是 absolute、
+         没有 z-index，靠 DOM 顺序叠在封面之上；覆盖层写 z-index:1 就会盖住它们（真机截图） */
+      st.textContent = '.tgtk-gifov{position:absolute;inset:0;z-index:0;pointer-events:none}' +
         '.tgtk-gifov img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}' +
         /* 旧版的塔图是 .card 的 background-image，卡里还有 .tag / .buff / .line 这些定位元素：
            覆盖层必须排在最下面（z-index:0 + 抢在第一位插入），否则会把它们盖住 */
@@ -16720,6 +20768,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) {}
     return !!(node.querySelector && node.querySelector(GC_SEL));
   }
+  let gcSoonPending = 0;
+  let gcSoonLast = 0;
+  function gcApplySoon() {
+    if (gcSoonPending) return;
+    gcSoonPending = 1;
+    const wait = Math.max(0, 60 - (Date.now() - gcSoonLast));
+    setTimeout(() => {
+      gcSoonPending = 0;
+      gcSoonLast = Date.now();
+      try { gcApplyAll(); } catch (e) {}
+    }, wait);
+  }
   function gcDocMutation(muts) {
     if (!Object.keys(TGGC.binds).length) return;
     let hit = false;
@@ -16736,8 +20796,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (n.querySelector && n.querySelector('.tgtk-gifov')) { hit = true; break; }
       }
     }
-    // 观察器回调跑在微任务里：同步补回去就赶在浏览器绘制之前，关弹窗不会闪原图
-    if (hit) gcApplyAll();
+    /* 以前命中后在微任务里**同步** gcApplyAll()：它自己也会插 .tgtk-gifov（childList 变化）→
+       又是微任务 → 微任务里再跑微任务，一旦命中条件持续成立就是「微任务死循环」，
+       主线程永远空不出来（页面无响应，概率性）。改成合并到 60ms 一次的任务里跑：
+       同一帧内的许多批 mutation 只触发一次，也绝不在微任务里循环。 */
+    if (hit) gcApplySoon();
   }
   function gcWatch() {
     if (TGGC.started) return;
@@ -16771,6 +20834,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     attach();
     setInterval(() => {
       try { if (HWIN.__TGTK_HOST__ !== HOST_TOKEN) return; } catch (e) {}
+      try { if (HDOC.hidden) return; } catch (e) {}
       attach();
       gcApplyAll();
     }, 1500);
@@ -18027,7 +22091,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   /* ---- 置顶名单 / 开关 / 每行几个：单独存一个键 ----
    * 不能塞进 S（整块设置）：旧版页、新版页、iframe 各有一份内存副本，谁点一下标签页就把整块写回去，
    * 另一头刚加的置顶就被旧副本抹掉了 —— 表现就是「换个版本看，置顶和每行个数全没了」。 */
-  const TUI = { pins: [], bots: [], on: true, cols: 4, ts: 0 };
+  const TUI = { pins: [], bots: [], on: true, botOn: true, cols: 4, ts: 0 };
   let tuiUiRefresh = null; // buildUI 里挂上：名单 / 列数从别处变了就刷新面板
   // 云设置（chiiApp.cloud_settings）的状态；tuiSave 会用到，所以先声明
   let cldReady = false; // 拉过一次之后才允许往回写，避免启动时把云端盖成空
@@ -18049,6 +22113,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     TUI.pins = tuiIds(raw.pins);
     TUI.bots = tuiIds(raw.bots).filter((x) => TUI.pins.indexOf(x) < 0);
     TUI.on = raw.on !== false;
+    TUI.botOn = raw.botOn !== false;
     TUI.cols = [4, 5, 6].includes(Number(raw.cols)) ? Number(raw.cols) : 4;
     TUI.ts = num0(raw.ts);
     return true;
@@ -18066,7 +22131,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     try {
       localStorage.setItem(LS_TUI, JSON.stringify(TUI));
     } catch (e) {}
-    if (bump !== false) cldPushSoon();
+    if (bump !== false) {
+      cldPushSoon();
+      try { scheduleSync(); } catch (e) {}
+    }
   }
   if (!tuiRead()) {
     // 旧版把名单 / 列数存在设置块里，迁移一次。
@@ -18184,7 +22252,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return {
       v: 1, ts: TUI.ts || 0,
       pins: TUI.pins.slice(), bots: TUI.bots.slice(),
-      on: !!TUI.on, cols: TUI.cols,
+      on: !!TUI.on, botOn: !!TUI.botOn, cols: TUI.cols,
     };
   }
   function cldPushSoon() {
@@ -18276,6 +22344,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       TUI.pins = tuiIds(raw.pins);
       TUI.bots = tuiIds(raw.bots).filter((x) => TUI.pins.indexOf(x) < 0);
       TUI.on = raw.on !== false;
+      TUI.botOn = raw.botOn !== false;
       TUI.cols = [4, 5, 6].includes(Number(raw.cols)) ? Number(raw.cols) : 4;
       TUI.ts = remoteTs;
       tuiSave(false);
@@ -18432,10 +22501,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     locateWasActive = false;
   }
 
-  /** 个人页要不要按工具箱的名单重排：置顶（开关打开且有名单）、置底（有名单）、
+  /** 个人页要不要按工具箱的名单重排：置顶（开关打开且有名单）、置底（开关打开且有名单）、
    *  或正在临时定位，任一成立。定位必须独立于置顶开关，否则关掉置顶就没法定位。 */
   function pinOn() {
-    return (TUI.on && TUI.pins.length > 0) || TUI.bots.length > 0 || !!pinLocateGet();
+    return (TUI.on && TUI.pins.length > 0) || (TUI.botOn !== false && TUI.bots.length > 0) || !!pinLocateGet();
   }
   /** 我到底有没有这座塔。先看已经拉过的全量队列（不发请求），认不出我是谁再拉一次；
    *  全都拿不到时返回 null —— 这时不做拦截，免得把正常的置顶误判成「没塔」。 */
@@ -18488,8 +22557,34 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   /* ---- 全量队列：只拉一次，之后翻页零请求 ---- */
   const pinAll = { user: '', at: 0, items: null, busy: null, busyUser: '', failAt: 0 };
   const PIN_ALL_TTL = 5 * 60 * 1000;
-
+  const PIN_ALL_LS = 'tgtk:pinall:v1';
+  const PIN_ALL_LS_TTL = 30 * 60 * 1000;
+  /** 置顶全量队列落盘：接口要 5~6 秒，刷新后首开个人页时若只能等它，
+   *  首屏响应就会早于队列（未排序 + 图钉缺映射）→ 才需要事后重排/翻页这些治标。
+   *  缓存后刷新第一次请求即可直接按置顶序改写响应，React 正常有序渲染。 */
+  function pinAllPersist() {
+    try {
+      if (!pinAll.items || !pinAll.items.length || !pinAll.user) return;
+      localStorage.setItem(PIN_ALL_LS, JSON.stringify({ u: pinAll.user, at: Date.now(), items: pinAll.items }));
+    } catch (e) {}
+  }
+  function pinAllHydrate() {
+    try {
+      const raw = localStorage.getItem(PIN_ALL_LS);
+      if (!raw) return false;
+      const o = JSON.parse(raw);
+      if (!o || !o.u || !Array.isArray(o.items) || !o.items.length) return false;
+      if (Date.now() - (o.at || 0) > PIN_ALL_LS_TTL) return false;
+      const me = selfKeyCache || guessedUsername();
+      if (me && String(me).toLowerCase() !== String(o.u).toLowerCase()) return false;
+      pinAll.user = String(o.u).toLowerCase();
+      pinAll.items = o.items;
+      pinAll.at = Date.now();
+      return true;
+    } catch (e) { return false; }
+  }
   function pinAllGet() {
+    if (!pinAll.items) { try { pinAllHydrate(); } catch (e) {} }
     if (!pinAll.items) return null;
     const me = selfKeyCache || guessedUsername();
     // 用户名有时读不到（组件在 iframe 里、徽章还没渲染）：这时只要队列拉过就先用着，
@@ -18524,6 +22619,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (pinAll.failAt && Date.now() - pinAll.failAt < 60000) return Promise.resolve(null);
     }
     if (pinAll.busy) return pinAll.busy;
+    const hadBefore = !!pinAll.items;
     const p = (async () => {
       // 用户名可能还没就绪（组件挂在 iframe / 徽章没渲染）：这里 await 一下，
       // 以前直接 guessedUsername() 拿空串就去请求，一次失败还会把 60 秒内的重试全挡掉
@@ -18571,9 +22667,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         }
         items = uniq;
         pinAll.user = String(me).toLowerCase();
+        try { if (!selfKeyCache && me) selfKeyCache = String(me); } catch (e) {}
         pinAll.items = items;
         pinAll.at = Date.now();
         pinAll.failAt = 0;
+        try { pinAllPersist(); } catch (e) {}
         // 顺手把置顶 / 置底项的快照刷新（工具箱列表要显示名字 / 固资 / 缩略图）
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
@@ -18582,6 +22680,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           if (TUI.pins.indexOf(cid) >= 0 || TUI.bots.indexOf(cid) >= 0) pinSnapSet(cid, it);
         }
         if (pinUiRefresh) pinUiRefresh();
+        if (!hadBefore && pinHasOwnGrid()) {
+          // 首开在队列回来前已渲染（未排序 + 图钉可能没挂）：不搬 DOM、不硬套 CSS order，
+          // 让站点分页器自己重取一遍（跳 2 页 → 回 1 页），响应经钩子排序、卡片与图钉全部正常。
+          setTimeout(() => {
+            try {
+              if (!pinSoftReloadTemple()) pinApplyOrder();
+            } catch (e) {}
+          }, 60);
+        } else {
+          try { pinEnsureSorted(); } catch (e) {}
+        try { if (Date.now() > (pinReloadAt || 0)) pinApplyOrder(); } catch (e) {}
+        }
         return items;
       } catch (e) {
         pinAll.failAt = Date.now();
@@ -18595,6 +22705,222 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return p;
   }
 
+  /** 置顶队列刚加载完（首屏可能是在它之前拿到的未排序数据）：原地按排序重排已渲染的圣殿卡，
+   *  不用关开浮窗 / 切 tab 才生效。只动「自己的」个人页网格；按 card cid（或 pinPages 原始顺序）对号。 */
+  let pinReloadAt = 0;
+  let pinSoftTryAt = 0;
+  /** 页面里现在有没有「自己的」个人圣殿网格 */
+  function pinHasOwnGrid() {
+    for (const d of allDocs()) {
+      for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+        if (!pinHostIsMine(host)) continue;
+        if (host.querySelector('div.grid.w-full.gap-4')) return true;
+      }
+    }
+    return false;
+  }
+  /** 跳页兼容：优先 #tg-pagination 的 number 输入框 Enter；没有就点页码按钮 / 下一页箭头 */
+  function pinDoJump(host, target) {
+    try {
+      const pag = host.querySelector && host.querySelector('#tg-pagination');
+      if (!pag) return false;
+      const box = pag.querySelector('input[type=number]');
+      if (box) {
+        const max = parseInt(box.getAttribute('max') || '1', 10) || 1;
+        if (max < 2) return false;
+        const t = Math.max(1, Math.min(max, Number(target) || 1));
+        box.value = String(t);
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        return true;
+      }
+      const btns = Array.prototype.slice.call(pag.querySelectorAll('button'));
+      const hit = btns.find((b) => String(b.textContent || '').trim() === String(target));
+      if (hit) { hit.click(); return true; }
+      // 下一页 / 上一页箭头（没有文字的按钮：最后一个=下一页，第一个=上一页）
+      if (btns.length >= 2) {
+        const cur = pag.getAttribute('data-tgtk-cur');
+        if (target > 1 && !btns[btns.length - 1].disabled) { btns[btns.length - 1].click(); return true; }
+        if (target === 1 && !btns[0].disabled) { btns[0].click(); return true; }
+      }
+    } catch (e) {}
+    return false;
+  }
+  /** 用站点自己的分页器跳页：触发真实列表请求（响应会被钩子按置顶顺序改写 + React 正常渲染图钉）。
+   *  不改 DOM、不绕 React，走的就是用户手动「切页再切回第一页」那套正常路径。 */
+  function pinJumpOwnPage(page) {
+    try {
+      for (const d of allDocs()) {
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+          if (!pinHostIsMine(host)) continue;
+          if (!host.querySelector('div.grid.w-full.gap-4')) continue;
+          if (pinDoJump(host, page)) return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+  /** 置顶队列回来前首屏已按原始顺序画出：先跳到第 2 页、再跳回第 1 页，让站点自己重新取数渲染。
+   *  （首开图钉没挂、CSS order 对号不齐的根子都在「首屏 response 没经过改写」；重取后一次到位。） */
+  function pinSoftReloadTemple() {
+    if (!pinHasOwnGrid()) return false;
+    pinReloadAt = Date.now() + 5000;
+    // 优先复用工具箱原有的「当前页原地重取」：locateKickReload 用分页跳转框对当前页按回车，
+    // 不切页、不闪页（置顶/置底/圣殿定位一直都用它）。只有它找不到网格/分页器时才退回 pinJumpOwnPage。
+    try {
+      const grid = locateGridAny ? locateGridAny() : null;
+      if (grid) {
+        const cur = (typeof locateCurrentPage === 'function' ? locateCurrentPage() : 1) || 1;
+        if (locateKickReload(cur)) return true;
+      }
+    } catch (e) {}
+    let cur = 1;
+    try { cur = (typeof locateCurrentPage === 'function' ? locateCurrentPage() : 1) || 1; } catch (e) {}
+    return pinJumpOwnPage(cur);
+  }
+  function applyPinOrderIfNeeded() {
+    if (Date.now() > (pinReloadAt || 0)) pinApplyOrder();
+  }
+  /** 每拍巡检：自己的网格若没由 ordered 响应渲染（本地有缓存所以没走 pinAllLoad / 请求早于钩子）→ 软刷新一次 */
+  function pinEnsureSorted() {
+    try {
+      if (!pinOn()) return;
+      const all = pinAllGet();
+      if (!all || !all.length) return;
+      if (Date.now() - (pinSoftTryAt || 0) < 3500) return;
+      for (const d of allDocs()) {
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+          if (!pinHostIsMine(host)) continue;
+          const grid = host.querySelector('div.grid.w-full.gap-4');
+          if (!grid) continue;
+          const nn = grid.children.length;
+          if (nn < 2) return;
+          let ordered = false;
+          for (const p in pinPages) {
+            const rec = pinPages[p];
+            if (rec && rec.ordered && rec.items && rec.items.length === nn) { ordered = true; break; }
+          }
+          if (ordered) return;
+          pinSoftTryAt = Date.now();
+          pinSoftReloadTemple();
+          return;
+        }
+      }
+    } catch (e) {}
+  }
+  /** 个人页网格「按置顶顺序」的视觉排序：**只用 CSS order，不移动 DOM 子节点**。
+   *  为什么不像之前那样 appendChild：React 的卡片与 cid / 图钉是按渲染下标对号的，搬节点会让
+   *  顺序错位、置顶图钉挂不上。CSS order 只影响视觉，DOM 顺序保持原始 → 下标映射一直有效。
+   *  DOM 保持原序 ⇒ 第 i 张卡永远对应原始列表第 i 条（pinPages 记录，或全量队列 all 的默认序）。 */
+  function pinApplyOrder() {
+    try {
+      if (!TUI.on) return;
+      const all = pinAllGet();
+      if (!all || !all.length) return;
+      const ordered = pinOrdered(all) || [];
+      const rank = Object.create(null);
+      for (let i = 0; i < ordered.length; i++) {
+        const it = ordered[i];
+        if (it && it.CharacterId != null) rank[String(it.CharacterId)] = i;
+      }
+      for (const d of allDocs()) {
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+          if (!pinHostIsMine(host)) continue;
+          for (const g of host.querySelectorAll('div.grid.w-full.gap-4')) {
+            const first = g.firstElementChild;
+            if (!first || !first.classList || !first.classList.contains('min-w-0')) continue;
+            const cards = Array.prototype.slice.call(g.children);
+            if (cards.length < 2) continue;
+            const known = cards.map((c) => pinCardCid(c) || '');
+            let raw = null;
+            for (const p in pinPages) {
+              const its = pinPages[p] && pinPages[p].items;
+              if (!its || its.length !== cards.length) continue;
+              let ok = 0, bad = 0;
+              for (let i = 0; i < cards.length; i++) {
+                if (!known[i]) continue;
+                if (String(its[i] && its[i].CharacterId) === known[i]) ok++; else bad++;
+              }
+              if (!bad && (ok > 0 || !raw)) { raw = its; if (ok > 0) break; }
+            }
+            if (!raw && all.length >= cards.length) {
+              let mis = false;
+              for (let i = 0; i < cards.length; i++) {
+                if (known[i] && all[i] && String(all[i].CharacterId) !== known[i]) { mis = true; break; }
+              }
+              if (!mis) raw = all;
+            }
+            if (!raw) continue;
+            const cids = cards.map((c, i) => known[i] || (raw[i] ? String(raw[i].CharacterId) : ''));
+            if (cids.some((x) => !x)) continue;
+            if (!cids.some((x) => rank[x] != null)) continue;
+            for (let i = 0; i < cards.length; i++) {
+              const k = rank[cids[i]];
+              const v = k != null ? String(k) : String(1e6 + i);
+              try { if (cards[i].style.order !== v) cards[i].style.order = v; } catch (e) {}
+            }
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  function pinReorderGridNow() {
+    try {
+      const all = pinAllGet();
+      if (!all || !TUI.on) return;
+      const ordered = pinOrdered(all) || [];
+      const rank = Object.create(null);
+      for (let i = 0; i < ordered.length; i++) {
+        const it = ordered[i];
+        if (it && it.CharacterId != null) rank[String(it.CharacterId)] = i;
+      }
+      const done = new Set();
+      for (const d of allDocs()) {
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+          if (!pinHostIsMine(host)) continue;
+          for (const g of host.querySelectorAll('div.grid.w-full.gap-4')) {
+            // 同一个网格可能被外层 host 和内层 host 重复扫到：只处理一次；
+            // 已经重排过的网格也不能再按「默认下标」对号（顺序已变），直接跳过。
+            if (done.has(g) || g.__tgtkPinOrdDone) continue;
+            done.add(g);
+            const first = g.firstElementChild;
+            if (!first || !first.classList || !first.classList.contains('min-w-0')) continue;
+            const cards = Array.prototype.slice.call(g.children);
+            if (cards.length < 2) continue;
+            const known = cards.map((c) => pinCardCid(c) || '');
+            let pageItems = null;
+            for (const p in pinPages) {
+              const its = pinPages[p] && pinPages[p].items;
+              if (!its || its.length !== cards.length) continue;
+              let ok = 0, bad = 0;
+              for (let i = 0; i < cards.length; i++) {
+                if (!known[i]) continue;
+                if (String(its[i] && its[i].CharacterId) === known[i]) ok++; else bad++;
+              }
+              if (!bad && (ok > 0 || !pageItems)) { pageItems = its; if (ok > 0) break; }
+            }
+            if (!pageItems && all && all.length >= cards.length && g === host.querySelector('div.grid.w-full.gap-4')) {
+              // 没记录（请求早于钩子安装）：刷新后的个人页就是按站点默认顺序渲染的，第 i 张卡 = 全量队列第 i 个
+              let mismatch = false;
+              for (let i = 0; i < cards.length; i++) {
+                if (known[i] && all[i] && String(all[i].CharacterId) !== known[i]) { mismatch = true; break; }
+              }
+              if (!mismatch) pageItems = all;
+            }
+            const cids = cards.map((c, i) => known[i] || (pageItems && pageItems[i] ? String(pageItems[i].CharacterId) : ''));
+            if (cids.some((x) => !x)) continue;
+            if (!cids.some((x) => rank[x] != null)) continue;
+            const want = cards.map((c, i) => ({ c, k: rank[cids[i]] != null ? rank[cids[i]] : 1e9, i }))
+              .sort((a, b) => (a.k - b.k) || (a.i - b.i)).map((x) => x.c);
+            let same = true;
+            for (let i = 0; i < cards.length; i++) if (want[i] !== cards[i]) { same = false; break; }
+            if (same) continue;
+            for (let i = 0; i < want.length; i++) g.appendChild(want[i]);
+            try { g.__tgtkPinOrdDone = true; } catch (e) {}
+          }
+        }
+      }
+    } catch (e) {}
+  }
   /** 置顶在前、其余保持站点原顺序。
    *  全量队列里找不到这一座（接口截断 / 新塔还没进队列）时用快照补上去 ——
    *  否则「置顶」看起来就是没生效。 */
@@ -18635,7 +22961,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       rest.push(it);
     }
     // 置底：从中间队列里摘出来，整段挪到最末尾 —— 分页切片之后自然落在最后一页的最后一个
-    if (TUI.bots.length) {
+    if (TUI.botOn !== false && TUI.bots.length) {
       const tail = [];
       TUI.bots.forEach((cid) => {
         if (head.some((x) => x && String(x.CharacterId) === cid)) return; // 已排到最前（定位/置顶）
@@ -18732,6 +23058,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
       const changed = pinRewriteValue(copy.Value, info, pinOrdered(all));
       pinRemember(copy.Value, info);
+      try { if (changed && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
       return changed ? copy : null;
     } catch (e) {
       return null;
@@ -18758,6 +23085,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
       const changed = pinRewriteValue(data.Value, info, pinOrdered(all));
       pinRemember(data.Value, info);
+      try { if (changed && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
       return changed ? JSON.stringify(data) : null;
     } catch (e) {
       return null;
@@ -18826,6 +23154,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           try {
             if (pinApiDepth > 0) return res; // 自己发的请求，别自己改自己
             const url = typeof input === 'string' ? input : (input && input.url) || '';
+            try { if (url.indexOf('refine/v2/') >= 0) rfNoteUrl(url); } catch (e) {}
             if (!pinParseUrl(url)) return res;
             return res.then((r) => {
               try {
@@ -18867,6 +23196,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       P.open = function (m, u) {
         try {
           this.__tgtkUrl = String(u || '');
+          try { if (String(u || '').indexOf('refine/v2/') >= 0) rfNoteUrl(u); } catch (e) {}
         } catch (e) {}
         return open.apply(this, arguments);
       };
@@ -18877,10 +23207,15 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         try {
           const u = self.__tgtkUrl || '';
           const info = u ? pinParseUrl(u) : null;
-          if (info && pinApiDepth === 0 && pinIsMe(info.user)) {
+          if (info && pinApiDepth === 0) {
+            /* 钩子无条件装（真正改写时 pinRewriteObj 还会再判 pinIsMe）。
+               刷新后首次打开个人页时可能还认不出登录用户名（selfKeyCache / 徽章 / pinAll.user 皆空），
+               旧条件在这里直接跳过 → 首屏拿到的是未排序的原始响应，要关开浮窗 / 切 tab 才生效。
+               认不出时照样等全量队列加载完（加载后 pinAll.user / selfKeyCache 就位）再发车。 */
             pinHookXhr(self, P, u);
-            // 全量还没到：等它一下再发车，否则这一页会出现「置顶没生效 / 页尾空缺」
-            if (pinOn() && !pinAllGet()) defer = true;
+            // v2.9.47：优先显示——个人页请求不再等置顶队列（接口 5~6 秒，等它会让卡片迟迟不出来）。
+            // 立即发车；队列回来后 tick / pinAllLoad 里 pinApplyOrder() 用 CSS order 补视觉排序。
+            // （只有全量已就绪时响应才会被改写；未就绪先原始顺序显示，随后自动排好）
           }
         } catch (e) {}
         if (!defer) return send.apply(self, args);
@@ -18892,7 +23227,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             send.apply(self, args);
           } catch (e) {}
         };
-        setTimeout(go, 2500);
+        // 置顶全量队列接口实测 5~6 秒（232 座 211KB）：必须等它回来再发请求。
+        // 以前 2.5s 就提前放行，首屏是未排序数据；后来靠 pinReorderGridNow 事后搬 DOM 补救，
+        // 又把 React 卡片顺序和 ID 映射弄乱（置顶顺序不对、图钉消失）。现在老实等到 12s 兜底。
+        setTimeout(go, 12000);
         pinAllLoad().then(go, go);
         return undefined;
       };
@@ -19211,6 +23549,20 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (m) return m[1];
     const v = card.getAttribute('data-character-id') || card.getAttribute('data-temple-character-id');
     if (/^\d+$/.test(v || '')) return v;
+    try {
+      const inner = card.querySelector && card.querySelector('[data-character-id]');
+      if (inner) {
+        const iv = inner.getAttribute('data-character-id');
+        if (/^\d+$/.test(iv || '')) return iv;
+      }
+    } catch (e) {}
+    try {
+      const a2 = card.querySelector && card.querySelector('[data-temple-character-id]');
+      if (a2) {
+        const iv2 = a2.getAttribute('data-temple-character-id');
+        if (/^\d+$/.test(iv2 || '')) return iv2;
+      }
+    } catch (e) {}
     const a = card.querySelector && card.querySelector('a[href*="/character/"]');
     if (a) {
       const mm = (a.getAttribute('href') || '').match(/\/character\/(\d+)/);
@@ -19294,6 +23646,43 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) { return null; }
   }
 
+  /** 这个个人页宿主是不是我自己的（置顶按钮==我的置顶名单，别人的个人页浮窗不该出现） */
+  function pinHostIsMine(host) {
+    try {
+      if (!host) return false;
+      if (host.id === 'tg-rakuen-home-assets-tab' || (host.closest && host.closest('#tg-rakuen-home-assets-tab'))) return true;
+      const me = String(selfKeyCache || guessedUsername() || '').toLowerCase();
+      if (!me) return true; // 实在认不出自己是谁时沿用旧行为
+      let owner = '';
+      try {
+        const ue = host.hasAttribute && host.hasAttribute('data-username') ? host
+          : (host.querySelector && host.querySelector('[data-username]'));
+        if (ue) owner = String(ue.getAttribute('data-username') || '');
+      } catch (e) {}
+      if (!owner && host.getAttribute) owner = String(host.getAttribute('data-username') || '');
+      if (!owner) {
+        // 兜底：宿主里的个人页标题区域若写明 @用户名
+        try {
+          const t = host.querySelector && host.querySelector('.tgtk-user-name, [data-username], a[href^="/user/"]');
+          if (t) {
+            const m = String(t.getAttribute ? (t.getAttribute('data-username') || t.getAttribute('href') || '') : '').match(/\/user\/([^/?#]+)/);
+            if (m) owner = decodeURIComponent(m[1]);
+            else if (t.textContent) owner = String(t.textContent).replace(/^@/, '').trim();
+          }
+        } catch (e) {}
+      }
+      if (!owner) return true;
+      if (owner.toLowerCase() === me) return true;
+      // 浮窗标题 @用户名 认人（data-username 可能传的是显示名/缺失）
+      try {
+        if (host.id === 'tg-user-tinygrail' || (host.closest && host.closest('#tg-modal'))) {
+          const t = String(host.textContent || '').slice(0, 400).toLowerCase();
+          if (t.indexOf('@' + me) >= 0) return true;
+        }
+      } catch (e) {}
+      return false;
+    } catch (e) { return false; }
+  }
   function pinPillFor(card, cid) {
     let pill = card.querySelector ? card.querySelector('button.tgtk-pinpill') : null;
     // 认出来的塔图容器缓存住：每 900ms 对 200+ 张卡重算 rect 太浪费
@@ -20238,7 +24627,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (el && out.indexOf(el) < 0 && tgNodeVisible(el)) out.push(el);
     };
     try {
-      d.querySelectorAll('#tg-user-tinygrail, #tg-modal, [id^="tg-modal"], dialog.tinygrail').forEach((el) => {
+      d.querySelectorAll('#tg-user-tinygrail, #tg-modal, #tg-rakuen-home-assets-tab, [id^="tg-modal"], dialog.tinygrail').forEach((el) => {
         if (!el.querySelector('div.grid.w-full.gap-4')) return;
         let head = '';
         try { head = String(el.textContent || '').slice(0, 3000); } catch (e) { head = ''; }
@@ -20838,7 +25227,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       } catch (e) {}
       // 新版个人页：头像弹窗里的圣殿网格（和 4/5/6 列用的是同一个判定）
       try {
-        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-modal')) {
+        /* 2026-12 站点把「我的资产」从浮窗拆成了乐园首页的一个 tab：
+           容器是 #tg-rakuen-home-assets-tab（RakuenHomeTabs → createMyAssetsTab），
+           不在 #tg-user-tinygrail / #tg-modal 里 —— 原来这里扫不到它，
+           卡片上的 收益率 胶囊就一直是站点原值（+39.02），星之力画不上去。 */
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-modal, #tg-rakuen-home-assets-tab')) {
           for (const g of host.querySelectorAll('div.grid.w-full.gap-4')) {
             const first = g.firstElementChild;
             if (!first || !first.classList || !first.classList.contains('min-w-0')) continue;
@@ -20851,6 +25244,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
                 break;
               }
             }
+            const mineHost = pinHostIsMine(host);
             for (const card of g.children) {
               if (!card || !card.hasAttribute) continue;
               if (!okByCount && !card.hasAttribute('data-user-name') && !card.hasAttribute('data-character-id')) {
@@ -20860,7 +25254,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
                 pinCardCid(card) ||
                 pinCidByCover(pinCoverKey(pinCardCover(card))) ||
                 (okByCount ? pinCidByIndex(g, card) : '');
-              if (cid) pinPillFor(card, cid);
+              if (cid && mineHost) pinPillFor(card, cid);
+              if (!mineHost) { try { const op = card.querySelector && card.querySelector('button.tgtk-pinpill'); if (op) op.remove(); } catch (e) {} }
               // 新版卡没有「收益率」胶囊：自己挂一枚星之力角标
               if (cid && S.gxStarPill) {
                 const star = starForCard(card, cid, charaPage);
@@ -21518,8 +25913,427 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         } catch (e) {}
       });
     }
-    const tick = () => {
+    /** setInterval(tick, 1200) 的坑：某一轮偶发变慢（详情页 DOM 大 / 刷新慢）时，
+     *  interval 不会等它跑完才起下一拍，回调会排队堆积 → 主线程被连着占满 →
+     *  浏览器「此页面没有响应」（概率性，正是打开角色详情页时偶发的原因）。
+     *  这里加防重入：上一轮还在跑，这一拍直接跳过。 */
+  /* ================= 一键精炼（精炼面板「记录」右边入口） ================= */
+  const RFA = { cid: '', pop: null, off: null, mo: null, moRoot: null, style: null,
+    running: false, stop: false, confirming: false, target: 0, targetStr: '',
+    spent: 0, hammers: 0, status: '', last: '', done: false,
+    log: [], summary: null, startLv: 0, startPrev: null };
+  const RF_MODES = ['普通', '稳固', '极限'];
+  const RF_RESULTS = ['奇迹', '成功', '停滞', '受损', '崩坏'];
+  function rfRefineRoot() {
+    for (const d of allDocs()) {
+      let r = null;
+      try { r = d.querySelector && d.querySelector('.rf-panel'); } catch (e) {}
+      if (r && r.isConnected) return { doc: d, root: r };
+    }
+    return null;
+  }
+  function rfNoteUrl(u) {
+    try { const m = String(u || '').match(/magic\/refine\/v2\/(\d+)/); if (m) RFA.cid = m[1]; } catch (e) {}
+  }
+  /** 认当前精炼的角色 ID：钩子没抓到就从 performance 资源条目里翻最后一次 magic/refine/v2/{id} */
+  function rfCid() {
+    if (RFA.cid) return RFA.cid;
+    try {
+      for (const d of allDocs()) {
+        const w = d.defaultView || window;
+        let es = [];
+        try { es = (w.performance && w.performance.getEntriesByType && w.performance.getEntriesByType('resource')) || []; } catch (e) {}
+        for (let i = es.length - 1; i >= 0; i--) {
+          const m = String((es[i] && es[i].name) || '').match(/magic\/refine\/v2\/(\d+)/);
+          if (m) { RFA.cid = m[1]; return RFA.cid; }
+        }
+      }
+    } catch (e) {}
+    try { const c = currentCharacterId(); if (/^\d+$/.test(String(c || ''))) RFA.cid = String(c); } catch (e) {}
+    return RFA.cid || '';
+  }
+  /* 期望花费：与服务端一致的 BaseOdds 分档 + 上次结果转移 + 费用，价值迭代求最优策略的期望 cc */
+  const RF_BANDS = [
+    [2, [[5,75,20,0,0],[0,90,10,0,0],[27,53,15,0,5]]],
+    [5, [[6,65,15,6,8],[1,65,20,11,3],[28,43,10,1,18]]],
+    [9, [[7,57,14,8,14],[2,57,22,13,6],[29,35,9,3,24]]],
+    [14, [[8,49,13,10,20],[3,57,17,15,8],[30,27,8,5,30]]],
+    [19, [[9,45,13,11,22],[4,53,18,16,9],[31,23,8,6,32]]],
+    [24, [[10,43,12,12,23],[5,51,18,17,9],[32,21,7,7,33]]],
+    [99, [[10,42,12,12,24],[5,50,18,17,10],[32,20,7,7,34]]],
+  ];
+  function rfBase(l) { for (const b of RF_BANDS) if (l <= b[0]) return b[1]; return RF_BANDS[6][1]; }
+  function rfOdds(b0, prev) {
+    const b = b0.slice();
+    if (prev === null || prev === undefined) return b;
+    if (prev === 0) { const t = Math.min(10, b[1]); b[1] -= t; b[0] += t; }
+    else if (prev === 1) { let t = Math.min(5, b[4]); b[4] -= t; const t2 = Math.min(5 - t, b[2]); b[2] -= t2; b[1] += t + t2; }
+    else if (prev === 2) { const t = Math.min(8, b[2]); b[2] -= t; b[1] += t; }
+    else if (prev === 3) { const t = Math.floor(b[4] / 2); b[4] -= t; b[0] += t; }
+    else if (prev === 4) { const t = Math.min(5, b[2]); b[2] -= t; b[0] += t; }
+    return b;
+  }
+  function rfCost(l, m) { return Math.round(10000 * Math.pow(1.2, l) * [1, 1.5, 1.2][m]); }
+  const RF_EXP_CACHE = Object.create(null);
+  function rfExpect(level, prev, target) {
+    level = num(level); target = Math.min(40, num(target));
+    if (!(target > level)) return 0;
+    const key = level + '|' + prev + '|' + target;
+    if (RF_EXP_CACHE[key] != null) return RF_EXP_CACHE[key];
+    const S = 6, NONE = 5, T = target;
+    const V = [];
+    for (let l = 0; l <= T; l++) V.push(new Array(S).fill(0));
+    const dLv = [2, 1, 0, -1, 0];
+    for (let it = 0; it < 4000; it++) {
+      let diff = 0;
+      for (let l = T - 1; l >= 0; l--) {
+        for (let s = 0; s < S; s++) {
+          let best = Infinity;
+          for (let m = 0; m < 3; m++) {
+            const o = rfOdds(rfBase(l)[m], s === NONE ? null : s);
+            let v = rfCost(l, m);
+            for (let k = 0; k < 5; k++) {
+              if (!o[k]) continue;
+              let nl = (k === 4) ? 0 : l + dLv[k];
+              if (nl < 0) nl = 0; if (nl > T) nl = T;
+              v += o[k] / 100 * V[nl][k];
+            }
+            if (v < best) best = v;
+          }
+          const dd = Math.abs(best - V[l][s]); if (dd > diff) diff = dd;
+          V[l][s] = best;
+        }
+      }
+      if (diff < 0.5) break;
+    }
+    const out = V[level][prev === null || prev === undefined ? NONE : prev];
+    RF_EXP_CACHE[key] = out;
+    return out;
+  }
+  function rfLoadPanel() {
+    const cid = rfCid();
+    if (!cid) return;
+    api('magic/refine/v2/' + cid, { timeout: 25000 }).then((p) => { RFA.panel = p; if (RFA.pop) rfRenderPop(); }).catch(() => {});
+  }
+  /** 期望最优策略：上次结果「受损」(Previous=3)→极限；否则 ≤+2 极限、+3~+9 普通、≥+10 稳固 */
+  function rfModeFor(level, prev) {
+    if (prev === 3) return 2;
+    return level <= 2 ? 2 : level <= 9 ? 0 : 1;
+  }
+  function rfStyle(doc) {
+    try {
+      if (!doc || doc.getElementById('tgtk-rf-style')) return;
+      const st = doc.createElement('style');
+      st.id = 'tgtk-rf-style';
+      st.textContent =
+        '.tgtk-rfbtn{margin:0 0 0 0 !important;height:auto !important;min-width:0 !important;width:auto !important;line-height:inherit !important;padding:4px 0 !important;box-sizing:border-box !important;border:0 !important;border-bottom:2px solid transparent !important;border-radius:0 !important;background:transparent !important;color:#d4568e !important;font:inherit !important;font-size:16px !important;font-weight:500 !important;cursor:pointer;letter-spacing:0;text-transform:none;box-shadow:none !important;vertical-align:baseline;white-space:nowrap}' +
+        '.tgtk-rfbtn:hover{color:#b93e75 !important;border-bottom-color:rgba(212,86,142,.45) !important}' +
+        '.tgtk-rfpop{position:fixed;z-index:2147483000;width:430px;max-width:calc(100vw - 24px);max-height:76vh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:12px 14px 12px;border-radius:12px;background:#fff;color:#332b31;border:1px solid #f0b6cf;box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left}' +
+        'html[data-theme="dark"] .tgtk-rfpop{background:#20242e;color:#e6e8ee;border-color:#4a5162}' +
+        '.tgtk-rfhd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}' +
+        '.tgtk-rfhd b{font-size:13px}' +
+        '.tgtk-rfrow{display:flex;align-items:center;gap:6px;margin-bottom:6px}' +
+        '.tgtk-rfcur{flex:none;font-size:12px;font-weight:600;color:#4a3d45;white-space:nowrap}html[data-theme="dark"] .tgtk-rfcur{color:#e6e8ee}' +
+        '.tgtk-rfrowlab{flex:none;white-space:nowrap}' +
+        '.tgtk-rfin{flex:none;width:92px;min-width:0;box-sizing:border-box;height:26px;padding:0 4px;text-align:center;border:1px solid #d9cbd4;border-radius:5px;background:#f8f3f6;color:#332b31;font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}' +
+        'html[data-theme="dark"] .tgtk-rfin{background:#2a2f3b;color:#e6e8ee;border-color:#4a5162}' +
+        '.tgtk-rfrule{margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#faf4f7;color:#7a6670;font-size:11px;line-height:1.6}' +
+        'html[data-theme="dark"] .tgtk-rfrule{background:#262b36;color:#a9b2c2}' +
+        '.tgtk-rfstat{margin:0 0 6px;padding:5px 8px;border-radius:6px;background:#eef6ff;color:#2b5d8a;font-size:11px;line-height:1.5;word-break:break-word}' +
+        'html[data-theme="dark"] .tgtk-rfstat{background:#1c2b3b;color:#9fc6ea}' +
+        '.tgtk-rfstat.ok{background:#eaf7ee;color:#2e7a45}html[data-theme="dark"] .tgtk-rfstat.ok{background:#1d3326;color:#8ed4a3}' +
+        '.tgtk-rfstat.warn{background:#fdecec;color:#b33c3c}html[data-theme="dark"] .tgtk-rfstat.warn{background:#3a2222;color:#f0a3a3}' +
+        '.tgtk-rfexp{flex:1 1 auto;min-width:0;text-align:right;font-size:11px;color:#7a6670;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html[data-theme="dark"] .tgtk-rfexp{color:#a9b2c2}' +
+        '.tgtk-rflog{flex:1 1 auto;min-height:0;max-height:34vh;overflow-y:auto;margin:6px 0 2px;padding:4px 8px;border-radius:6px;background:#faf7f9;border:1px solid #efe4ea}' +
+        'html[data-theme="dark"] .tgtk-rflog{background:#1d212b;border-color:#333a48}' +
+        '.tgtk-rfli{display:flex;align-items:baseline;gap:8px;font-size:12px;line-height:1.8;white-space:nowrap}' +
+        '.tgtk-rfli .k{flex:none;color:#8a7883;font-variant-numeric:tabular-nums}html[data-theme="dark"] .tgtk-rfli .k{color:#8b95a7}' +
+        '.tgtk-rfli .oc{flex:none;font-weight:600}' +
+        '.tgtk-rfli .oc-0{color:#8a5fd0}.tgtk-rfli .oc-1{color:#1f8f7f}.tgtk-rfli .oc-2{color:#7b8b9c}.tgtk-rfli .oc-3{color:#c47a17}.tgtk-rfli .oc-4{color:#d24a5c}' +
+        '.tgtk-rfli .chg{flex:1;color:#4a3d45}html[data-theme="dark"] .tgtk-rfli .chg{color:#d4d8e0}' +
+        '.tgtk-rfli .cost{flex:none;color:#8a7883;font-variant-numeric:tabular-nums}html[data-theme="dark"] .tgtk-rfli .cost{color:#8b95a7}' +
+        '.tgtk-rfsum{margin:6px 0 0;padding:7px 10px;border-radius:6px;background:#fdf0f4;color:#7a3a55;font-size:12px;line-height:1.8}' +
+        'html[data-theme="dark"] .tgtk-rfsum{background:#33222c;color:#f0b8cd}' +
+        '.tgtk-rfsum.ok{background:#eaf7ee;color:#2e7a45}html[data-theme="dark"] .tgtk-rfsum.ok{background:#1d3326;color:#8ed4a3}' +
+        '.tgtk-rfsum .sub{opacity:.75;font-size:11px}' +
+        '.tgtk-rfbtns{flex:none;display:flex;justify-content:flex-end;gap:6px;margin-top:8px}' +
+        '.tgtk-rfbtns button{height:26px;padding:0 12px;border-radius:6px;border:1px solid rgba(212,86,142,.5);background:transparent;color:#d4568e;font:600 12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}' +
+        '.tgtk-rfbtns button.pri{background:#d4568e;border-color:#d4568e;color:#fff}' +
+        '.tgtk-rfbtns button:disabled{opacity:.45;cursor:default}' +
+        'html[data-theme="dark"] .tgtk-rfbtns button:not(.pri){color:#ffb3cf;border-color:rgba(255,179,207,.45)}';
+      (doc.head || doc.documentElement).appendChild(st);
+    } catch (e) {}
+  }
+  function rfEnsureBtn() {
+    const f = rfRefineRoot();
+    if (!f) return;
+    let head = null;
+    try { head = f.root.querySelector('.rf-head'); } catch (e) {}
+    if (!head) return;
+    if (head.querySelector('#tgtk-rfbtn')) return;
+    const host = head.querySelector('div') || head;
+    const btn = h('button', { id: 'tgtk-rfbtn', type: 'button', class: 'tgtk-rfbtn', 'data-tgtk': '1',
+      title: '一键精炼：按期望最优策略自动连锤到目标等级（需二次确认）' }, '一键精炼');
+    btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (RFA.pop && RFA.pop.isConnected) rfClosePop(); else rfOpenPop();
+    }, true);
+    try { host.appendChild(btn); } catch (e) {}
+  }
+  function rfClosePop() {
+    try { if (RFA.off) { RFA.off.d(); RFA.off = null; } } catch (e) {}
+    try { if (RFA.pop && RFA.pop.parentElement) RFA.pop.remove(); } catch (e) {}
+    RFA.pop = null;
+  }
+  /** 打开面板：挂进精炼弹窗 <dialog> 里 —— dialog 在 top layer，挂 body 会被压在弹窗下面 */
+  function rfOpenPop() {
+    rfClosePop();
+    const f = rfRefineRoot();
+    if (!f) return;
+    let dlg = null;
+    try { dlg = f.root.closest('dialog') || f.root.parentElement || f.doc.body; } catch (e) { dlg = f.doc.body; }
+    if (!dlg) return;
+    const pop = h('div', { class: 'tgtk-rfpop', 'data-tgtk': '1' });
+    dlg.appendChild(pop);
+    RFA.pop = pop;
+    RFA.confirming = false;
+    if (!RFA.running) { RFA.status = ''; RFA.done = false; }
+    try {
+      const doc = f.doc;
+      const off = (e) => {
+        if (!RFA.pop) return;
+        try {
+          if (RFA.pop.contains(e.target)) return;
+          if (e.target && e.target.closest && e.target.closest('#tgtk-rfbtn')) return;
+        } catch (err) {}
+        rfClosePop();
+      };
+      doc.addEventListener('pointerdown', off, true);
+      RFA.off = { d: () => { try { doc.removeEventListener('pointerdown', off, true); } catch (e) {} } };
+    } catch (e) {}
+    try { rfLoadPanel(); } catch (e) {}
+    rfRenderPop();
+    rfPositionPop();
+  }
+  function rfPositionPop() {
+    const p = RFA.pop;
+    if (!p || !p.isConnected) return;
+    const f = rfRefineRoot();
+    let r = null;
+    try { const b = f && f.doc.getElementById('tgtk-rfbtn'); if (b) r = b.getBoundingClientRect(); } catch (e) {}
+    const win = (p.ownerDocument && p.ownerDocument.defaultView) || window;
+    const vw = win.innerWidth || 1200, vh = win.innerHeight || 800;
+    const w = p.offsetWidth || 280, hh = p.offsetHeight || 200;
+    let left = r ? r.left + r.width / 2 - w / 2 : 80;
+    let top = r ? r.bottom + 6 : 100;
+    left = Math.max(8, Math.min(left, vw - w - 8));
+    if (top + hh > vh - 8) top = r ? Math.max(8, r.top - hh - 6) : 100;
+    p.style.left = Math.round(left) + 'px';
+    p.style.top = Math.round(top) + 'px';
+  }
+  function rfRenderPop() {
+    const pop = RFA.pop;
+    if (!pop || !pop.isConnected) return;
+    const f = rfRefineRoot();
+    let cur = '';
+    try { const g = f && f.root.querySelector('.rf-grade'); cur = g ? String(g.textContent || '').trim() : ''; } catch (e) {}
+    pop.textContent = '';
+    pop.appendChild(h('div', { class: 'tgtk-rfhd' }, h('b', null, '一键精炼')));
+    const inp = h('input', { class: 'tgtk-rfin', type: 'number', min: '1', max: '40', step: '1', placeholder: '目标等级' });
+    inp.value = RFA.targetStr || '';
+    inp.disabled = !!RFA.running;
+    inp.addEventListener('input', () => { RFA.targetStr = inp.value; try { const v = parseInt(String(inp.value || '').trim(), 10); if (RFA.panel && v >= 1 && v <= 40) { const e = rfExpect(num(RFA.panel.Refine), RFA.panel.Previous, v); const sp = pop.querySelector('.tgtk-rfexp'); if (sp) sp.textContent = e > 0 ? '期望 ≈ ' + Math.round(e).toLocaleString('en-US') + ' cc' : '已达目标'; } } catch (e) {} });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; rfAskStart(); } });
+    let expTxt = '期望 —';
+    try {
+      const tv = parseInt(String(RFA.targetStr || '').trim(), 10);
+      if (tv >= 1 && tv <= 40 && RFA.panel) {
+        const e = rfExpect(num(RFA.panel.Refine), RFA.panel.Previous, tv);
+        expTxt = e > 0 ? '期望 ≈ ' + Math.round(e).toLocaleString('en-US') + ' cc' : '已达目标';
+      } else if (!RFA.panel) expTxt = '期望读取中…';
+    } catch (e) {}
+    pop.appendChild(h('div', { class: 'tgtk-rfrow' },
+      h('span', { class: 'tgtk-rfcur', title: RFA.cid ? '角色 #' + RFA.cid : '' }, '当前 ' + (cur || '?')),
+      h('span', { class: 'tgtk-rfrowlab' }, '目标等级 +'), inp,
+      h('span', { class: 'tgtk-rfexp', title: '从当前状态按上面策略精炼到目标等级的数学期望花费（含崩坏归零重来），不是保底' }, expTxt)));
+    const rule = h('div', { class: 'tgtk-rfrule' });
+    rule.appendChild(h('div', null, '策略（期望花费最小）：上次「受损」→ 极限；否则 +0~+2 → 极限，+3~+9 → 普通，+10 及以上 → 稳固。余额/资产不足自动停。'));
+    pop.appendChild(rule);
+    if (RFA.status) {
+      pop.appendChild(h('div', { class: 'tgtk-rfstat' + (RFA.done ? ' ok' : (RFA.stop ? ' warn' : '')) }, RFA.status));
+    }
+    if (RFA.hammers && RFA.running) {
+      pop.appendChild(h('div', { class: 'tgtk-rfstat' },
+        '已锤 ' + RFA.hammers + ' 次 · 本次累计 ' + Math.round(RFA.spent).toLocaleString('en-US') + ' cc' + (RFA.last ? ' · 最近：' + RFA.last : '')));
+    }
+    if (RFA.log && RFA.log.length) {
+      const lg = h('div', { class: 'tgtk-rflog' });
+      RFA.log.forEach((e) => {
+        lg.appendChild(h('div', { class: 'tgtk-rfli' },
+          h('span', { class: 'k' }, '#' + e.n),
+          h('span', { class: 'k' }, RF_MODES[e.mode] || '?'),
+          h('span', { class: 'oc oc-' + e.out }, RF_RESULTS[e.out] || '?'),
+          h('span', { class: 'chg' }, (e.from === e.to ? '+' + e.to : '+' + e.from + '→' + e.to) + (e.ruin ? '（归零）' : (e.to < e.from ? '（降级）' : ''))),
+          h('span', { class: 'cost' }, Math.round(e.cost).toLocaleString('en-US') + ' cc')));
+      });
+      pop.appendChild(lg);
+      try { lg.scrollTop = lg.scrollHeight; } catch (e) {}
+    }
+    if (RFA.summary) {
+      const sm = RFA.summary;
+      const box = h('div', { class: 'tgtk-rfsum' + (sm.reached ? ' ok' : '') });
+      const head = h('div', null, (sm.reached ? '✓ 完成：' : '■ 结束：') + '停在 +' + sm.end + '（目标 +' + sm.target + '）' + (sm.reached ? '' : ' · 未达目标'));
+      head.style.fontWeight = '600';
+      box.appendChild(head);
+      box.appendChild(h('div', null, '共 ' + sm.n + ' 锤 · 总花费 ' + Math.round(sm.cost).toLocaleString('en-US') + ' cc' + (sm.n ? ' · 平均 ' + Math.round(sm.cost / sm.n).toLocaleString('en-US') + ' cc/锤' : '')));
+      box.appendChild(h('div', null, '奇迹 ' + sm.cnt[0] + ' · 成功 ' + sm.cnt[1] + ' · 停滞 ' + sm.cnt[2] + ' · 受损 ' + sm.cnt[3] + ' · 崩坏 ' + sm.cnt[4]));
+      if (sm.exp != null) {
+        box.appendChild(h('div', { class: 'sub' },
+          '期望 ≈ ' + Math.round(sm.exp).toLocaleString('en-US') + ' cc · 实际 / 期望 = ' + (sm.exp > 0 ? Math.round(sm.cost / sm.exp * 100) + '%' : '—')));
+      }
+      pop.appendChild(box);
+    }
+    const btns = h('div', { class: 'tgtk-rfbtns' });
+    if (RFA.running) {
+      const b = h('button', { type: 'button', class: 'pri' }, '停止');
+      b.addEventListener('click', () => { RFA.stop = true; RFA.status = '正在停止（等当前这一锤回来）…'; rfRenderPop(); });
+      btns.appendChild(b);
+    } else if (RFA.confirming) {
+      const b0 = h('button', { type: 'button' }, '取消');
+      b0.addEventListener('click', () => { RFA.confirming = false; rfRenderPop(); });
+      const b1 = h('button', { type: 'button', class: 'pri' }, '确认开始 +' + RFA.target);
+      b1.addEventListener('click', () => { RFA.confirming = false; rfRun(); });
+      btns.appendChild(b0); btns.appendChild(b1);
+    } else {
+      const b = h('button', { type: 'button', class: 'pri' }, '开始精炼');
+      b.addEventListener('click', () => rfAskStart());
+      btns.appendChild(b);
+    }
+    pop.appendChild(btns);
+    RFA.popInput = inp;
+    try { rfPositionPop(); } catch (e) {}
+  }
+  function rfAskStart() {
+    if (RFA.running) return;
+    const v = parseInt(String(RFA.targetStr || '').trim(), 10);
+    if (!(v >= 1 && v <= 40)) { RFA.status = '请先填目标等级（1–40）'; RFA.done = false; rfRenderPop(); return; }
+    if (!rfCid()) { RFA.status = '还认不出当前角色（等面板刷新出报价，或关掉重开精炼面板再试）'; rfRenderPop(); return; }
+    RFA.target = v; RFA.confirming = true; RFA.status = '二次确认：目标 +' + v + '，将按上面策略自动连锤；崩坏会归零（含继承等级），中途可点「停止」。'; RFA.done = false; RFA.stop = false;
+    rfRenderPop();
+  }
+  async function rfRun() {
+    if (RFA.running) return;
+    const cid = rfCid(), target = RFA.target;
+    RFA.running = true; RFA.stop = false; RFA.spent = 0; RFA.hammers = 0; RFA.last = ''; RFA.done = false;
+    RFA.log = []; RFA.summary = null; RFA.startLv = 0; RFA.startPrev = null;
+    RFA.status = '读取精炼面板…'; rfRenderPop();
+    try {
+      let panel = await api('magic/refine/v2/' + cid, { timeout: 25000 });
+      try { RFA.startLv = num(panel.Refine); RFA.startPrev = (panel.Previous === undefined ? null : panel.Previous); } catch (e) {}
+      for (;;) {
+        if (!panel) break;
+        try { RFA.cid = cid; const g = (rfRefineRoot() && rfRefineRoot().root.querySelector('.rf-grade')); } catch (e) {}
+        const lv = num(panel.Refine);
+        if (lv >= target) { RFA.status = '完成：已达 +' + lv + '（目标 +' + target + '）'; RFA.done = true; break; }
+        if (RFA.stop) { RFA.status = '已停止：停在 +' + lv + '（未达 +' + target + '）'; break; }
+        if (!rfRefineRoot()) { RFA.stop = true; RFA.status = '精炼面板已关闭，已停止（停在 +' + lv + '）'; break; }
+        if (num(panel.Assets) < 2500 || num(panel.Sacrifices) < 2500) { RFA.status = '固定资产或献祭量不足 2500 股，已停止'; break; }
+        const prevRaw = panel.Previous;
+        const prev = (prevRaw === null || prevRaw === undefined) ? null : num(prevRaw);
+        const mode = rfModeFor(lv, prev);
+        const opts = panel.Options || [];
+        let opt = null;
+        for (let i = 0; i < opts.length; i++) if (num(opts[i].Mode) === mode) opt = opts[i];
+        if (!opt) { RFA.status = '没读到「' + RF_MODES[mode] + '」的报价，已停止'; break; }
+        const c = num(opt.Cost);
+        if (!c) { RFA.status = '「' + RF_MODES[mode] + '」费用为 0（超出费用上限？），已停止'; break; }
+        if (num(panel.Balance) < c) { RFA.status = '余额不足（需 ' + Math.round(c).toLocaleString('en-US') + ' cc），已停止'; break; }
+        RFA.status = '正在精炼：+' + lv + ' → 用「' + RF_MODES[mode] + '」拼一次（' + Math.round(c).toLocaleString('en-US') + ' cc）…';
+        rfRenderPop();
+        const nextPanel = await api('magic/refine/v2/' + cid, {
+          method: 'POST', timeout: 30000,
+          body: JSON.stringify({ Mode: mode, Quote: panel.Quote, AcceptLegacyRisk: !!panel.Legacy }),
+        });
+        RFA.panel = nextPanel;
+        const hist = (nextPanel && nextPanel.History && nextPanel.History[0]) || null;
+        RFA.hammers++;
+        const hCost = hist ? num(hist.Cost) : c;
+        const hOut = hist ? num(hist.Outcome) : 2;
+        RFA.spent += hCost;
+        RFA.last = hist ? ((RF_RESULTS[hOut] || '?') + ' ' + num(hist.PreviousLevel) + '→' + num(hist.FinalLevel)) : '';
+        RFA.log.push({
+          n: RFA.hammers, mode,
+          from: hist ? num(hist.PreviousLevel) : lv,
+          to: hist ? num(hist.FinalLevel) : lv,
+          out: (hOut >= 0 && hOut < 5) ? hOut : 2,
+          ruin: hOut === 4, cost: hCost,
+        });
+        panel = nextPanel;
+        if (RFA.stop) continue; // 让下一轮走到「已停止」分支（保证面板数据已被下一锤返回更新）
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } catch (e) {
+      RFA.status = '出错停止：' + ((e && e.message) || e) + '（若已提交，请关闭重开精炼面板核对，不要重复提交）';
+    } finally {
+      RFA.running = false;
+      if (RFA.log && RFA.log.length) {
+        const cnt = [0, 0, 0, 0, 0];
+        RFA.log.forEach((e) => { if (e.out >= 0 && e.out < 5) cnt[e.out]++; });
+        const end = RFA.log[RFA.log.length - 1].to;
+        let exp = null;
+        try { exp = rfExpect(RFA.startLv, RFA.startPrev, target); } catch (e) {}
+        RFA.summary = { n: RFA.log.length, cost: RFA.spent, cnt, end, start: RFA.startLv, target, reached: end >= target, exp };
+      }
+      rfRenderPop();
+    }
+  }
+  function rfTick() {
+    const f = rfRefineRoot();
+    if (!f) {
+      if (RFA.moRoot) { try { RFA.mo.disconnect(); } catch (e) {} RFA.moRoot = null; RFA.mo = null; }
+      if (RFA.running) RFA.stop = true;
+      if (RFA.pop) rfClosePop();
+      RFA.cid = ''; RFA.panel = null;
+      return;
+    }
+    rfStyle(f.doc);
+    const MO = (f.doc.defaultView && f.doc.defaultView.MutationObserver) || window.MutationObserver;
+    if (RFA.moRoot !== f.root && MO) {
+      try { if (RFA.mo) RFA.mo.disconnect(); } catch (e) {}
+      RFA.moRoot = f.root;
+      RFA.mo = new MO(() => { try { rfEnsureBtn(); rfPositionPop(); } catch (e) {} });
+      try { RFA.mo.observe(f.root, { childList: true, subtree: true }); } catch (e) {}
+    }
+    rfEnsureBtn();
+    if (RFA.pop) rfPositionPop();
+  }
+    let gxTickBusy = false;
+    const gxTickRun = () => {
       try {
+        /* 这三件必须从第一拍就就位，不能等预热 / 页面检测：
+           · 无缝 LINK 的 html 类（纯 CSS，不依赖本页有没有小圣杯）
+           · pinInstallWin：个人页圣殿列表的 XHR 拦改钩子（刷新后马上点开也要能排序）
+           · gxStartWatch：DOM 观察器（gxReapply 自己会判 [id^="tg-"]，非小圣杯页开销极小）
+           以前它们都在 !GX.pageEver return 之后才跑，预热 3 拍 ≈3.6 秒，正好是
+           「刷新后首次打开置顶不生效 / 无缝 LINK 十几秒才生效」的窗口。 */
+        try { applySeamlessClass(); } catch (e) {}
+        try { gxStartWatch(); } catch (e) {}
+        try { pinInstallAll(); } catch (e) {}
+        try {
+          /* 个人页请求可能早于本脚本就位：**页面里真的出现个人圣殿网格**时才拉置顶全量队列。
+             队列接口很重（实测 5~6 秒 / 211KB），启动就无条件拉会跟刷新后的 LINK 卡片接口抢带宽，
+             把无缝 LINK 拖慢；只有打开个人页/我的资产才需要它。回来后 pinReorderGridNow 原地重排。 */
+          if (pinOn() && !pinAllGet() && !pinAll.busy &&
+              !(pinAll.failAt && Date.now() - pinAll.failAt < 60000)) {
+            for (const d of allDocs()) {
+              let has = false;
+              try {
+                has = !!d.querySelector('#tg-user-tinygrail div.grid.w-full.gap-4, #tg-rakuen-home-assets-tab div.grid.w-full.gap-4, #tg-modal div.grid.w-full.gap-4');
+              } catch (e) {}
+              if (has) { pinAllLoad().catch(() => {}); break; }
+            }
+          }
+        } catch (e) {}
         // 这一整条增强链只对小圣杯页面有意义，但组件在任意 bgm 页面都会跑：
         // 条目页 / 讨论区 / 日志里每 1.2 秒白跑二十多个函数和十几次 querySelector，
         // 长期挂着是实打实的 CPU。这里先判「本页有没有小圣杯的东西」——
@@ -21549,6 +26363,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           }
         }
         gxStartWatch();
+        try { pinEnsureSorted(); } catch (e) {}
+        try { if (Date.now() > (pinReloadAt || 0)) pinApplyOrder(); } catch (e) {}
         gxDedupeBoxes(); // 每轮兜底：重复框也可能是懒加载之后才出现的
         gxMountSize(); // 角色页内嵌的圣殿尺寸开关，每轮确认还在
         const rec = gxBox();
@@ -21632,6 +26448,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         gxStarLog();
         tgTempleTools();
         // v51/v53：这些增强各自兜底，任何一个抛错都不会挡住后面的（尤其 ICO 悬停）
+        try { rfTick(); } catch (e) {}
         const safeTick = (fn) => { try { fn(); } catch (e) {} };
         safeTick(gxDivHook);
         safeTick(gxUserTempleFill);
@@ -21648,6 +26465,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         safeTick(syncFabVisible);
         gxTopWeek().catch(() => {});
       } catch (e) {}
+    };
+    const tick = () => {
+      if (gxTickBusy) return;
+      gxTickBusy = true;
+      try { gxTickRun(); } catch (e) {} finally { gxTickBusy = false; }
     };
     tick();
     gxTimer = setInterval(tick, 1200);
@@ -21700,7 +26522,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     });
     if (els.mFill) els.mFill.disabled = v;
     if (els.mFillMax) els.mFillMax.disabled = v;
-    [els.tRun, els.hRun, els.fRun, els.favRun, els.mRun, els.lRun, els.sRun, els.sdRun, els.sdLoad].forEach((b) => {
+    [els.tRun, els.hRun, els.fRun, els.favRun, els.mRun, els.lRun, els.sRun, els.sdRun, els.sdLoad, els.tradeRead].forEach((b) => {
       if (!b) return;
       b.disabled = v;
       if (b === els.tRun) b.textContent = v ? '扫描中…' : '扫描';
@@ -21711,6 +26533,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (b === els.lRun) b.textContent = v ? '统计中…' : '统计';
       if (b === els.sRun) b.textContent = v ? '冲星中…' : '一键冲星';
       if (b === els.sdRun) b.textContent = v ? '充能中…' : '充能';
+      if (b === els.tradeRead) b.textContent = v ? '读取中…' : '读取挂单';
     });
   }
 
@@ -22019,10 +26842,15 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
    flex:0 0 auto 很关键：面板高度到 max-height 时，默认 flex-shrink 会把标签栏
    一起压扁，选中标签的高亮块就会被裁掉半个（道具页内容一多就出现）。 */
 .tgtk-tabbar{flex:0 0 auto;display:flex;gap:4px;padding:0 12px 8px;border-bottom:1px solid var(--tg-line-soft);
-  flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;overscroll-behavior-x:contain}
-.tgtk-tabbar::-webkit-scrollbar{height:4px}
-.tgtk-tabbar::-webkit-scrollbar-thumb{background:var(--tg-line);border-radius:2px}
-.tgtk-tabbar::-webkit-scrollbar-track{background:transparent}
+  flex-wrap:nowrap;overflow:visible}
+/* 每页固定 8 个槽位：不足的留空，别让剩下的 tab 被拉成一整条 */
+.tgtk-tabslot{flex:1 1 0;min-width:0;display:flex}
+.tgtk-tabslot .tgtk-tab{flex:1 1 auto;width:100%;min-width:0;padding:6px 2px;text-align:center}
+/* 翻页箭头：短宽的实心三角，比细长的 ‹ › 好点 */
+.tgtk-tabarrow{flex:0 0 20px;align-self:stretch;display:flex;align-items:center;justify-content:center;
+  padding:0;border:0;background:transparent;color:var(--tg-dim);font-size:11px;line-height:1;cursor:pointer;border-radius:5px}
+.tgtk-tabarrow:hover{color:var(--tg-accent-fg);background:var(--tg-hit)}
+.tgtk-tabarrow:disabled{opacity:.28;cursor:default;background:transparent}
 .tgtk-tab{flex:0 0 auto;min-width:46px;padding:6px 5px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--tg-dim);
   font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
 .tgtk-tab:hover{color:var(--tg-fg)}
@@ -22053,11 +26881,34 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   box-sizing:border-box;padding:5px 8px;border-radius:6px;border:1px solid var(--tg-line);background:var(--tg-sunken);color:var(--tg-fg);
   font:inherit;font-size:12px}
 #tgtk-panel input[type=number]{width:76px}
-#tgtk-thr{width:84px!important}
+#tgtk-thr{width:58px!important}
 #tgtk-user,#tgtk-fchars,#tgtk-holdsearch{flex:1;min-width:120px}
-/* 用户名框挪到「塔图」那一行：整组靠右，和左边的勾选框拉开一点距离 */
-.tgtk-userwrap{display:flex;align-items:center;gap:6px;flex:1;min-width:150px;margin-left:10px}
-#tgtk-user{min-width:80px}
+/* 筛塔：一行左右两组（窄了自动换行），左边可以吃掉剩余宽度 */
+.tgtk-prow{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.tgtk-pgroup{display:flex;align-items:center;gap:6px;min-width:0}
+.tgtk-pgroup.tgtk-pgrow{flex:1 1 110px}
+/* 右边那一列固定宽度：三行的标签（固资 / 等级 / 损坏）才能左对齐。
+   第 3 行也是 218（不再单独放宽）：这样「损坏」和「等级」同一起点，
+   「冲星」下拉的右边缘也正好落在「当前固资」下拉的右边缘上（见下面的宽度计算）。 */
+.tgtk-pgroup.tgtk-pgright{width:218px;flex:none;margin-left:auto;justify-content:flex-start;gap:4px}
+/* 左边的标签固定 36px：塔图的框就能和上面的用户名框左对齐 */
+.tgtk-pglabel{min-width:36px}
+/* 筛塔的控件都短一点：一行要放两组，下拉太长会互相挤 */
+#tgtk-throp{width:32px!important;max-width:32px!important;padding-left:3px!important;padding-right:1px!important}
+#tgtk-field{max-width:74px!important;padding-left:4px!important;padding-right:2px!important}
+#tgtk-cover{max-width:86px!important}
+/* 排序下拉固定 126px（刚好放下「固资上限从低到高」）：用户名输入框也用同一个宽度，
+   第 1 行左组右边缘就和第 3 行对齐了。126 是上限 —— 再宽第 3 行「排序 + 损坏 + 冲星」会换行。
+   注意 flex 子项默认 min-width:auto，光写 max-width 会被内容宽顶回去，必须配 min-width:0 */
+#tgtk-tplsort{width:126px!important;max-width:126px!important;min-width:0}
+/* 损坏 78 + 冲星 62：标签 24 + 4 + 78 + 4 + 24 + 4 + 62 = 200，
+   与「固资」那行的 24 + 4 + 32 + 4 + 58 + 4 + 74 = 200 完全一致，
+   所以「冲星」下拉右边缘和「当前固资」下拉右边缘对齐 */
+#tgtk-tpldmg{width:78px!important;max-width:78px!important;padding-left:4px!important;padding-right:2px!important}
+#tgtk-tplstar{width:62px!important;max-width:62px!important;padding-left:4px!important;padding-right:2px!important}
+/* 用户名输入框：和排序下拉同宽（130px），第 1 行左组右边缘就与第 3 行对齐了。
+   不再 flex:1 撑满，长名字超出就在框里横向滚动 */
+#tgtk-user{width:126px!important;min-width:0!important;flex:none!important}
 /* 筛选条件右边的勾选：没有文字，只占一个方框 */
 .tgtk-chkend{gap:0;margin-left:-2px}
 #tgtk-favadd{width:96px}
@@ -22068,6 +26919,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   animation:tgtk-autofill-guard .001s linear}
 @keyframes tgtk-autofill-guard{from{outline-color:transparent}to{outline-color:transparent}}
 #tgtk-lvmin,#tgtk-lvmax,#tgtk-minamt{width:64px!important}
+/* 筛塔的等级框 75px：24+4+75+4+14(dash)+4+75 = 200，正好与「固资」那行的 200 一样，
+   所以「最高」框右边缘落在「当前固资」下拉右边缘上；宽度也够放下「最低 / 最高」 */
+#tgtk-tpllvmin,#tgtk-tpllvmax{width:75px!important;max-width:75px!important;text-align:center;padding-left:4px!important;padding-right:4px!important}
 #tgtk-chars{width:100%;resize:vertical}
 #tgtk-panel select{max-width:150px}
 .tgtk-tabs{display:flex;gap:6px}
@@ -22090,10 +26944,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-primary{background:var(--tg-accent);border-color:var(--tg-accent);color:#fff;font-weight:600}
 .tgtk-primary:disabled{opacity:.55;cursor:default}
 .tgtk-chk{display:flex;align-items:center;gap:4px;color:var(--tg-dim);font-size:12px;cursor:pointer}
+/* 挂单页的「冰山单」勾选：不参与 flex 拉伸，别被挤成一条 */
+.tgtk-oicewrap{flex:none;white-space:nowrap}
+.tgtk-oice{margin:0;accent-color:var(--tg-accent)}
 /* 一键每日任务：一行一项，勾选框 + 名称 + 灰色配置摘要 */
 .tgtk-dailyrow{width:100%;gap:8px}
 .tgtk-dailyrow b{flex:none;min-width:52px;font-weight:600;color:var(--tg-fg)}
 .tgtk-dailydesc{flex:1;min-width:0;color:var(--tg-dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 圣殿对战那一行下面的两个小框：出战圣殿（可留空）+ 打几份（可留空） */
+.tgtk-duelopts{display:flex;align-items:center;gap:6px;padding-left:21px}
+.tgtk-duelopts .tgtk-duelhero{flex:1;min-width:0;width:auto}
+.tgtk-duelopts .tgtk-dueltimes{flex:none;width:52px!important;text-align:center}
+.tgtk-duelunit{flex:none;color:var(--tg-mute);font-size:11px}
 .tgtk-subtab.tgtk-off{opacity:.45;cursor:not-allowed}
 /* 「导入小圣杯收藏」的粘贴兜底区 */
 .tgtk-importbox{display:flex;flex-direction:column;gap:6px;padding:7px 8px;
@@ -22115,7 +26977,24 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-inline input{width:62px;background:var(--tg-sunken2);border:1px solid var(--tg-line);color:var(--tg-fg);border-radius:5px;padding:3px 5px;font-size:12px;text-align:center;outline:none}
 .tgtk-inline input:focus{border-color:var(--tg-accent)}
 .tgtk-stat{color:var(--tg-dim);font-size:12px;min-height:18px}
+/* 持股页：统计文字和翻页箭头同一行（统计贴左、箭头贴右） */
+.tgtk-resultbar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:18px}
+.tgtk-resultbar .tgtk-stat{flex:1 1 auto;min-width:0}
+.tgtk-holdpager{flex:none}
+.tgtk-holdpager .tgtk-pager{padding:0}
 .tgtk-stat .tgtk-loginlink{color:var(--tg-link);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+/* 长列表分页条：结果多时一次只画一页，只留两个箭头（页数 / 总数写在统计行里） */
+.tgtk-pager{display:flex;align-items:center;gap:6px;justify-content:flex-end;padding:4px 0 6px}
+.tgtk-pagerleft{justify-content:flex-start}
+.tgtk-pagerbare{padding:0}
+.tgtk-pginfo{color:var(--tg-dim);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tgtk-pgbtn{flex:none;min-width:28px;height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--tg-line);
+  background:var(--tg-surface2);color:var(--tg-fg);cursor:pointer;font-size:12px;line-height:1}
+.tgtk-pgbtn:hover:not(:disabled){border-color:var(--tg-accent);color:var(--tg-accent-fg)}
+.tgtk-pgbtn:disabled{opacity:.35;cursor:default}
+/* 右侧两行数字（持股 + 固定资产） */
+.tgtk-valstack{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.tgtk-vsub{color:var(--tg-mute);font-size:11px;font-variant-numeric:tabular-nums}
 .tgtk-list{display:flex;flex-direction:column;gap:2px}
 .tgtk-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:6px;
   background:var(--tg-surface)}
@@ -22175,6 +27054,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-segbtn{flex:1;padding:5px 0;border:0;border-radius:5px;background:transparent;color:var(--tg-dim);font-size:12px;cursor:pointer}
 .tgtk-segbtn:hover{color:var(--tg-fg)}
 .tgtk-segbtn.tgtk-on{background:rgba(228,111,161,.2);color:var(--tg-accent-fg);font-weight:600}
+.tgtk-fseg{flex:1;min-width:0}
 /* 四象限明细 */
 .tgtk-flowgrid{display:flex;flex-direction:column;gap:6px}
 .tgtk-flowblk{background:var(--tg-surface);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:3px}
@@ -22236,6 +27116,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-pick{color:var(--tg-dim);font-size:11px;line-height:1.5;padding:2px;word-break:break-all;
   max-height:96px;overflow-y:auto}
 .tgtk-picktxt{display:block}
+/* 队列标题行：左边摘要，右边「清空列表」 */
+.tgtk-pickhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+/* 星光碎片：翻页 / 排序 / 全选同一行（顺序：箭头 · 排序 · …… · 全选） */
+.tgtk-sdpgrow{gap:6px;flex-wrap:nowrap}
+.tgtk-sdpage{display:flex;align-items:center;flex:none;min-width:0}
+.tgtk-spacer{flex:1;min-width:0}
 /* 燃料队列：每只一个可取消的小标签（列表里筛不到它时也能移出） */
 .tgtk-sdpicks{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;align-items:center}
 .tgtk-sdpick{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 2px 1px 6px;
@@ -22264,6 +27150,153 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-log-fail{color:var(--tg-bad);background:var(--tg-badbg)}
 .tgtk-log-warn{color:var(--tg-warn)}
 .tgtk-log-sum{color:var(--tg-accent-fg);background:var(--tg-hit);font-weight:600}
+/* 买卖页：左边三行信息（名字 / 等级现价 / 买一卖一）+ 右边「当前价量 / 输入框 + 按钮」 */
+.tgtk-trow{align-items:center;gap:8px;padding:7px 9px}
+/* .tgtk-row 是 space-between：不加 flex:1 的话角色名会被推到右边贴着价格框 */
+.tgtk-trow .tgtk-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.tgtk-trow .tgtk-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+/* 第三行（买一 / 卖一）比第二行更淡 */
+.tgtk-trow .tgtk-tsub2{color:var(--tg-mute);font-size:11px}
+.tgtk-trow .tgtk-namerow{min-width:0}
+.tgtk-trow .tgtk-namerow>a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 右侧整块：上面一行「当前 ₵价 × 量」，下面输入框 + 按钮。
+   width:100% 是为了让下面那行（flex）撑满、上面那行跟着右对齐。 */
+/* 右列：「当前 ₵x × n」要和下面的「单价」左对齐，所以子项拉满宽度再各自对齐 */
+.tgtk-tedit{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:3px}
+.tgtk-tcur{font-size:10px;color:var(--tg-mute);white-space:nowrap;font-variant-numeric:tabular-nums;
+  text-align:left}
+/* flex:none：这组「价 / 量 / 按钮」不许被名字列挤压，
+   否则输入框会被压到 min-content（1200 显示成 120…） */
+.tgtk-tops{display:flex;align-items:center;gap:3px;justify-content:flex-end;flex:none}
+/* 输入框前面的小标签：单价 / 数量 —— 两个框长得像，不标就分不清哪个是哪个。
+   字号压到 9px、间距 3px：这一整块（标签+两个框+按钮）最多只能占 ~205px，
+   再多左边角色名就没地方了（面板固定 430 宽）。 */
+.tgtk-tunit{flex:none;color:var(--tg-mute);font-size:9px;line-height:1;white-space:nowrap}
+/* 单价框短、数量框长（价格一般 3-4 位、数量 4-6 位） */
+#tgtk-panel input.tgtk-tprice-in,#tgtk-panel input.tgtk-tamt-in{
+  width:52px!important;min-width:0!important;text-align:right;padding-left:3px!important;padding-right:3px!important}
+#tgtk-panel input.tgtk-tamt-in{width:64px!important}
+.tgtk-tone{flex:none;min-width:40px;padding-left:4px!important;padding-right:4px!important}
+/* 批量模式里没选中的按钮是灰的，选中后变粉 */
+.tgtk-tone.tgtk-toneoff{background:var(--tg-sunken2);color:var(--tg-dim);border-color:var(--tg-line)}
+/* 批量改价的设置行：新价 · 定价方式 · 值 ·（撑开）· 全选 反选 */
+.tgtk-tbulkbar{gap:5px;flex-wrap:nowrap}
+.tgtk-tbulklabel{min-width:0}
+/* 占位把「全选 / 反选」推到最右，和下面列表的右边缘对齐 */
+.tgtk-tbulksp{flex:1 1 auto;min-width:0}
+/* 批量撤单模式：这一行只留「撤单 ·（撑开）· 全选 反选」，改价设置全藏起来 */
+.tgtk-tbulkbar.tgtk-tcancelbar #tgtk-tpricing,
+.tgtk-tbulkbar.tgtk-tcancelbar #tgtk-tprice,
+.tgtk-tbulkbar.tgtk-tcancelbar #tgtk-tadjust,
+.tgtk-tbulkbar.tgtk-tcancelbar .tgtk-tpctwrap{display:none}
+/* 96px 刚好装下「统一增减」四个字（和「按百分比」「统一价」同一档） */
+#tgtk-panel .tgtk-tbulkbar #tgtk-tpricing{width:96px!important;min-width:0!important;flex:none}
+#tgtk-panel .tgtk-tbulkbar #tgtk-tprice{
+  width:78px!important;min-width:0!important;flex:none}
+/* 统一增减：填 100 = 每笔 +100，-100 = 每笔 -100 */
+#tgtk-panel .tgtk-tbulkbar #tgtk-tadjust{
+  width:78px!important;min-width:0!important;flex:none;text-align:right}
+/* 百分比：框 + % 一起，跟着「按百分比」显示 / 隐藏 */
+.tgtk-tpctwrap{display:inline-flex;align-items:center;gap:2px;flex:none}
+.tgtk-tpctwrap[hidden]{display:none}
+.tgtk-tpctunit{color:var(--tg-mute);font-size:11px;font-style:normal;line-height:1}
+#tgtk-panel .tgtk-tbulkbar #tgtk-tpct{
+  width:66px!important;min-width:0!important;flex:none;text-align:right}
+/* 预览表：角色 / 原价 / 原量 / 改后单价 / 改后数量 / ×（价量都能在表里直接改）
+   ⚠️ 表头和数据行必须用**同一套宽度**。以前表头最后一个占位 span 只在 .tgtk-tprevrow
+   里定义了 24px，表头那份宽度是 0，整张表头就往右偏 24+gap，看着完全对不上。
+   ⚠️ 还要给列加 min-width:0 —— flex 子项默认 min-width:auto，
+   「₵201 (+50%)」这种长串会把列自己撑宽，表头就跟着错位。 */
+.tgtk-tprevhead,.tgtk-tprevrow{display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.tgtk-tprevhead{color:var(--tg-mute);font-size:11px;padding:2px 9px 5px;border-bottom:1px solid var(--tg-line-soft)}
+/* 角色名固定宽度：不固定的话名字长短会把后面的列推来推去 */
+.tgtk-tprevname{flex:0 0 82px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:4px}
+/* 原价 / 原量**左对齐**：表头和数据同 class，所以「原价」两个字和 ₵111 的左边缘天然对齐。
+   （之前两列都是右对齐，右边缘齐了但左边缘差几十像素，看着就是没对齐） */
+.tgtk-tprevold{flex:0 0 80px;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:11px;color:var(--tg-mute);padding-right:4px}
+.tgtk-tprevamt{flex:0 0 58px;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:11px;color:var(--tg-mute)}
+/* 显式占位（表头和每行都有同一个），比给 amt 加 margin-right:auto 稳 ——
+   表头和数据行的内容不同，auto margin 一旦被挤成 0，表头就和数据错位 */
+.tgtk-tprevsp{flex:1 1 auto;min-width:6px}
+.tgtk-tprevcol{flex:0 0 60px;min-width:0;text-align:right;white-space:nowrap;font-size:12px}
+.tgtk-tprevhead .tgtk-tprevcol{flex:0 0 60px}
+.tgtk-tprevrow .tgtk-tprevcol{display:flex;justify-content:flex-end}
+/* 表头 / 行的「×」列宽度必须一致，否则右边几列整体错位 */
+.tgtk-tprevhead .tgtk-tprevx{flex:0 0 18px;min-width:18px;width:18px}
+/* ⚠️ 必须 flex:none：父容器是 display:flex，input 默认 flex-shrink:1，
+   会被压到 min-content（52px 只剩 40px，10000 就显示成「1000…」） */
+#tgtk-panel input.tgtk-tprev-in{
+  width:100%!important;min-width:0!important;flex:none;text-align:right;
+  padding-left:3px!important;padding-right:3px!important}
+.tgtk-tprevrow .tgtk-tprevcol i{color:var(--tg-mute);font-style:normal}
+.tgtk-tprevrow .tgtk-tprevcol b{color:var(--tg-accent-fg)}
+/* 改动量：红字括号（价格写百分比、数量写绝对值）。9px 是为了在 92px 里塞得下 */
+.tgtk-tprevold .tgtk-tdelta,.tgtk-tprevamt .tgtk-tdelta{
+  color:var(--tg-bad);font-style:normal;margin-left:2px;font-size:9px;letter-spacing:-.2px}
+/* 取消单笔（×）：贴在这一行最右，小一点，别抢「确认执行」的注意力 */
+.tgtk-tprevrow .tgtk-tprevx{flex:0 0 18px;min-width:18px;width:18px;height:18px;padding:0!important;
+  line-height:1;color:var(--tg-dim);background:transparent;border-color:var(--tg-line)}
+.tgtk-tprevrow .tgtk-tprevx:hover{color:var(--tg-bad);border-color:var(--tg-bad)}
+/* ---- 挂单（雏形）：粘 ID → 定价格量 → 批量挂 ---- */
+.tgtk-order{display:flex;flex-direction:column;gap:6px}
+.tgtk-oline{gap:5px;flex-wrap:nowrap}
+#tgtk-panel input.tgtk-oinput{flex:1 1 auto;min-width:0;width:auto!important}
+.tgtk-orderlist{max-height:260px;overflow-y:auto;overflow-x:hidden}
+.tgtk-orow{align-items:center;gap:8px;padding:6px 9px}
+.tgtk-orow .tgtk-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.tgtk-orow .tgtk-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.tgtk-orow .tgtk-tsub2{color:var(--tg-mute);font-size:10px}
+/* 挂单行改成上下两段：「名字 + 价量框」一行，盘口独占两行整宽。
+   以前盘口和价量框抢一行，宽的高价档（₵99,999）会被截成「₵1…」。 */
+.tgtk-orow.tgtk-ocol{display:flex;flex-direction:column;align-items:stretch;gap:2px}
+.tgtk-ohead{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0}
+.tgtk-ohead .tgtk-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:0}
+.tgtk-orow .tgtkop{display:flex;flex-direction:column;gap:1px;margin-top:1px;width:100%;min-width:0}
+/* 盘口每行三档等分三列：每档内部「买一 / 价格 / 数量」三段，
+   价格和数量用等宽数字，三列竖直对齐 */
+.tgtk-odl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+  font-size:10px;line-height:1.5;color:var(--tg-mute)}
+.tgtk-ocell{display:flex;align-items:baseline;gap:3px;min-width:0;white-space:nowrap;overflow:hidden}
+.tgtk-ocell i{font-style:normal;flex:none;color:var(--tg-dim)}
+.tgtk-ocell b{font-weight:600;flex:none;font-variant-numeric:tabular-nums;color:var(--tg-fg)}
+.tgtk-ocell em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  font-variant-numeric:tabular-nums}
+#tgtk-panel input.tgtk-oprice{width:66px!important;min-width:0!important;flex:none;text-align:right}
+#tgtk-panel input.tgtk-oamt{width:70px!important;min-width:0!important;flex:none;text-align:right}
+/* 数字框自带的上下箭头（spinner）在这里没用，还吃掉十几个像素宽度，
+   4 位价位（1200）就会被截成「120…」 */
+#tgtk-panel input.tgtk-oprice::-webkit-inner-spin-button,
+#tgtk-panel input.tgtk-oprice::-webkit-outer-spin-button,
+#tgtk-panel input.tgtk-oamt::-webkit-inner-spin-button,
+#tgtk-panel input.tgtk-oamt::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.tgtk-orow .tgtk-ox{flex:0 0 22px;min-width:22px;width:22px;height:22px;padding:0!important;
+  line-height:1;color:var(--tg-dim);background:transparent;border-color:var(--tg-line)}
+.tgtk-orow .tgtk-ox:hover{color:var(--tg-bad);border-color:var(--tg-bad)}
+.tgtk-odir{flex:none}
+.tgtk-tpick{flex:none;display:flex;align-items:center;padding:0 2px;cursor:pointer}
+.tgtk-tpick input{margin:0;cursor:pointer}
+/* 预览表里「冰」用纯色小字，不套方框：方框要 17px，名字列挤一挤就被压成一条线 */
+.tgtk-tprevrow .tgtk-icetag{flex:0 0 auto;margin-left:2px;padding:0;border:none;background:none;
+  font-size:9px;line-height:14px;white-space:nowrap;color:var(--tg-bad)}
+.tgtk-icetag{flex:none;margin-left:5px;padding:0 4px;border-radius:4px;font-size:10px;line-height:15px;
+  color:var(--tg-accent-fg);background:var(--tg-hit);border:1px solid var(--tg-line)}
+/* 冰山 / 明单切换：冰山 = 粉色（accent），明单 = 灰色。点一下只改目标类型，执行时才重挂 */
+.tgtk-icebtn{flex:none;margin-left:5px;padding:0 5px;border-radius:4px;font-size:10px;line-height:15px;
+  cursor:pointer;color:var(--tg-dim);background:transparent;border:1px solid var(--tg-line)}
+.tgtk-icebtn:hover{border-color:var(--tg-accent)}
+.tgtk-icebtn.tgtk-iceon{color:#fff;background:var(--tg-accent);border-color:var(--tg-accent)}
+.tgtk-previsk{flex:none;margin-left:3px;padding:0 3px;border-radius:3px;font-size:9px;line-height:13px;
+  color:var(--tg-dim);border:1px solid var(--tg-line)}
+.tgtk-previsk.tgtk-iceon{color:#fff;background:var(--tg-accent);border-color:var(--tg-accent)}
+.tgtk-tpman{flex:none;width:74px!important;min-width:0}
+/* 挂单列表有高度上限：以前只有 max-height 没有 overflow，
+   行一多就直接溢出到面板外面，把底部的「确认执行」盖住 */
+.tgtk-tradelist{max-height:300px;overflow-y:auto;overflow-x:hidden}
+/* 预览表滚动时表头跟着停住，长清单也看得到列名 */
+.tgtk-tradelist .tgtk-tprevhead{position:sticky;top:0;z-index:1;background:var(--tg-surface)}
+.tgtk-tradepreview{max-height:220px}
 @media (max-width:520px){
   #tgtk-panel{right:12px;left:12px;width:calc(100vw - 24px);bottom:120px}
   .tgtk-tabbar{gap:2px;padding:0 8px 8px}
@@ -22356,10 +27389,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-pinactions .tgtk-mini-x:hover:enabled{background:var(--tg-bad);border-color:var(--tg-bad);color:#fff}
 .tgtk-mini-x:hover{color:var(--tg-bad);background:var(--tg-badbg)}
 /* 个人页圣殿置底：平时收成一行，点开才展开配置 */
-.tgtk-secthead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 0;border:0;background:none;
+.tgtk-secthead{display:flex;align-items:center;gap:6px;width:100%;padding:2px 0}
+.tgtk-sectmain{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;padding:0;border:0;background:none;
   color:inherit;font:inherit;text-align:left;cursor:pointer}
-.tgtk-secthead:hover .tgtk-caret,.tgtk-secthead:focus-visible .tgtk-caret{color:var(--tg-accent-fg)}
-.tgtk-secthead:focus{outline:none}
+.tgtk-sectmain:focus{outline:none}
+.tgtk-secthead:hover .tgtk-caret,.tgtk-sectmain:focus-visible .tgtk-caret{color:var(--tg-accent-fg)}
 .tgtk-caret{flex:none;width:12px;color:var(--tg-mute);font-size:10px;line-height:1;transition:transform .12s ease}
 .tgtk-sectcount{margin-left:auto;color:var(--tg-mute);font-size:11px;white-space:nowrap}
 .tgtk-sectbody{display:flex;flex-direction:column;gap:6px;padding:6px 0 2px}
@@ -22585,6 +27619,140 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     sugBox = null;
     sugInput = null;
   }
+  /* ================= 实际流通（周更滞后修正） =================
+   * 站点显示的「流通量」只在每周日结算时重算一次，周间除了「献祭进英灵殿」
+   * 其它操作（道标 / 萌王增发）都不体现，所以会有滞后性。
+   * 真实流通 = 所有持股人股数之和（不含英灵殿 tinygrail）。
+   *
+   * 持股人列表 chara/users/{id}/页/100 只给用户名，股数得逐个查
+   * chara/user/{id}/{name}/false；一个角色约 70-140 人，4 路并发 3-6 秒。
+   * 同角色 10 分钟内复用；失败退避 3 分钟，避免页面抖动时狂刷接口。
+   *
+   * 用途：幻想乡页「查流通」、持股页的英灵殿数量。
+   */
+  const LIVE_TTL = 10 * 60e3;
+  const liveCache = Object.create(null); // cid -> { at, actual, settled, valhalla, holders, lv, serverLv, up, name }
+  const liveJobs = Object.create(null);
+  const liveFail = Object.create(null); // cid -> 失败时间（3 分钟内不再重试）
+
+  /** 等级公式与站点一致：floor(log1.3(流通/7500)) + 1，最低 0（恰好 7500 = Lv1） */
+  function lvOfSupply(supply) {
+    const v = num(supply);
+    if (!(v > 0)) return 0;
+    const n = Math.floor(Math.log(v / 7500) / Math.log(1.3)) + 1;
+    return n > 0 ? n : 0;
+  }
+  /** 当前等级升到下一级所需的最低流通 */
+  const lvNextNeed = (lv) => Math.round(7500 * Math.pow(1.3, Math.max(0, num(lv))));
+
+  /** 英灵殿（= tinygrail 账号）持股；持股页每行要用，单独缓存一次请求 */
+  const valhallaCache = Object.create(null); // cid -> 股数 | null（查过但失败）
+  const valhallaJobs = Object.create(null);
+  function valhallaOf(cid) {
+    cid = String(cid);
+    if (cid in valhallaCache) return Promise.resolve(valhallaCache[cid]);
+    if (valhallaJobs[cid]) return valhallaJobs[cid];
+    valhallaJobs[cid] = api('chara/user/' + cid + '/tinygrail/false')
+      .then((v) => {
+        // Total = 持股总数（含挂单卖出中），Amount = 可用；显示持股用 Total 才对得上
+        valhallaCache[cid] = v ? num(v.Total) : null;
+        return valhallaCache[cid];
+      })
+      .catch(() => {
+        valhallaCache[cid] = null;
+        return null;
+      })
+      .then((r) => {
+        delete valhallaJobs[cid];
+        return r;
+      });
+    return valhallaJobs[cid];
+  }
+
+  /**
+   * 实际流通 = Σ 每个持股人的「Total」+ 奖池（chara/pool）。
+   *
+   * 两个坑（跟别人做的 magrail_app 对齐后确认）：
+   *   1. 必须用 `Total` 而不是 `Amount`：`Amount` 是「可用持股」，
+   *      挂卖单锁在订单里的那部分会被扣掉（角色 6 实测差 245 股 = 当时的 Asks）。
+   *   2. 还要加奖池 `chara/pool/{id}`：奖池里放的正是英灵殿 + 幻想乡这类
+   *      系统账号的持股（这两类账号不会出现在 chara/users 列表里），
+   *      其中幻想乡持股算流通，所以整个奖池都要计入。
+   *
+   * 返回 { name, actual, settled, valhalla, pool, holders, lv, serverLv, up }；
+   * 抓不全就返回 null —— 宁可报「抓不全」也不要给一个算错的数。
+   */
+  function liveSupply(cid) {
+    cid = String(cid);
+    if (liveFail[cid] && Date.now() - liveFail[cid] < 3 * 60e3) return Promise.resolve(null);
+    const c = liveCache[cid];
+    if (c && Date.now() - c.at < LIVE_TTL) return Promise.resolve(c);
+    if (liveJobs[cid]) return liveJobs[cid];
+    const job = (async () => {
+      const info = await api('chara/' + cid);
+      const settled = num(info && info.Total);
+      const serverLv = num(info && info.Level);
+      const name = (info && info.Name) || null;
+      const names = [];
+      let page = 1;
+      let pages = 1;
+      do {
+        const v = await api('chara/users/' + cid + '/' + page + '/100');
+        const items = (v && v.Items) || [];
+        for (const it of items) if (it && it.Name) names.push(String(it.Name));
+        pages = Math.max(1, num(v && v.TotalPages) || 1);
+        page += 1;
+      } while (page <= pages && page <= 40);
+      if (!names.length) return null;
+      let sum = 0;
+      let valhalla = 0;
+      let lost = 0;
+      await mapLimit(names, 4, async (nm) => {
+        try {
+          const u = await api('chara/user/' + cid + '/' + encodeURIComponent(nm) + '/false');
+          const held = num(u && u.Total);   // Total = 持股总数，含挂单卖出中的
+          if (nm === 'tinygrail') valhalla += held;
+          else sum += held;
+        } catch (e) {
+          lost += 1;
+        }
+      });
+      // 丢太多就不认：少算的流通会直接把等级算错
+      if (lost > Math.max(1, Math.floor(names.length * 0.05))) {
+        liveFail[cid] = Date.now();
+        return null;
+      }
+      // 奖池：英灵殿 + 幻想乡等系统账号的持股都在这，幻想乡算流通 → 整池计入
+      const pool = await api('chara/pool/' + cid).catch(() => null);
+      if (pool === null) {
+        // 少一项就整份作废：宁可让人再点一次，也不要给个偏低的值
+        liveFail[cid] = Date.now();
+        return null;
+      }
+      const actual = Math.max(0, sum + num(pool));
+      const lv = lvOfSupply(actual);
+      const rec = {
+        at: Date.now(), cid, name, actual, settled, valhalla, pool: num(pool),
+        holders: names.length, lv, serverLv, up: lv > serverLv,
+      };
+      liveCache[cid] = rec;
+      if (name) nameCache[cid] = name;
+      return rec;
+    })();
+    liveJobs[cid] = job.then(
+      (rec) => {
+        delete liveJobs[cid];
+        return rec;
+      },
+      () => {
+        delete liveJobs[cid];
+        liveFail[cid] = Date.now();
+        return null;
+      }
+    );
+    return liveJobs[cid];
+  }
+
   let beatStarted = false;
   function startBeat() {
     setInterval(() => {
@@ -22603,6 +27771,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const mine = HWIN.__TGTK_HOST__ === HOST_TOKEN;
     if (alive && !mine) return; // 已有活的主实例
     if (HDOC.getElementById('tgtk-fab')) cleanupHostUI(); // 残留的僵尸 UI
+    try { lastSettingsSig = syncSettingsSig(); } catch (e) {} // 基线：启动前已有的设置不算「刚改」
     claimHost();
     bindDismissHandlers();
     if (!beatStarted) { beatStarted = true; startBeat(); }
@@ -22611,10 +27780,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     style.id = 'tgtk-style';
     style.textContent = CSS;
     (HDOC.head || HDOC.documentElement).appendChild(style);
+    try { applySeamlessClass(); } catch (e) {} // 优先可见：样式一注入就挂无缝类，不等 tick
 
     const fab = h(
       'button',
-      { id: 'tgtk-fab', type: 'button', title: '小圣杯工具箱 v2.3.96（Alt+T）· 可拖动，双击复位' },
+      { id: 'tgtk-fab', type: 'button', title: `小圣杯工具箱 v${TGTK_VERSION}（Alt+T）· 可拖动，双击复位` },
       '工具箱'
     );
     fab.addEventListener('click', () => {
@@ -22650,7 +27820,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     // 多个延时点覆盖；只在顶层挂一次定时器，但每次组件重启都刷新函数引用
     // （iframe 重载后旧闭包里的 els 已失效，要指向新实例的清理函数）。
     HWIN.__TGTK_AUTOFILL_FN__ = clearFavAddAutofill;
-    const guardFn = () => { const f = HWIN.__TGTK_AUTOFILL_FN__; if (typeof f === 'function') f(); };
+    const guardFn = () => {
+      try { if (HDOC.hidden) return; } catch (e) {}
+      const f = HWIN.__TGTK_AUTOFILL_FN__;
+      if (typeof f === 'function') f();
+    };
     if (!HWIN.__TGTK_AUTOFILL_GUARD__) {
       HWIN.__TGTK_AUTOFILL_GUARD__ = true;
       // 0.6 秒一次太密（这是全场频率最高的定时器，而它只在收藏「手动添加」弹窗里
@@ -22680,8 +27854,20 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       writeUI({ open: true, tab: S.tab });
     }
     window.addEventListener('pagehide', releaseHost, { once: true });
-    // 开了自动同步就在启动时拉一次云端数据
+    // 开了自动同步就在启动时拉一次云端数据；切回页面 / 窗口获焦时也补拉（跨站：组件在 bgm 推送，油猴版在 tinygrail 自动收）
     if (S.syncAuto && cloudConfigured()) cloudPull(false).catch(() => {});
+    let lastAutoPullAt = 0;
+    const autoPullNow = () => {
+      try {
+        if (!S.syncAuto || !cloudConfigured()) return;
+        if (document.visibilityState === 'hidden') return;
+        const t = Date.now();
+        if (t - lastAutoPullAt < 15000) return;
+        lastAutoPullAt = t;
+        cloudPull(false).catch(() => {});
+      } catch (e) {}
+    };
+    try { window.addEventListener('focus', autoPullNow); document.addEventListener('visibilitychange', autoPullNow); } catch (e) {}
     // 组件环境里：置顶名单 / 每行个数也跟着账号走（没有 chiiApp 就自动跳过）
     setTimeout(() => { cldPull().catch(() => {}); }, 1200);
   }
@@ -22707,7 +27893,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const testing = location.protocol === 'file:' || /(?:^|[?&])tgtk-test=1/.test(location.search);
     if (testing) {
       HWIN.__TGTK_T__ = {
-        ver: '2.3.96', TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
+        ver: TGTK_VERSION, TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
         gcBind, gcClear, gcApplyAll, gcCoverCount, tgCropOpen, tgCropClose,
         cropState: () => (TGT.crop && TGT.crop.st) || null,
         // 旧版圣殿卡的星之力胶囊：离线测「找 .buff → 换数字 / 换色 / 还原」
@@ -22753,8 +27939,75 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         locateOldRoot, locateOldKick, locateRunOld, locateHasAny, locateMarkAll, pinDecorTick,
         locateGrids, locateGridAny, locateCardAny, locateHasAny,
         pinPageCids: (pg) => (pinPages[pg] && pinPages[pg].items ? pinPages[pg].items.map((x) => String(x.CharacterId)) : null),
-        pinAllReset: () => { pinAll.at = 0; pinAll.items = null; pinAll.busy = null; pinAll.failAt = 0; pinAll.user = ''; },
-        pinLists: () => ({ pins: pinList(), bots: botList(), on: !!TUI.on }),
+        pinAllReset: () => { pinAll.at = 0; pinAll.items = null; pinAll.busy = null; pinAll.failAt = 0; pinAll.user = ''; try { localStorage.removeItem(PIN_ALL_LS); } catch (e) {} },
+        pinLists: () => ({ pins: pinList(), bots: botList(), on: !!TUI.on, botOn: TUI.botOn !== false }),
+        // v2.4.1：ST（退市观察期）判定 / 等级文案 / 排序权重 / 持股筛选结果
+        stOf, lvText, lvRankOf, levelInfo,
+        holdRows: () => holdRows().map((x) => String(x.CharacterId)),
+        // v2.4.2：分页 / 建塔筛选 / 筛塔排序 / 星光范围筛选
+        pagerBar,
+        lvRange,
+        lvRangeText,
+        templeRows: (pool) => templeRows(pool || undefined).map((t) => String(t.CharacterId)),
+        sdCandidates: () => sdCandidates().map((x) => String(x.CharacterId)),
+        loadHoldTemples,
+        holdTplReady: () => !!holdTplMap,
+        sdQueue: () => sdQueue(),
+        // v2.4.4：星光数量留空 = 不限（拍一张状态快照，测试不用去摸内部 let）
+        sdState: () => ({ amount: S.sdAmount, running: !!sdRunning, hold: sdHold.length }),
+        // v2.4.5：收藏详情缓存（刷新页面后先拿它画）+ 幻想乡 / 英灵殿查询
+        favRowsState: () => favRows.map((r) => ({ id: String(r.id), level: r.level, mine: r.mine, valhalla: r.valhalla })),
+        favRowsClear: () => { favRows = []; favRowsAt = 0; try { localStorage.removeItem(LS_FAVROWS); } catch (e) {} },
+        favRowsSave,
+        // v2.9.22：收藏详情的「我的塔」改成 characterIds 批量，离线测「批量 + 过滤失效回退」
+        favTempleMap,
+        favRowsRestore,
+        refreshFavs,
+        renderFavs,
+        fmode: () => S.fmode,
+        // v2.5.0：买卖页（批量改价）+ 功能栏翻页
+        bidPriceOf,
+        askPriceOf,
+        tradeKindText,
+        loadTrades,
+        tradeState: () => ({
+          kind: tradeKind(),
+          rows: tradeRows.length,
+          ids: tradeRows.map((x) => x.id),
+          keys: tradeRows.map(tradeKey),
+          sel: Object.keys(tradeSel).length,
+          selKeys: Object.keys(tradeSel),
+          plan: tradePlan.length,
+          planPrices: tradePlan.map((p) => ({ id: p.id, cid: p.cid, from: p.price, to: p.newPrice, amt: p.newAmount, changed: p.changed })),
+          // 盘口：切买入 ↔ 卖出后买一 / 卖一还在不在（真机上「买一价消失」就是这么测的）
+          depth: tradeRows.map((x) => ({ id: x.id, cid: x.cid, bid1: x.bid1 || 0, ask1: x.ask1 || 0 })),
+          depthCached: Object.keys(tradeDepthCache).filter((k) => tradeDepthCache[k] && tradeDepthCache[k].bid1).length,
+          prev: !!S.tradePrev,
+          prevKind: tradePrevKind,
+          cancelMode: tradeCancel,
+          bulk: !!S.tradeBulk,
+          armedRun: tradeRunArmed,
+          cached: Object.keys(tradeRowsCache),
+          tab: S.tradeTab,
+          order: orderRows.map((r) => ({ cid: r.cid, name: r.name, price: r.price, amount: r.amount })),
+          orderArmed,
+          orderBusy,
+          busy: tradeBusy,
+          running: tradeRunning,
+          err: tradeErr,
+        }),
+        tradeSetMode: (m) => { S.tradeMode = m === 'ask' ? 'ask' : 'bid'; },
+        tabCount: () => tabCountMem,
+        tradeBuildPlan: () => { tradePlan = buildTradePlan() || []; return tradePlan.length; },
+        tradeRun: runTradePlan,
+        sdEstimate,
+        renderFuel,
+        renderHoldings,
+        renderTemples,
+        // v2.4.2：持仓接口的 ZeroCount 恒为 0，ST 档位靠 fillHoldZero 按 ID 反查
+        fillHoldZero,
+        zeroOf,
+        holdZero: () => Object.assign({}, holdZero),
         // v2.3.93：健壮性那几处（持仓完整性 / 响应头 / 道具重试 / ICO 锁 / 星光目标顺序）
         fetchAllHoldings, refreshSdTarget, postMagic, pinCleanHeaders, icoWithLock,
         sdTargetInfo: () => sdTargetInfo,
@@ -22784,16 +28037,43 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         magicSetTimes: (mode, n) => {
           S.mTimesBy = Object.assign({}, S.mTimesBy, { [mode]: Math.max(1, Math.floor(num(n) || 1)) });
         },
-        magicSetChars: (from, to) => { S.mFrom = from || ''; S.mTo = to || ''; },
+        magicFromBy: () => Object.assign({}, S.mFromBy || {}),
+        magicSetChars: (from, to) => {
+          // 炮塔按当前道具存（三种各配各的），目标仍然共用
+          setMagicFrom(S.magic || 'chaos', from || '');
+          S.mTo = to || '';
+        },
         // v2.3.94：旧版竞拍默认价（不再填 50.3042572283150 这种原始浮点）
         gxOpenBid,
         gxData,
+        // v2.9.21：站点把刮刮乐换成「圣殿对战」，离线测完整链路
+        duelAutoRun,
+        duelLobby,
+        duelRowId,
+        duelRowAmount,
         gxCacheSet: (cid, o) => { GX.cache[cid] = o; },
         gxBidPop: () => document.getElementById('tgtk-gxpop'),
+        tgToolsNow: () => tgTempleTools(),
         gxHidePop,
       };
     }
-  } catch (e) {}
+  } catch (e) {
+    /* 启动阶段的异常以前被这个 catch 静默吞掉，页面上只表现为「悬浮球没出现」，
+       根本不知道哪一行炸了。现在直接把错误和栈贴到页面左下角，方便一眼定位。 */
+    try {
+      console.error('[小圣杯工具箱] 启动失败', e);
+      const box = document.createElement('div');
+      box.id = 'tgtk-booterr';
+      box.style.cssText =
+        'position:fixed;left:8px;bottom:130px;z-index:2147483009;max-width:460px;padding:8px 10px;' +
+        'border-radius:8px;background:#7d1226;color:#fff;font:12px/1.5 Consolas,monospace;' +
+        'white-space:pre-wrap;word-break:break-all;box-shadow:0 8px 24px rgba(0,0,0,.5)';
+      box.textContent =
+        '小圣杯工具箱启动失败：' + (e && (e.message || e)) + '\n' +
+        String((e && e.stack) || '').split('\n').slice(0, 5).join('\n');
+      document.body.appendChild(box);
+    } catch (_) {}
+  }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
