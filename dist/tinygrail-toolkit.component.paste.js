@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.53
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.56
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -20,7 +20,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.53';
+  const TGTK_VERSION = '2.9.56';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -182,6 +182,7 @@
     logKind: 'all', // 股数明细再按类型筛（竞拍 / 道具 / 混沌魔方 …）
     logTop: 20,
     ledgerView: 'fund',
+    refineCap: 0, // 一键精炼花费上限（cc，0 = 不限；达到上限前停止，随常用设置同步）
     starMode: 'range',
     starFilter: 'all', // all / lt1w / 1w5w / 5w10w / gt10w
     starSort: 'desc',
@@ -21363,7 +21364,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   const RFA = { cid: '', pop: null, off: null, mo: null, moRoot: null, style: null,
     running: false, stop: false, confirming: false, target: 0, targetStr: '',
     spent: 0, hammers: 0, status: '', last: '', done: false,
-    log: [], summary: null, startLv: 0, startPrev: null };
+    log: [], summary: null, startLv: 0, startPrev: null,
+    cap: 0, capStr: '' };
   const RF_MODES = ['普通', '稳固', '极限'];
   const RF_RESULTS = ['奇迹', '成功', '停滞', '受损', '崩坏'];
   function rfRefineRoot() {
@@ -21469,13 +21471,17 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         '.tgtk-rfbtn:hover{color:#b93e75 !important;border-bottom-color:rgba(212,86,142,.45) !important}' +
         '.tgtk-rfpop{position:fixed;z-index:2147483000;width:430px;max-width:calc(100vw - 24px);max-height:76vh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:12px 14px 12px;border-radius:12px;background:#fff;color:#332b31;border:1px solid #f0b6cf;box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left}' +
         'html[data-theme="dark"] .tgtk-rfpop{background:#20242e;color:#e6e8ee;border-color:#4a5162}' +
-        '.tgtk-rfhd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}' +
+        '.tgtk-rfhd{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;margin-bottom:6px}' +
         '.tgtk-rfhd b{font-size:13px}' +
         '.tgtk-rfrow{display:flex;align-items:center;gap:6px;margin-bottom:6px}' +
-        '.tgtk-rfcur{flex:none;font-size:12px;font-weight:600;color:#4a3d45;white-space:nowrap}html[data-theme="dark"] .tgtk-rfcur{color:#e6e8ee}' +
+        '.tgtk-rfcur{flex:none;font-size:12px;font-weight:600;color:#d4568e;white-space:nowrap}html[data-theme="dark"] .tgtk-rfcur{color:#ffb3cf}' +
         '.tgtk-rfrowlab{flex:none;white-space:nowrap}' +
-        '.tgtk-rfin{flex:none;width:92px;min-width:0;box-sizing:border-box;height:26px;padding:0 4px;text-align:center;border:1px solid #d9cbd4;border-radius:5px;background:#f8f3f6;color:#332b31;font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}' +
-        'html[data-theme="dark"] .tgtk-rfin{background:#2a2f3b;color:#e6e8ee;border-color:#4a5162}' +
+        '.tgtk-rfin,.tgtk-rfcap{flex:none;min-width:0;box-sizing:border-box;height:26px;padding:0 4px;text-align:center;border:1px solid #d9cbd4;border-radius:5px;background:#f8f3f6;color:#332b31;font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}' +
+        '.tgtk-rfin{width:62px}.tgtk-rfcap{width:82px}' +
+        '.tgtk-rfcapwrap{position:relative;flex:none;display:flex}' +
+        '.tgtk-rfcapw{position:absolute;left:0;width:100%;bottom:calc(100% + 1px);text-align:center;font-size:10px;line-height:1;font-weight:600;color:#d4568e;white-space:nowrap;overflow:hidden;pointer-events:none;letter-spacing:-.1px}html[data-theme="dark"] .tgtk-rfcapw{color:#ffb3cf}' +
+        '.tgtk-rfin::-webkit-inner-spin-button,.tgtk-rfin::-webkit-outer-spin-button,.tgtk-rfcap::-webkit-inner-spin-button,.tgtk-rfcap::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}' +
+        'html[data-theme="dark"] .tgtk-rfin,html[data-theme="dark"] .tgtk-rfcap{background:#2a2f3b;color:#e6e8ee;border-color:#4a5162}' +
         '.tgtk-rfrule{margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#faf4f7;color:#7a6670;font-size:11px;line-height:1.6}' +
         'html[data-theme="dark"] .tgtk-rfrule{background:#262b36;color:#a9b2c2}' +
         '.tgtk-rfstat{margin:0 0 6px;padding:5px 8px;border-radius:6px;background:#eef6ff;color:#2b5d8a;font-size:11px;line-height:1.5;word-break:break-word}' +
@@ -21535,7 +21541,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     dlg.appendChild(pop);
     RFA.pop = pop;
     RFA.confirming = false;
-    if (!RFA.running) { RFA.status = ''; RFA.done = false; }
+    if (!RFA.running) { RFA.status = ''; RFA.done = false; RFA.capStr = Number(S.refineCap) > 0 ? String(S.refineCap) : ''; }
     try {
       const doc = f.doc;
       const off = (e) => {
@@ -21576,7 +21582,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     let cur = '';
     try { const g = f && f.root.querySelector('.rf-grade'); cur = g ? String(g.textContent || '').trim() : ''; } catch (e) {}
     pop.textContent = '';
-    pop.appendChild(h('div', { class: 'tgtk-rfhd' }, h('b', null, '一键精炼')));
+    pop.appendChild(h('div', { class: 'tgtk-rfhd' },
+      h('b', null, '一键精炼'),
+      h('span', { class: 'tgtk-rfcur', title: RFA.cid ? '角色 #' + RFA.cid : '' }, '当前 ' + (cur || '?'))));
     const inp = h('input', { class: 'tgtk-rfin', type: 'number', min: '1', max: '40', step: '1', placeholder: '目标等级' });
     inp.value = RFA.targetStr || '';
     inp.disabled = !!RFA.running;
@@ -21590,9 +21598,29 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         expTxt = e > 0 ? '期望 ≈ ' + Math.round(e).toLocaleString('en-US') + ' cc' : '已达目标';
       } else if (!RFA.panel) expTxt = '期望读取中…';
     } catch (e) {}
+    const rfCapW = (v) => {
+      try {
+        const raw = String(v == null ? '' : v).trim();
+        if (!raw) return '';
+        const num1 = Number(raw);
+        if (!isFinite(num1) || num1 <= 0) return '';
+        let txt;
+        try { txt = (num1 / 10000).toFixed(4).replace(/\.?0+$/, ''); }
+        catch (e) { txt = String(num1 / 10000); }
+        return txt + 'w';
+      } catch (e) { return ''; }
+    };
+    const capW = h('span', { class: 'tgtk-rfcapw' }, rfCapW(RFA.capStr));
+    const capInp = h('input', { class: 'tgtk-rfcap', type: 'number', min: '0', step: '1', placeholder: '不限',
+      title: '花费上限（cc）：本次一键精炼累计花费达到上限前自动停止；留空或 0 = 不限' });
+    capInp.value = RFA.capStr || '';
+    capInp.disabled = !!RFA.running;
+    capInp.addEventListener('input', () => { RFA.capStr = capInp.value; capW.textContent = rfCapW(capInp.value); });
+    const capWrap = h('span', { class: 'tgtk-rfcapwrap' }, capW, capInp);
+    capInp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; RFA.capStr = capInp.value; rfAskStart(); } });
     pop.appendChild(h('div', { class: 'tgtk-rfrow' },
-      h('span', { class: 'tgtk-rfcur', title: RFA.cid ? '角色 #' + RFA.cid : '' }, '当前 ' + (cur || '?')),
       h('span', { class: 'tgtk-rfrowlab' }, '目标等级 +'), inp,
+      h('span', { class: 'tgtk-rfrowlab' }, '花费上限'), capWrap,
       h('span', { class: 'tgtk-rfexp', title: '从当前状态按上面策略精炼到目标等级的数学期望花费（含崩坏归零重来），不是保底' }, expTxt)));
     const rule = h('div', { class: 'tgtk-rfrule' });
     rule.appendChild(h('div', null, '策略（期望花费最小）：上次「受损」→ 极限；否则 +0~+2 → 极限，+3~+9 → 普通，+10 及以上 → 稳固。余额/资产不足自动停。'));
@@ -21602,7 +21630,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     if (RFA.hammers && RFA.running) {
       pop.appendChild(h('div', { class: 'tgtk-rfstat' },
-        '已锤 ' + RFA.hammers + ' 次 · 本次累计 ' + Math.round(RFA.spent).toLocaleString('en-US') + ' cc' + (RFA.last ? ' · 最近：' + RFA.last : '')));
+        '已锤 ' + RFA.hammers + ' 次 · 本次累计 ' + Math.round(RFA.spent).toLocaleString('en-US') + ' cc' +
+          (RFA.cap > 0 ? ' / 上限 ' + Math.round(RFA.cap).toLocaleString('en-US') + ' cc' : '') +
+          (RFA.last ? ' · 最近：' + RFA.last : '')));
     }
     if (RFA.log && RFA.log.length) {
       const lg = h('div', { class: 'tgtk-rflog' });
@@ -21628,6 +21658,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (sm.exp != null) {
         box.appendChild(h('div', { class: 'sub' },
           '期望 ≈ ' + Math.round(sm.exp).toLocaleString('en-US') + ' cc · 实际 / 期望 = ' + (sm.exp > 0 ? Math.round(sm.cost / sm.exp * 100) + '%' : '—')));
+      }
+      if (sm.cap > 0) {
+        box.appendChild(h('div', { class: 'sub' }, '花费上限 ' + Math.round(sm.cap).toLocaleString('en-US') + ' cc'));
       }
       pop.appendChild(box);
     }
@@ -21655,8 +21688,17 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (RFA.running) return;
     const v = parseInt(String(RFA.targetStr || '').trim(), 10);
     if (!(v >= 1 && v <= 40)) { RFA.status = '请先填目标等级（1–40）'; RFA.done = false; rfRenderPop(); return; }
+    const capRaw = String(RFA.capStr == null ? '' : RFA.capStr).trim();
+    const capV = capRaw === '' ? 0 : Math.floor(Number(capRaw));
+    if (capRaw !== '' && (!Number.isFinite(capV) || capV < 0)) { RFA.status = '花费上限请填 ≥0 的数字（留空 = 不限）'; RFA.done = false; rfRenderPop(); return; }
     if (!rfCid()) { RFA.status = '还认不出当前角色（等面板刷新出报价，或关掉重开精炼面板再试）'; rfRenderPop(); return; }
-    RFA.target = v; RFA.confirming = true; RFA.status = '二次确认：目标 +' + v + '，将按上面策略自动连锤；崩坏会归零（含继承等级），中途可点「停止」。'; RFA.done = false; RFA.stop = false;
+    RFA.cap = capV > 0 ? capV : 0;
+    try { if (Number(S.refineCap) !== RFA.cap) { S.refineCap = RFA.cap; persist(); } } catch (e) {}
+    RFA.target = v; RFA.confirming = true;
+    RFA.status = '二次确认：目标 +' + v +
+      (RFA.cap > 0 ? '，花费上限 ' + RFA.cap.toLocaleString('en-US') + ' cc（达到前自动停）' : '，未设花费上限') +
+      '，将按上面策略自动连锤；崩坏会归零（含继承等级），中途可点「停止」。';
+    RFA.done = false; RFA.stop = false;
     rfRenderPop();
   }
   async function rfRun() {
@@ -21664,7 +21706,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const cid = rfCid(), target = RFA.target;
     RFA.running = true; RFA.stop = false; RFA.spent = 0; RFA.hammers = 0; RFA.last = ''; RFA.done = false;
     RFA.log = []; RFA.summary = null; RFA.startLv = 0; RFA.startPrev = null;
-    RFA.status = '读取精炼面板…'; rfRenderPop();
+    const cap = Math.max(0, num(RFA.cap));
+    RFA.cap = cap;
+    RFA.status = '读取精炼面板…' + (cap > 0 ? '（花费上限 ' + cap.toLocaleString('en-US') + ' cc）' : ''); rfRenderPop();
     try {
       let panel = await api('magic/refine/v2/' + cid, { timeout: 25000 });
       try { RFA.startLv = num(panel.Refine); RFA.startPrev = (panel.Previous === undefined ? null : panel.Previous); } catch (e) {}
@@ -21685,6 +21729,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (!opt) { RFA.status = '没读到「' + RF_MODES[mode] + '」的报价，已停止'; break; }
         const c = num(opt.Cost);
         if (!c) { RFA.status = '「' + RF_MODES[mode] + '」费用为 0（超出费用上限？），已停止'; break; }
+        if (cap > 0 && RFA.spent + c > cap) {
+          RFA.status = (RFA.hammers === 0
+            ? '已停止：花费上限 ' + Math.round(cap).toLocaleString('en-US') + ' cc，首锤需 ' + Math.round(c).toLocaleString('en-US') + ' cc，未开始'
+            : '已达花费上限：已花 ' + Math.round(RFA.spent).toLocaleString('en-US') + ' / 上限 ' + Math.round(cap).toLocaleString('en-US') + ' cc（下一锤需 ' + Math.round(c).toLocaleString('en-US') + ' cc），停在 +' + lv);
+          break;
+        }
         if (num(panel.Balance) < c) { RFA.status = '余额不足（需 ' + Math.round(c).toLocaleString('en-US') + ' cc），已停止'; break; }
         RFA.status = '正在精炼：+' + lv + ' → 用「' + RF_MODES[mode] + '」拼一次（' + Math.round(c).toLocaleString('en-US') + ' cc）…';
         rfRenderPop();
@@ -21720,7 +21770,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         const end = RFA.log[RFA.log.length - 1].to;
         let exp = null;
         try { exp = rfExpect(RFA.startLv, RFA.startPrev, target); } catch (e) {}
-        RFA.summary = { n: RFA.log.length, cost: RFA.spent, cnt, end, start: RFA.startLv, target, reached: end >= target, exp };
+        RFA.summary = { n: RFA.log.length, cost: RFA.spent, cnt, end, start: RFA.startLv, target, reached: end >= target, exp, cap };
       }
       rfRenderPop();
     }
