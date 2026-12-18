@@ -2,34 +2,39 @@
 
 Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。一个浮窗里完成选塔、查仓、收藏、道具、ICO、账本和个人页圣殿排序。
 
-- 当前版本：**2.9.56**
+- 当前版本：**2.9.61**
 - 主文件：[`tinygrail-toolkit.component.js`](./tinygrail-toolkit.component.js)（单文件，无外部依赖）
-- 油猴版：[`dist/tinygrail-toolkit.user.js`](./dist/tinygrail-toolkit.user.js)（小圣杯独立站 tinygrail.com 专用，同一份代码 + 油猴元数据）
+- 油猴版：[`dist/tinygrail-toolkit.user.js`](./dist/tinygrail-toolkit.user.js)（小圣杯独立站 tinygrail.com 专用；随组件版同步，去掉仅 Bangumi 宿主 / 旧版页面才用到的部分）
 - 开源协议：MIT
 
 ## 安装
 
 1. 打开 Bangumi 的「超合金组件」页面，新建 / 编辑组件；
-2. 添加新版本，版本号填 `2.9.56`（每次升级 +0.0.1，不能重复）；
+2. 添加新版本，版本号填 `2.9.61`（每次升级 +0.0.1，不能重复）；
 3. 把 `tinygrail-toolkit.component.js` 的全部内容粘进「脚本」框，创建；
    > 嫌长的话可以改用 [`dist/tinygrail-toolkit.component.paste.js`](./dist/tinygrail-toolkit.component.paste.js)：
-   > 同一份代码，只是去掉了注释和空行（22,803 行 → 19,909 行），粘贴、审核都轻一些。
+   > 同一份代码，只是去掉了注释和空行（28,271 行 → 23,386 行），粘贴、审核都轻一些。
 4. 启用组件，刷新小圣杯页面，右下角出现「工具箱」浮窗（快捷键 `Alt+T`）。
 
 > 兼容旧版 / 新版小圣杯及 iframe 嵌入页面。停用组件会清掉云设置里的那份数据，重要配置建议另存一份同步码，或用「跨设备同步」的 URL / 私密 Gist 自动同步（组件版与油猴版通用）。
 
 ### 油猴版（小圣杯独立站）
 
-小圣杯已有自己的网页 `https://tinygrail.com/`，该站不能用 Bangumi 超合金组件，所以同一份代码另提供油猴脚本：
+小圣杯已有自己的网页 `https://tinygrail.com/`，该站不能用 Bangumi 超合金组件，所以另提供一份油猴脚本（功能随组件版同步，去掉了只在 Bangumi 页面有用的部分：组件云设置、把悬浮球收进 bgm 工具条、旧版页面增强等）：
 
 1. 安装 Tampermonkey / Violentmonkey；
 2. 安装 `dist/tinygrail-toolkit.user.js`：打开油猴面板「添加新脚本」粘贴全文，或打开 raw 地址直接安装；
    - 固定安装/自动更新地址：`https://raw.githubusercontent.com/kana-kwi/tinygrail-toolkit/main/dist/tinygrail-toolkit.user.js`
    - Greasy Fork 上架后可搜索「小圣杯工具箱（油猴版）」，并在 Greasy Fork 后台把 Sync URL 填成上面的 raw 地址即可随仓库更新自动同步；
-3. 只匹配 `https://tinygrail.com/*`，右下角「工具箱」/ `Alt+T`，功能与组件版一致。
+3. 只匹配 `https://tinygrail.com/*`，右下角「工具箱」/ `Alt+T`；筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步等与组件版一致，角色名仍可跳 bgm.tv。
 
-## 近期更新（2.3.96 → 2.9.56）
+## 近期更新（2.3.96 → 2.9.61）
 
+- **修复换塔图后个人圣殿卡仍显示旧图**（2.9.61）：置顶用的全量队列缓存里塔对象是旧快照，改写 `chara/user/temple` 分页响应时把旧 Cover 带进了个人圣殿卡；现在同一角色优先用本次响应里的新数据，换图成功后再清空全量队列缓存重拉
+- **修复圣殿/塔图弹窗里提示气泡看不到**（2.9.60，油猴版）：站点弹窗改为原生 `<dialog>`（浏览器顶层），toast 改挂进当前打开的弹窗里
+- **本地封面贴图（GIF 选帧 / 只更换封面）自动失效**（2.9.60）：记下贴图当时站点封面的文件名，站点换图后旧贴图自动作废；工具箱换图成功也会清掉该塔的本地贴图
+- **油猴版独立站精简**（2.9.59）：删去仅 Bangumi 宿主 / 旧版页面才用得到的代码（组件云设置、工具条收纳悬浮球、旧版页面增强等），体积减小约 11%，并修复多账户容器下悬浮球被站点加载页清掉的问题（2.9.58）
+- **组件第三方服务声明**（2.9.57）：脚本头与简介补充第三方 API / 脚本说明，便于组件审核
 - **圣殿置顶 / 置底**：按名单顺序排在第一页最前、置底放最后；支持拖拽调序、临时定位、每行 4/5/6 个；置顶队列本地缓存，刷新后首开也能按序渲染并挂图钉
 - **圣殿一键精炼**：精炼面板「记录」右侧入口，填目标等级（1–40）与可选 cc 花费上限（框上方按 w 显示），按期望最优策略自动连锤；逐锤记录结果/等级变化/花费，结束总结，达到目标或花费上限/余额不足自动停（需二次确认）
 - **跨设备同步**：收藏夹与收藏角色、置顶/置底名单、常用设置打包；支持同步码（可含云配置）、自定义 GET/PUT 接口、GitHub 私密 Gist；改动自动上传，启动/切回页面自动下载合并；组件版 ↔ 油猴版通用
@@ -72,7 +77,7 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 
 - `tinygrail-toolkit.component.js` —— 组件本体（直接使用，带完整说明注释）
 - `dist/tinygrail-toolkit.component.paste.js` —— 精简版（去注释 / 空行，代码完全相同），适合提交组件审核时粘贴
-- `dist/tinygrail-toolkit.user.js` —— 油猴版（纯粘贴精简版 + 油猴元数据头；Greasy Fork 同步源 / 独立站安装用）
+- `dist/tinygrail-toolkit.user.js` —— 油猴版（独立站专用，由组件版精简掉 Bangumi 专属代码而来；Greasy Fork 同步源 / 独立站安装用）
 - `scripts/make-paste.js` —— 由主文件生成精简版的脚本（`node scripts/make-paste.js`）
 - `docs/intro-and-post.md` —— 组件简介 + 小组介绍帖（BBCode，可直接粘贴）
 - `LICENSE` —— MIT

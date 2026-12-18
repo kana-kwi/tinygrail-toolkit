@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.9.56
-// @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 一键精炼 / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
+// @version      2.9.61
+// @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
 // @supportURL   https://github.com/kana-kwi/tinygrail-toolkit/issues
@@ -15,23 +15,14 @@
 
 (function () {
   'use strict';
-  const HOST = (() => {
-    try {
-      const t = window.top;
-      if (t && t !== window && t.document && t.document.body) {
-        return { doc: t.document, win: t, outer: true };
-      }
-    } catch (e) {}
-    return { doc: document, win: window, outer: false };
-  })();
-  const HDOC = HOST.doc;
-  const HWIN = HOST.win;
-  const DOCS = HDOC === document ? [HDOC] : [HDOC, document];
-  const WINS = HWIN === window ? [HWIN] : [HWIN, window];
+  const HDOC = document;
+  const HWIN = window;
+  const DOCS = [HDOC];
+  const WINS = [HWIN];
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.56';
+  const TGTK_VERSION = '2.9.61';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -172,15 +163,11 @@
     gxAuction: true, // 角色页显示拍卖底价 / 数量 / 我的出价
     gxTempleCount: true, // 角色页显示各级圣殿数量
     gxStarPill: true, // 旧版圣殿卡右下角显示星之力（代替收益率）
-    gxMyTemple: true, // 角色页高亮自己的圣殿
-    gxPinMyTemple: true, // 自己的圣殿置顶
     gxTempleSize: 'm', // 圣殿尺寸 s / m / l
     gxBidAmount: 1, // 竞拍默认数量
     gxBidWarn: false, // 竞拍数量低于已拍数量时二次确认
     gxHideBonus: true, // 股息高于低保时隐藏超展开首页签到
-    gxHideGrail: false, // 个人主页隐藏小圣杯
     gxTopWeek: true, // 萌王榜显示综合得分
-    gxDedupe: true, // 隐藏旧版角色页里被重复注入的多余交易框
     seamlessLink: true, // 无缝 link 图（关掉恢复小圣杯原版斜切样式）
     templeCols: 4, // 新版个人圣殿页：一行显示几个圣殿（4 / 5 / 6）
     templePins: [],
@@ -199,7 +186,6 @@
     starSort: 'desc',
     panelPos: null,
     fabPos: null,
-    fabHidden: false,
     panelOpen: false, // 面板是否打开：iframe 重载后据此自动恢复
     syncMode: 'code', // code = 仅同步码 / url = 自定义 GET·PUT 接口 / gist = GitHub 私密 Gist
     syncUrl: '',
@@ -406,6 +392,8 @@
   const metaTried = new Set(); // 已尝试拉过 meta 的角色ID，避免反复请求
   let snaps = []; // 每日资产快照 [{d:'YYYY-MM-DD', cc, mv}]
   let els = null;
+  let fabEl = null; // 悬浮球元素引用：被站点清空 body 清掉后要能补回
+  let styleEl = null; // 样式表引用：同样可补回
   try {
     const arr = JSON.parse(localStorage.getItem(LS_SNAP) || '[]');
     if (Array.isArray(arr)) {
@@ -548,7 +536,7 @@
   }
   const SYNC_SKIP_KEYS = {
     syncMode: 1, syncUrl: 1, syncToken: 1, syncGist: 1, syncAuto: 1, syncLast: 1, setAt: 1,
-    panelPos: 1, fabPos: 1, fabHidden: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
+    panelPos: 1, fabPos: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
     templePins: 1, templePinOn: 1, templeCols: 1,
   };
   function syncSettingsData() {
@@ -1139,30 +1127,12 @@
     });
     await Promise.all(workers);
   }
-  function frameOffset(win) {
-    if (!HOST.outer) return { x: 0, y: 0 };
-    let x = 0;
-    let y = 0;
-    let w = win || window;
-    try {
-      let guard = 0;
-      while (w && w !== HWIN && w.frameElement && guard++ < 6) {
-        const r = w.frameElement.getBoundingClientRect();
-        x += r.left;
-        y += r.top;
-        w = w.parent;
-      }
-    } catch (e) {}
-    return { x, y };
-  }
   function absRect(el) {
     if (!el) return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
     const r = el.getBoundingClientRect();
-    const w = (el.ownerDocument && el.ownerDocument.defaultView) || HWIN;
-    const o = HOST.outer && w !== HWIN ? frameOffset(w) : { x: 0, y: 0 };
     return {
-      left: r.left + o.x, right: r.right + o.x,
-      top: r.top + o.y, bottom: r.bottom + o.y,
+      left: r.left, right: r.right,
+      top: r.top, bottom: r.bottom,
       width: r.width, height: r.height,
     };
   }
@@ -1208,15 +1178,7 @@
     let st = 0;
     let sw = 0;
     let sh = 0;
-    const evtXY = (e) => {
-      const w =
-        e.view ||
-        (e.currentTarget && e.currentTarget.defaultView) ||
-        (e.target && e.target.ownerDocument && e.target.ownerDocument.defaultView) ||
-        HWIN;
-      const o = HOST.outer && w !== HWIN ? frameOffset(w) : { x: 0, y: 0 };
-      return { x: e.clientX + o.x, y: e.clientY + o.y };
-    };
+    const evtXY = (e) => ({ x: e.clientX, y: e.clientY });
     const listen = () => {
       DOCS.forEach((d) => {
         d.addEventListener('pointermove', onMove);
@@ -2089,7 +2051,6 @@
       if (starBadge && starBadge.contains(e.target)) return;
       hideStarPop();
     }
-    if (histPop && !histPop.contains(e.target) && !(histBtn && histBtn.contains(e.target))) hideHistPop();
     if (!favPop) return;
     if (favPop.contains(e.target)) return;
     if (favPopBtn && favPopBtn.contains(e.target)) return;
@@ -2155,33 +2116,7 @@
     }
   }
   function allDocs() {
-    const out = [];
-    const push = (d) => { if (d && !out.includes(d)) out.push(d); };
-    push(HDOC);
-    push(document);
-    const scan = (w, depth) => {
-      if (!w || depth > 4) return;
-      let fs;
-      try { fs = w.frames; } catch (e) { return; }
-      for (let i = 0; i < fs.length; i++) {
-        try {
-          const f = fs[i];
-          push(f.document);
-          scan(f, depth + 1);
-        } catch (e) {}
-      }
-      try {
-        const ifr = w.document && w.document.querySelectorAll ? w.document.querySelectorAll('iframe') : [];
-        for (let i = 0; i < ifr.length; i++) {
-          const fd = ifr[i].contentDocument;
-          if (!fd) continue;
-          push(fd);
-          try { scan(fd.defaultView, depth + 1); } catch (e) {}
-        }
-      } catch (e) {}
-    };
-    try { scan(HWIN, 0); scan(window, 0); } catch (e) {}
-    return out;
+    return [HDOC];
   }
   function tgCharaFromTitle(t, strict) {
     const s = String(t || '').slice(0, 500);
@@ -2262,16 +2197,6 @@
         const v = node.getAttribute('data-character-id');
         if (/^\d+$/.test(v || '')) return v;
       }
-      try {
-        const gbs = d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox');
-        for (const gb of gbs) {
-          const cm = String(gb.className || '').match(/(?:^|\s)chara(\d+)(?:\s|$)/);
-          if (cm) return cm[1];
-          const nm = gb.querySelector('.title .info .name,.info .name,.title .name,.name');
-          const mm = nm && String(nm.textContent || '').slice(0, 160).match(/#\s*(\d{2,7})/);
-          if (mm) return mm[1];
-        }
-      } catch (e) {}
       let href = '';
       try { href = (d.defaultView && d.defaultView.location && d.defaultView.location.href) || ''; } catch (e) {}
       let m = String(href).match(/\/(?:character|chara)\/(\d+)/i) || String(href).match(/#\/(?:character|chara)\/(\d+)/i);
@@ -2282,13 +2207,6 @@
       if (!onCharaPage) {
         try { onCharaPage = !!d.querySelector('#tg-star-level-icons,#tg-trade-box-header-badges'); } catch (e) {}
       }
-      if (!onCharaPage) {
-        try {
-          for (const gb of d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')) {
-            if (/(?:^|\s)chara(\d+)(?:\s|$)/.test(String(gb.className || ''))) { onCharaPage = true; break; }
-          }
-        } catch (e) {}
-      }
       if (!onCharaPage) continue;
       let link = null;
       try { link = d.querySelector('a[href*="/character/"]'); } catch (e) {}
@@ -2297,7 +2215,7 @@
         if (m) return m[1];
       }
       try {
-        const box = d.querySelector('[id*="character-box"],[id*="trade-box"],[id*="chara-"],#grailBox,[id^="grailBox"],.grailBox');
+        const box = d.querySelector('[id*="character-box"],[id*="trade-box"],[id*="chara-"]');
         if (box) {
           const mm = String(box.textContent || '').slice(0, 160).match(/#\s*(\d{2,7})/);
           if (mm) return mm[1];
@@ -2810,108 +2728,6 @@
     } catch (e) {}
     return best || 24;
   }
-  function locateOldRoot() {
-    for (const d of allDocs()) {
-      let box = null;
-      try { box = d.querySelector('#grail .temple_list'); } catch (e) {}
-      if (!box) continue;
-      let tab = null;
-      try { tab = d.querySelector('#templeTab'); } catch (e) {}
-      if (!tab) continue;          // 没有这套 tab 就不是旧版个人页
-      return { doc: d, box: box, tab: tab };
-    }
-    return null;
-  }
-  function locateOldKick(page) {
-    const o = locateOldRoot();
-    if (!o) return false;
-    const d = o.doc;
-    const want = String(page || 1);
-    let btn = null;
-    try { btn = d.querySelector('#pager1 .p[data-page="' + want + '"]'); } catch (e) {}
-    let w = null;
-    let name = '';
-    try {
-      w = d.defaultView || window;
-      const g = d.querySelector('#grail');
-      name = g ? String(g.getAttribute('data-name') || '') : '';
-    } catch (e) {}
-    const canFn = !!(name && w && typeof w.loadUserTemples === 'function');
-    if (!btn && !canFn) return false;
-    try {
-      const cached = o.box.querySelectorAll('.grail_list');
-      for (let i = 0; i < cached.length; i++) cached[i].remove();
-    } catch (e) {}
-    try {
-      if (btn) { btn.click(); return true; }
-      w.loadUserTemples(Number(want) || 1, name);
-      return true;
-    } catch (e) {}
-    return false;
-  }
-  async function locateRunOld(id, nm) {
-    const o = locateOldRoot();
-    if (!o) return false;
-    try { if (o.box.style.display === 'none') o.tab.click(); } catch (e) {}
-    if (!pinAllGet()) {
-      setTempleStatus('正在读你的圣殿列表…');
-      try { await pinAllLoad(); } catch (e) {}
-    }
-    try { pinLocateSet(id); } catch (e) {}
-    locateRefreshBtns();
-    const t0 = Date.now();
-    setTempleStatus('正在把它排到第 1 页…');
-    locateWatchOnce(o.box, 6000);      // 换页那一刻就把粉色补回去，别等 tick
-    if (!locateOldKick(1)) {
-      const c0 = locateCardAny(id);
-      if (c0) {
-        try {
-          const el0 = locateNameOf(c0);
-          if (el0) el0.classList.add('tgtk-locate-name');
-          c0.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        } catch (e) {}
-        setTempleStatus('已标记 ' + nm + '：切一次分页就排到最前');
-        try { pinToast('已标记：切一次分页就排到最前'); } catch (e) {}
-        return true;
-      }
-      setTempleStatus('分页器还没渲染好：稍等一下再点定位，或手动切一次分页');
-      return false;
-    }
-    let rec = null;
-    for (let i = 0; i < 14; i++) {
-      await sleep(300);
-      const one = pinPages[1];
-      if (one && one.at >= t0 && one.items && one.items.length) { rec = one; break; }
-    }
-    let idx = -1;
-    if (rec && rec.items) {
-      for (let i = 0; i < rec.items.length; i++) {
-        const it = rec.items[i];
-        if (it && String(it.CharacterId) === id) { idx = i; break; }
-      }
-    }
-    let card = null;
-    for (let r = 0; r < 16; r++) {
-      locateMarkAll(o.doc);            // 上一批定位的那几座也一起补，别让它们先黑一下
-      card = locateCardAny(id);
-      if (card) break;
-      await sleep(r < 8 ? 120 : 250);
-    }
-    if (!card) {
-      setTempleStatus('没排上：这一轮没拿回你的列表（站点可能用了缓存），刷新一次页面再点定位');
-      try { pinToast('没排上：刷新一次页面再点定位'); } catch (e) {}
-      return false;
-    }
-    try {
-      const el = locateNameOf(card);
-      if (el && !el.classList.contains('tgtk-locate-name')) el.classList.add('tgtk-locate-name');
-      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    } catch (e) {}
-    const pos = idx >= 0 ? `第 ${idx + 1} 个` : '已高亮';
-    setTempleStatus(`已定位：${nm} 排在第 1 页${pos}（角色名已标粉）`);
-    try { pinToast('已定位：' + nm + ' 排在第 1 页' + pos); } catch (e) {}
-    return true;
-  }
   function locatePagerOf(grid) {
     try {
       let box = grid && grid.parentElement;
@@ -3041,38 +2857,10 @@
       try { templeLiveKick(first); } catch (e) {}
     }, 220);
   }
-  function templeLiveOld() {
-    for (const d of allDocs()) {   // 个人页可能整个在 iframe 里
-      let box = null;
-      try { box = d.querySelector('#grail .temple_list') || d.querySelector('.temple_list'); } catch (e) {}
-      if (!box) continue;
-      let page = '1';
-      try {
-        const cur = d.querySelector('#pager1 .p.p_cur');
-        const n = cur ? String(cur.getAttribute('data-page') || '') : '';
-        if (/^\d+$/.test(n)) page = n;
-      } catch (e) {}
-      let btn = null;
-      try { btn = d.querySelector('#pager1 .p[data-page="' + page + '"]'); } catch (e) {}
-      if (!btn) continue;
-      try {
-        const cached = box.querySelectorAll('.grail_list');
-        for (let i = 0; i < cached.length; i++) cached[i].remove();
-        btn.click();           // 这一页没缓存了，站点会重新请求（正好过我们改写的钩子）
-        return true;
-      } catch (e) {}
-    }
-    return false;
-  }
   function templeLiveKick(toFirst) {
     let grid = null;
     try { grid = locateGridAny(); } catch (e) {}
-    if (!grid) {
-      const old = () => { try { templeLiveOld(); } catch (e) {} };
-      if (pinAllGet()) { old(); return; }
-      pinAllLoad().then((all) => { if (all) old(); }, () => {});
-      return;
-    }
+    if (!grid) return;
     const page = locateCurrentPage() || 1;
     const box = locateScrollBox(grid);
     const top = box ? box.scrollTop : 0;
@@ -3094,7 +2882,6 @@
     } catch (e) {}
   }
   async function locateRun(id, nm) {
-    if (locateOldRoot()) return await locateRunOld(id, nm);
     if (!locateGridAny()) {
       setTempleStatus('正在切到「N座圣殿」…');
       await locateEnsureTempleTab();
@@ -9125,12 +8912,6 @@
     const syncBox = h('details', { class: 'tgtk-syncbox' });
     syncBox.appendChild(h('summary', null, '跨设备同步（同步码 / 云同步）'));
     syncBox.appendChild(syncStat);
-    cldStatEl = h(
-      'div',
-      { class: 'tgtk-stat' },
-      cldStatMsg || (cldApi() ? '云设置：连接中…' : '云设置：当前环境不可用（不在 Bangumi 组件里，改动只存本机）')
-    );
-    syncBox.appendChild(cldStatEl);
     syncBox.appendChild(line('方式', syncModeSel));
     syncBox.appendChild(syncUrlRow);
     syncBox.appendChild(syncTokenRow);
@@ -9142,8 +8923,7 @@
     syncBox.appendChild(favImportBox);
     syncBox.appendChild(h('div', { class: 'tgtk-note' },
       '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
-      '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。' +
-      '在 Bangumi 组件里，置顶名单与每行个数还会额外自动存进组件云设置（仅组件环境可用，停用组件会一并删除）。'));
+      '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。'));
     const favView = h(
       'div',
       { class: 'tgtk-view tgtk-favtools', 'data-view': 'fav' },
@@ -12001,7 +11781,6 @@
       }
       if (e.altKey && (e.key === 't' || e.key === 'T')) {
         e.preventDefault();
-        if (S.fabHidden) toggleFab(false);
         togglePanel();
       } else if (e.key === 'Escape' && !panel.hidden) {
         togglePanel(false);
@@ -12117,9 +11896,6 @@
 #tgtk-starbox{
   position:relative;display:inline-block;flex:none;box-sizing:border-box;
   width:19px;height:19px;min-width:19px;margin:0 0 0 6px;vertical-align:middle;line-height:0}
-#tgtk-starbox.tgtk-has-hist{width:0;min-width:0;margin:0;left:0;overflow:visible}
-#tgtk-starbox.tgtk-has-hist>#tgtk-star.tgtk-star-inline{left:-4px}
-#tgtk-starbox.tgtk-has-hist>#tgtk-hist.tgtk-hist-inline{left:19px}
 #tgtk-star.tgtk-star-inline{
   display:inline-flex;align-items:center;justify-content:center;
   box-sizing:border-box;width:19px;height:19px;min-width:19px;padding:0;margin:0;
@@ -12132,17 +11908,6 @@
 #tgtk-star[data-theme="dark"].tgtk-star-inline{border-color:#3b4150;color:#727b8d}
 #tgtk-star[data-theme="dark"].tgtk-star-inline:hover{color:#e46fa1;border-color:#e46fa1;background:rgba(228,111,161,.12)}
 #tgtk-star[data-theme="dark"].tgtk-star-inline.tgtk-star-on{color:#f5b73d;border-color:#a97c22;background:#3a2c14}
-#tgtk-hist.tgtk-hist-inline{
-  display:inline-flex;align-items:center;justify-content:center;
-  box-sizing:border-box;width:19px;height:19px;min-width:19px;padding:0;margin:0;
-  vertical-align:middle;border:1px solid #d9cbd4;border-radius:5px;background:transparent;
-  color:#9b8d97;font-family:inherit;font-size:12px;font-weight:700;line-height:1;cursor:pointer;
-  text-decoration:none;box-shadow:none;outline:none;
-  transition:color .15s,border-color .15s,background .15s}
-#tgtk-starbox>#tgtk-hist.tgtk-hist-inline{position:absolute;left:23px;top:0}
-#tgtk-hist.tgtk-hist-inline:hover{color:#3f7cc9;border-color:#3f7cc9;background:rgba(63,124,201,.08)}
-#tgtk-hist[data-theme="dark"].tgtk-hist-inline{border-color:#3b4150;color:#727b8d}
-#tgtk-hist[data-theme="dark"].tgtk-hist-inline:hover{color:#6fa8e6;border-color:#6fa8e6;background:rgba(111,168,230,.12)}
 `;
   let starBadge = null;
   let starBox = null; // 星标 + 「$」的 19×19 定位容器
@@ -12153,8 +11918,6 @@
   let starTimer = null;
   let starFavCache = { at: 0, el: null }; // 新版「收藏」按钮的查找缓存
   let starListenersBound = false;
-  let histBtn = null;
-  let histPop = null;
   function isHoverCardNode(el) {
     let p = el;
     for (let i = 0; p && p.nodeType === 1 && i < 10; i++, p = p.parentElement) {
@@ -12176,9 +11939,6 @@
         for (let i = 0; i < icons.length; i++) {
           if (!isHoverCardNode(icons[i]) && tgNodeVisible(icons[i])) return true;
         }
-        for (const gb of d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')) {
-          if (/(?:^|\s)chara(\d+)(?:\s|$)/.test(String(gb.className || ''))) return true;
-        }
         const href = (d.defaultView && d.defaultView.location && d.defaultView.location.href) || '';
         if (/\/(?:character|chara)\/\d+/i.test(href) || /#\/(?:character|chara)\/\d+/i.test(href)) return true;
       } catch (e) {}
@@ -12191,10 +11951,6 @@
     const re = /ICO\s*进行中|已筹集|下一等级还需/;
     for (const d of allDocs()) {
       try {
-        for (const gb of d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')) {
-          if (!/(?:^|\s)chara(\d+)(?:\s|$)/.test(String(gb.className || ''))) continue;
-          return re.test(String(gb.textContent || '').slice(0, 4000)) ? 'ico' : 'trade';
-        }
         for (const box of d.querySelectorAll('#tg-trade-box,[id^="tg-trade-box"],[class*="tradeBox"]')) {
           const t = String(box.textContent || '').slice(0, 4000);
           if (/ICO\s*进行中|已筹集|下一等级还需/.test(t)) return 'ico';
@@ -12235,7 +11991,6 @@
       '[id*="star-count"]',
     ];
     const starText = /^[⭐★☆🌟✦✧\s\uFE0F\u200D]{1,14}$/;
-    const starLoose = /[⭐★☆🌟✦✧]/;
     const hasStar = /[⭐★☆🌟✦✧]/;
     for (const d of allDocs()) {
       const favb = gxNewFavBtn(d);
@@ -12266,89 +12021,6 @@
         const r = el.getBoundingClientRect();
         if (!r.width || !r.height) continue;
         return { doc: d, parent: el.parentElement, after: el, append: false };
-      }
-      let box = null;
-      try {
-        for (const gb of d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')) {
-          if (gb.hasAttribute && gb.hasAttribute('data-tgtk-dup')) continue; // 被去重隐藏的副本
-          if (/(?:^|\s)chara(\d+)(?:\s|$)/.test(String(gb.className || ''))) { box = gb; break; }
-        }
-      } catch (e) {}
-      if (box && box.isConnected) {
-        try {
-          let kline = null;
-          for (const el of box.querySelectorAll('a,.text_button,span,em,b,i,button,div')) {
-            if (el.id === 'tgtk-star' || !el.parentElement) continue;
-            const t = String(el.textContent || '').trim();
-            if (!/^\[?\s*K\s*线(?:图)?\s*\]?$/.test(t)) continue;
-            const r = el.getBoundingClientRect();
-            if (!r.width || !r.height) continue;
-            if (!kline || el.contains(kline)) kline = el;
-          }
-          if (kline) {
-            return { doc: d, parent: kline.parentElement, after: kline, append: false, legacy: true, kline: true };
-          }
-        } catch (e) {}
-        try {
-          let best = null, bestLen = Infinity;
-          for (const el of box.querySelectorAll('div,span,small,em,b,i,font')) {
-            const t = String(el.textContent || '').trim();
-            if (!/上市等级/.test(t) || t.length > 120 || el.id === 'tgtk-star') continue;
-            if (t.length < bestLen) { best = el; bestLen = t.length; }
-          }
-          if (best && best.parentElement) {
-            const r = best.getBoundingClientRect();
-            if (r.width && r.height) {
-              const isRow = bestLen > 20 || best.children.length >= 2;
-              if (isRow) {
-                return { doc: d, parent: best, after: best.lastElementChild || best, append: true, legacy: true };
-              }
-              return { doc: d, parent: best.parentElement, after: best, append: false, legacy: true };
-            }
-          }
-        } catch (e) {}
-        try {
-          const cand = box.querySelectorAll('span,div,i,b,em,img');
-          for (let i = 0; i < cand.length; i++) {
-            const el = cand[i];
-            if (el.id === 'tgtk-star' || !el.parentElement) continue;
-            const r = el.getBoundingClientRect();
-            if (!r.width || !r.height || r.width > 200) continue;
-            const t = String(el.textContent || '').trim();
-            const isTxt = (starText.test(t) || (t.length <= 12 && starLoose.test(t))) && hasStar.test(t);
-            const isImg = el.tagName === 'IMG' &&
-              /star|level|rank/i.test((el.getAttribute('src') || '') + ' ' + (el.getAttribute('class') || ''));
-            if (isTxt || isImg) return { doc: d, parent: el.parentElement, after: el, append: false, legacy: true };
-          }
-        } catch (e) {}
-        try {
-          const texts = box.querySelectorAll('.title .info .text,.info .text,.title .text');
-          for (let i = 0; i < texts.length; i++) {
-            const el = texts[i];
-            if (el.children.length > 12 || !el.parentElement) continue;
-            if (!el.querySelector('.tag,.badge,[class*="badge"],[class*="star"]')) continue;
-            const r = el.getBoundingClientRect();
-            if (!r.width || !r.height) continue;
-            return { doc: d, parent: el, after: el.lastElementChild || el, append: true, legacy: true };
-          }
-        } catch (e) {}
-        try {
-          const btns = box.querySelectorAll('.text_button');
-          if (btns.length >= 2) {
-            const row = btns[0].parentElement;
-            const r = row && row.getBoundingClientRect();
-            if (row && r.width && r.height) {
-              return { doc: d, parent: row, after: row.lastElementChild || row, append: true, legacy: true };
-            }
-          }
-        } catch (e) {}
-        try {
-          const info = box.querySelector('.title .info,.title') || box;
-          const r = info.getBoundingClientRect();
-          if (r.width && r.height) {
-            return { doc: d, parent: info, after: info.lastElementChild || info, append: true, legacy: true };
-          }
-        } catch (e) {}
       }
       try {
         const cand = d.querySelectorAll('div,span');
@@ -12428,139 +12100,6 @@
       st.textContent = STAR_CSS;
       (doc.head || doc.documentElement).appendChild(st);
     } catch (e) {}
-  }
-  const HIST_SPAN_DAYS = 120;
-  function histFrom(daysAgo) {
-    const d = new Date();
-    d.setDate(d.getDate() - daysAgo);
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:00:00+08:00`;
-  }
-  function hideHistPop() {
-    if (histPop) {
-      histPop.remove();
-      histPop = null;
-    }
-  }
-  function positionHistPop(pop, anchor) {
-    const r = absRect(anchor || histBtn);
-    const vw = HWIN.innerWidth || 1280;
-    const vh = HWIN.innerHeight || 800;
-    const w = pop.offsetWidth || 430;
-    const h = pop.offsetHeight || 360;
-    const left = Math.min(Math.max(6, r.left), Math.max(6, vw - w - 6));
-    let top = r.bottom + 6;
-    if (top + h > vh - 6) top = r.top - h - 6;
-    pop.style.left = Math.round(left) + 'px';
-    pop.style.top = Math.round(Math.max(6, top)) + 'px';
-  }
-  function openHistPop(anchor, cid) {
-    hideHistPop();
-    hideStarPop();
-    hideFavPop();
-    if (!cid) return;
-    const pop = h('div', { class: 'tgtk-histpop tgtk-gxcenter', 'data-theme': S.theme === 'light' ? 'light' : 'dark' });
-    histPop = pop;
-    const close = h('button', { class: 'tgtk-favclose', type: 'button', title: '关闭' }, '×');
-    close.addEventListener('click', hideHistPop);
-    const title = h('span', null, nameCache[cid] ? `「${nameCache[cid]}」历史交易` : `#${cid} 历史交易`);
-    const head = h('div', { class: 'tgtk-favhead' }, title, close);
-    const sum = h('div', { class: 'tgtk-histsum' }, '读取中…');
-    const list = h('div', { class: 'tgtk-histlist' });
-    const more = h('button', { class: 'tgtk-btn', type: 'button' }, '加载更早');
-    const stat = h('span', { class: 'tgtk-histstat' }, '');
-    const foot = h('div', { class: 'tgtk-histfoot' }, stat, more);
-    pop.appendChild(head);
-    pop.appendChild(sum);
-    pop.appendChild(list);
-    pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
-    if (!nameCache[cid]) {
-      api(`chara/${cid}`)
-        .then((c) => {
-          if (!c || !c.Name) return;
-          nameCache[cid] = c.Name;
-          if (histPop === pop) title.textContent = `「${c.Name}」历史交易`;
-        })
-        .catch(() => {});
-    }
-    let span = HIST_SPAN_DAYS;
-    const rows = [];
-    const seen = new Set();
-    const draw = () => {
-      list.textContent = '';
-      list.appendChild(
-        h(
-          'div',
-          { class: 'tgtk-histrow tgtk-histhd' },
-          h('i', null, '时间'),
-          h('i', null, '均价'),
-          h('i', null, '数量'),
-          h('i', null, '金额')
-        )
-      );
-      if (!rows.length) {
-        list.appendChild(h('div', { class: 'tgtk-histempty' }, '这段时间里没有成交记录'));
-        return;
-      }
-      rows.forEach((r) => {
-        const amt = num(r.Amount);
-        const money = num(r.Price);
-        list.appendChild(
-          h(
-            'div',
-            {
-              class: 'tgtk-histrow',
-              title: `开 ₵${fmt(r.Begin, 2)} → 收 ₵${fmt(r.End, 2)}｜最低 ₵${fmt(r.Low, 2)}｜最高 ₵${fmt(r.High, 2)}`,
-            },
-            h('i', null, String(r.Time || '').replace('T', ' ').slice(5, 16)),
-            h('i', null, '₵' + fmt(amt > 0 ? money / amt : 0, 2)),
-            h('i', null, fmt(amt)),
-            h('i', null, '₵' + fmt(money, 2))
-          )
-        );
-      });
-    };
-    const load = async (step) => {
-      more.disabled = true;
-      sum.textContent = '读取中…';
-      if (step) span += step;
-      const before = rows.length;
-      try {
-        const value = await api(`chara/charts/${cid}/${encodeURIComponent(histFrom(span))}`);
-        const items = Array.isArray(value) ? value : (value && value.Items) || [];
-        items.forEach((r) => {
-          if (!r || seen.has(r.Id)) return;
-          seen.add(r.Id);
-          rows.push(r);
-        });
-        rows.sort((a, b) => String(b.Time || '').localeCompare(String(a.Time || '')));
-        const totalAmt = rows.reduce((s, r) => s + num(r.Amount), 0);
-        const totalMoney = rows.reduce((s, r) => s + num(r.Price), 0);
-        sum.textContent = rows.length
-          ? `近 ${span} 天 · ${rows.length} 条 · 成交 ${fmt(totalAmt)} 股 · 金额 ₵${fmt(totalMoney, 2)}`
-          : `近 ${span} 天 · 暂无成交`;
-        const oldest = rows.length
-          ? String(rows[rows.length - 1].Time || '').replace('T', ' ').slice(0, 10)
-          : '';
-        stat.textContent = oldest ? `最早 ${oldest}` : '';
-        draw();
-        if (rows.length === before) {
-          more.disabled = true;
-          more.textContent = '已到最早';
-        } else {
-          more.disabled = false;
-          more.textContent = '加载更早';
-        }
-      } catch (e) {
-        sum.textContent = '读取失败：' + (e && e.message ? e.message : String(e));
-        if (!rows.length) draw();
-        more.disabled = false;
-        more.textContent = '重试';
-      }
-    };
-    more.addEventListener('click', () => load(HIST_SPAN_DAYS));
-    load(0);
   }
   function hideStarPop() {
     if (starPop) starPop.remove();
@@ -12680,9 +12219,7 @@
         starAnchorAfter = null;
         if (starBox && starBox.isConnected) starBox.remove();
         if (starBadge && starBadge.isConnected) starBadge.remove();
-        if (histBtn && histBtn.isConnected) histBtn.remove();
         hideStarPop();
-        hideHistPop();
         return;
       }
       const id = currentCharacterId();
@@ -12690,9 +12227,7 @@
         starAnchorAfter = null;
         if (starBox && starBox.isConnected) starBox.remove();
         if (starBadge && starBadge.isConnected) starBadge.remove();
-        if (histBtn && histBtn.isConnected) histBtn.remove();
         hideStarPop();
-        hideHistPop();
         return;
       }
       const anchor = findStarAnchor();
@@ -12702,9 +12237,7 @@
         starAnchorAfter = null;
         if (starBox && starBox.isConnected) starBox.remove();
         if (starBadge && starBadge.isConnected) starBadge.remove();
-        if (histBtn && histBtn.isConnected) histBtn.remove();
         hideStarPop();
-        hideHistPop();
         return;
       }
       if (!starBadge) {
@@ -12743,26 +12276,8 @@
         } catch (e) {}
       }
       starBadge.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
-      starBox.classList.toggle('tgtk-has-hist', !!anchor.legacy);
-      if (anchor.legacy) {
-        if (!histBtn) {
-          histBtn = h('button', { id: 'tgtk-hist', class: 'tgtk-hist tgtk-hist-inline', type: 'button' }, '$');
-          histBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openHistPop(histBtn, currentCharacterId());
-          });
-        }
-        if (histBtn.parentElement !== starBox) starBox.appendChild(histBtn);
-        histBtn.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
-        histBtn.title = `查看「${charaName(id)}」的历史交易`;
-      } else if (histBtn && histBtn.isConnected) {
-        histBtn.remove();
-        hideHistPop();
-      }
       if (id !== starCharId) {
         hideStarPop();
-        hideHistPop();
         starCharId = id;
       }
       if (els && id && id !== lastFavPickId) {
@@ -12817,50 +12332,6 @@
     }
   }
   const GRAILX_CSS = `
-.tgtk-starlog{--tg-bg:#fff;--tg-sunken2:#f4eff3;--tg-surface:#f4eef2;
-  --tg-line:rgba(96,64,84,.28);--tg-line-soft:rgba(96,64,84,.12);
-  --tg-fg:#332b31;--tg-fg2:#4a4046;--tg-mute:#9b8d97}
-html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-surface:#262b36;
-  --tg-line:#3b4150;--tg-line-soft:rgba(255,255,255,.07);
-  --tg-fg:#e6e8ee;--tg-fg2:#cfd4df;--tg-mute:#727b8d}
-#starForces .logs > .star_log{display:none !important}
-.tgtk-starlog{display:flex;flex-direction:column;font:12px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-.tgtk-slog-list{display:flex;flex-direction:column}
-.tgtk-slog-row{display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--tg-line-soft)}
-.tgtk-slog-row:last-child{border-bottom:0}
-.tgtk-slog-av{flex:none;width:32px;height:32px;border-radius:4px;overflow:hidden;
-  background-color:var(--tg-sunken2);
-  background-image:url("//lain.bgm.tv/pic/user/l/icon.jpg");
-  background-size:cover;background-position:top center;background-repeat:no-repeat}
-.tgtk-slog-av img{display:block;width:100%;height:100%;
-  object-fit:cover;object-position:top center;border:0}
-.tgtk-slog-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.tgtk-slog-l1,.tgtk-slog-l2{display:flex;align-items:center;gap:6px;min-width:0}
-.tgtk-slog-l2{justify-content:space-between}
-.tgtk-slog-name{color:var(--tg-fg);font-weight:600;text-decoration:none;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tgtk-slog-badge{flex:none;display:inline-flex;align-items:center;gap:5px;
-  font-size:10px;font-weight:600;line-height:1.6;padding:0 6px;border-radius:5px;
-  background:#757575;color:#fff;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.22)}
-.tgtk-slog-badge.ranked{background:linear-gradient(45deg,#673ab7,#9c27b0)}
-.tgtk-slog-bsep{width:1px;height:10px;background:rgba(255,255,255,.45)}
-.tgtk-slog-up{color:#ffa7cc;font-size:10px;flex:none}
-.tgtk-slog-down{color:#a7e3ff;font-size:10px;flex:none}
-.tgtk-slog-act{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;
-  color:#d4568e;white-space:nowrap}
-.tgtk-slog-user{flex:0 1 auto;min-width:0;max-width:120px;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.tgtk-slog-amt{flex:none;white-space:nowrap}
-.tgtk-slog-act.bad{color:#4a90e2}
-.tgtk-slog-star{color:#e8b93a;flex:none}
-.tgtk-slog-time{flex:none;color:var(--tg-mute);font-size:10px}
-.tgtk-slog-pager{display:flex;align-items:center;justify-content:center;gap:8px;
-  padding:8px 0 4px;font-size:11px;color:var(--tg-mute);
-  position:sticky;bottom:0;z-index:1;background:var(--tg-bg)}
-.tgtk-slog-pager button{font:inherit;padding:2px 8px;border:1px solid var(--tg-line);
-  border-radius:5px;background:var(--tg-surface);color:var(--tg-fg2);cursor:pointer}
-.tgtk-slog-pager button:disabled{opacity:.4;cursor:default}
-.tgtk-slog-empty{padding:14px 4px;text-align:center;color:var(--tg-mute);font-size:11px}
 .tgtk-gxsize-inline{
   box-sizing:border-box;display:inline-block;vertical-align:middle;flex:none;
   min-width:56px;font-family:inherit;font-size:12px;line-height:1.4;
@@ -12871,8 +12342,6 @@ html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-
 .tgtk-gxsize-inline:hover{border-color:var(--tg-accent);color:var(--tg-accent-fg)}
 .tgtk-gxsize-inline option{background:var(--tg-surface);color:var(--tg-fg)}
 .tgtk-gxsize-inline.tgtk-gxsize-new{align-self:center;height:26px;margin:0 8px 0 auto;padding:0 6px}
-.tgtk-gxsize-inline.tgtk-gxsize-old{height:20px;font-size:11px;line-height:1.2;
-  padding:0 2px;margin:0 0 0 6px;border-radius:4px}
 .tgtk-gx-auction{display:inline-flex;align-items:center;gap:8px;margin:0 7px 0 3px;
   font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums;vertical-align:middle;white-space:nowrap;
   position:relative;top:2px}
@@ -12882,55 +12351,21 @@ html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-
 .tgtk-gx-nauc{top:0;margin:0 2px 0 6px;font-size:12px;font-family:inherit;font-weight:600;
   line-height:1.5;min-height:22px;letter-spacing:0}
 .tgtk-gx-nauc .tgtk-gx-wait{color:var(--tg-mute);font-size:11px;font-weight:400}
-.tgtk-gx-temples{color:#a99ba6}
 .tgtk-gx-temples-n{color:inherit;font:inherit;white-space:nowrap}
-.tgtk-gxkv{display:flex;flex-direction:column;gap:5px;padding:2px 2px 6px;font-size:12px}
-.tgtk-gxkvrow{display:flex;align-items:baseline;justify-content:space-between;gap:18px;color:var(--tg-dim)}
-.tgtk-gxkvrow b{color:var(--tg-fg);font-weight:600;font-variant-numeric:tabular-nums}
-.tgtk-gxkvnote{padding-top:2px;color:var(--tg-mute);font-size:11px}
-#lastTemples .item.tgtk-my-temple .name a{color:#d4568e;font-weight:600}
-#grailBox #lastTemples{text-align:center}
-#lastTemples .item{text-align:left}
-#grailBox.tgtk-gx-sz-s #lastTemples{display:flex !important;flex-wrap:wrap !important;gap:6px !important;
-  zoom:1;margin-left:0;margin-right:0;justify-content:flex-start}
-#grailBox.tgtk-gx-sz-s #lastTemples .item{flex:0 0 calc((100% - 36px) / 7) !important;
-  width:calc((100% - 36px) / 7) !important;margin:0 !important;float:none !important;box-sizing:border-box}
-#grailBox.tgtk-gx-sz-s #lastTemples .item img{max-width:100% !important;height:auto !important}
-#grailBox.tgtk-gx-sz-s #lastTemples .item > *{max-width:100% !important;box-sizing:border-box}
-#grailBox.tgtk-gx-sz-l #lastTemples{zoom:1.15}
 [data-tgtk-templesz="s"]:not([data-tgtk-tcols]){display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;
   justify-items:center;gap:6px !important;margin-left:0;margin-right:0;zoom:1}
 [data-tgtk-templesz="l"]{zoom:1.15;justify-content:center}
-#grail .tgtk-foldbtn{float:right;margin-right:4px;line-height:1.7}
-#grail .tgtk-foldbtn a{color:#d4568e;cursor:pointer;text-decoration:none}
-#grail .tgtk-foldbtn a:hover{text-decoration:underline}
-.tgtk-grail-hidden{display:none !important}
-#topWeek .assets .item,.tgtk-gx-card{position:relative;overflow:hidden}
+.tgtk-gx-card{position:relative;overflow:hidden}
 .tgtk-gx-ov{position:absolute;left:0;right:0;top:0;bottom:0;z-index:2;display:flex;flex-direction:column;
   justify-content:flex-end;padding:7px 8px 6px;box-sizing:border-box;pointer-events:none;opacity:0;
   background:linear-gradient(180deg,rgba(18,14,20,0) 0%,rgba(18,14,20,.55) 38%,rgba(18,14,20,.9) 100%);
   color:#fff;font-size:12px;line-height:1.7;transition:opacity .13s}
-#topWeek .assets .item:hover .tgtk-gx-ov,.tgtk-gx-card:hover .tgtk-gx-ov{opacity:1}
+.tgtk-gx-card:hover .tgtk-gx-ov{opacity:1}
 .tgtk-gx-ov dl{display:grid;grid-template-columns:auto 1fr;gap:0 8px;margin:0}
 .tgtk-gx-ov dt{margin:0;color:#fff;font-weight:400;white-space:nowrap}
 .tgtk-gx-ov dd{margin:0;text-align:right;color:#fff;font-variant-numeric:tabular-nums}
 .tgtk-gx-ov .tgtk-gx-ovscore{display:flex;justify-content:space-between;align-items:baseline;margin-top:4px;
   padding-top:4px;border-top:1px solid rgba(255,255,255,.22);color:#ffd76a;font-size:13px;font-weight:600}
-.tgtk-auctionpop .tgtk-histrow{grid-template-columns:74px 1fr 76px 58px 46px}
-.tgtk-gxquick{display:flex;align-items:center;gap:12px;padding:2px 2px 5px;font-size:12px}
-.tgtk-gxquick button{padding:0;border:0;background:transparent;color:#3f7cc9;font:inherit;cursor:pointer}
-.tgtk-gxquick button:hover{text-decoration:underline}
-.tgtk-gxquick .tgtk-gxnums{margin-left:auto;display:inline-flex;gap:8px;font-variant-numeric:tabular-nums}
-.tgtk-gxquick .tgtk-gx-users{color:#4a90e2}
-.tgtk-gxquick .tgtk-gx-mine{color:#e0699b}
-.tgtk-gxfield{display:flex;align-items:center;gap:8px;padding:3px 2px;font-size:12px;color:var(--tg-dim)}
-.tgtk-gxfield input{width:104px}
-.tgtk-gxfield .tgtk-gxsum{margin-left:auto;color:var(--tg-mute);font-size:11px;font-variant-numeric:tabular-nums}
-.tgtk-gxmsg{padding:4px 2px 0;font-size:11px;line-height:1.5;color:var(--tg-mute);word-break:break-all}
-.tgtk-gxmsg.tgtk-gxok{color:#3f9d63}
-.tgtk-gxmsg.tgtk-gxbad{color:#cf5a5a}
-#tgtk-gxpop .tgtk-gxcancel{background:#e0699b;border-color:#e0699b;color:#fff}
-#tgtk-gxpop .tgtk-gxcancel:hover{background:#d4568e;border-color:#d4568e;color:#fff}
 .tgtk-ttoolbar{display:inline-flex;align-items:center;gap:5px;margin-left:6px;
   vertical-align:middle;flex-wrap:wrap;font:12px/1.4 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
 .tgtk-tbtn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
@@ -12945,9 +12380,6 @@ html[data-theme="dark"] .tgtk-starlog{--tg-bg:#20242e;--tg-sunken2:#1b1f27;--tg-
   border-width:1px !important;border-style:solid !important;font-size:11px !important;line-height:1 !important}
 .tgtk-tbtn.tgtk-ticon{width:22px !important;min-width:22px !important;height:22px !important;padding:2px !important}
 .tgtk-tbtn.tgtk-ticon svg{width:15px !important;height:15px !important}
-.tgtk-ttoolbar.tgtk-oldmini .tgtk-tbtn{margin:0 2px}
-.tgtk-ttoolbar.tgtk-oldmini{display:inline-flex;align-items:center;gap:2px;margin:0 2px;vertical-align:middle}
-.tgtk-brk{display:block;flex:0 0 100%;width:100%;height:0;margin:0;padding:0;border:0}
 html[data-theme="dark"] .tgtk-tbtn{background:rgba(38,43,54,.92);color:#ffb3cf;border-color:rgba(255,179,207,.5)}
 html[data-theme="dark"] .tgtk-tbtn:hover{background:#d4568e;color:#fff}
 .tgtk-ttoolbar.tgtk-inact{display:contents;margin:0;gap:0}
@@ -13006,8 +12438,6 @@ html[data-theme="dark"] .tgtk-crop-tab{color:#ffb3cf;border-color:rgba(255,179,2
 .tgtk-crop-chk{display:flex;align-items:center;gap:6px;margin:5px 0 2px;font-size:12px;line-height:1.4}
 .tgtk-crop-chk input{margin:0;flex:none}
 .tgtk-crop-chk img{width:16px;height:21px;border-radius:3px;object-fit:cover;flex:none}
-#TB_window.temple .progress{overflow:hidden}
-#TB_window.temple .progress .value{max-width:100% !important}
 .tgtk-crop{position:fixed;left:0;right:0;top:0;bottom:0;z-index:2147483647;
   display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);
   font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#332b31}
@@ -13082,7 +12512,6 @@ html[data-theme="dark"] .tgtk-crop-hint{color:#727b8d}
   font:600 13px/1.4 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
 .tgtk-ttoast.on{opacity:1;transform:translateX(-50%) translateY(0)}
-#grail .link_list .grail_list{justify-content:center !important}
 #tg-modal div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
 [id^="tg-trade-box"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col),
 [id^="tg-character"] div.grid.w-full.gap-4:has(> :first-child.min-w-0.flex-col){
@@ -13096,57 +12525,7 @@ html.tgtk-gx-size-s [id^="tg-character"] div.grid.w-full.gap-4:has(> :first-chil
 html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([data-tgtk-tcols]){
   display:grid !important;grid-template-columns:repeat(6,minmax(0,1fr)) !important;
   justify-items:center;gap:6px !important;margin-left:0;margin-right:0;zoom:1}
-#grailBox .tgtk-iconext{display:inline-flex;align-items:center;justify-content:center;
-  box-sizing:border-box;width:auto !important;min-width:0 !important;height:20px !important;
-  margin:0 0 0 8px !important;padding:0 9px !important;
-  border:1px solid rgba(212,86,142,.55) !important;border-radius:999px !important;
-  background:#fff !important;color:#d4568e !important;letter-spacing:0;cursor:pointer;
-  vertical-align:middle;white-space:nowrap;
-  font:600 11px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif !important}
-#grailBox .tgtk-iconext:hover{background:#d4568e !important;border-color:#d4568e !important;color:#fff !important}
-html[data-theme="dark"] #grailBox .tgtk-iconext{background:#2a2f3b !important;color:#ffb3cf !important;
-  border-color:rgba(255,179,207,.5) !important}
 [data-tgtk-shares]{cursor:help}
-dialog.tgtk-div{position:fixed;inset:0;margin:auto;padding:18px 22px 16px;border:0;border-radius:16px;
-  width:min(400px,92vw);max-width:92vw;box-sizing:border-box;background:#fff;color:#332b31;
-  box-shadow:0 18px 50px rgba(0,0,0,.28);z-index:2147483647;overflow:visible;outline:none;
-  font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-dialog.tgtk-div:focus,dialog.tgtk-div:focus-visible{outline:none}
-dialog.tgtk-div::backdrop{background:rgba(20,16,22,.45)}
-.tgtk-div-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.tgtk-div-hd b{font-size:15px;font-weight:700;color:#332b31}
-.tgtk-div-x{flex:none;border:0;background:transparent;color:#9b8d97;font-size:20px;line-height:1;
-  cursor:pointer;padding:0 2px;font-family:inherit}
-.tgtk-div-x:hover{color:#332b31}
-.tgtk-div-x:focus{outline:none}
-.tgtk-div-x:focus-visible{outline:2px solid #e0699b;outline-offset:2px;border-radius:5px}
-.tgtk-div-top{display:flex;align-items:center;justify-content:center;gap:28px;padding:14px 0 4px}
-.tgtk-div-donut{position:relative;width:126px;height:126px;border-radius:50%;flex:none;
-  background:conic-gradient(#ff9dc4 0deg var(--tgtk-deg,0deg),#45b8e8 var(--tgtk-deg,0deg) 360deg)}
-.tgtk-div-donut::after{content:"";position:absolute;left:28px;top:28px;right:28px;bottom:28px;
-  border-radius:50%;background:#fff}
-.tgtk-div-legend{display:flex;flex-direction:column;gap:9px;font-size:12px;color:#4a4046}
-.tgtk-div-legend span{display:flex;align-items:center;gap:7px;white-space:nowrap}
-.tgtk-div-legend i{width:12px;height:12px;border-radius:3px;flex:none;display:block}
-.tgtk-div-legend i.pk{background:#ff9dc4}
-.tgtk-div-legend i.bl{background:#45b8e8}
-.tgtk-div-rows{margin:12px 0 0;display:flex;flex-direction:column;gap:4px}
-.tgtk-div-row{display:flex;align-items:baseline;justify-content:space-between;gap:16px;color:#7d7079}
-.tgtk-div-row b{color:#332b31;font-weight:600;font-variant-numeric:tabular-nums}
-.tgtk-div-row.tgtk-div-tax b{color:#3aa7d6}
-.tgtk-div-net{display:flex;align-items:baseline;justify-content:space-between;gap:16px;
-  margin-top:10px;padding-top:12px;border-top:1px solid #f0e6ec;font-weight:700;color:#332b31}
-.tgtk-div-net b{color:#e8488b;font-size:20px;font-variant-numeric:tabular-nums}
-.tgtk-div-msg{padding:24px 4px;text-align:center;color:#9b8d97;font-size:12px}
-html[data-theme="dark"] dialog.tgtk-div{background:#262b36;color:#e6e8ee}
-html[data-theme="dark"] .tgtk-div-hd b,html[data-theme="dark"] .tgtk-div-net{color:#e6e8ee}
-html[data-theme="dark"] .tgtk-div-row{color:#9aa2b1}
-html[data-theme="dark"] .tgtk-div-row b{color:#e6e8ee}
-html[data-theme="dark"] .tgtk-div-row.tgtk-div-tax b{color:#6fc8ea}
-html[data-theme="dark"] .tgtk-div-donut::after{background:#262b36}
-html[data-theme="dark"] .tgtk-div-net{border-top-color:#39404d}
-html[data-theme="dark"] .tgtk-div-legend{color:#cfd4df}
-html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 `;
   const GX = {
     cssDocs: new Set(),
@@ -13162,8 +12541,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     busy: '',
     bound: false,
     szAt: 0,
-    foldBtn: null,
-    applyGrail: null,
     pageEver: false,
     pageAt: 0,
     pageWarm: 3,
@@ -13269,222 +12646,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       clearTimeout(timer);
     }
   }
-  function gxShowBox(b) {
-    if (!b || !b.hasAttribute('data-tgtk-dup')) return;
-    const prev = b.getAttribute('data-tgtk-prev-display') || '';
-    if (prev) b.style.display = prev;
-    else b.style.removeProperty('display');
-    b.removeAttribute('data-tgtk-dup');
-    b.removeAttribute('data-tgtk-prev-display');
-  }
-  const gxDup = {
-    key: '', sig: '', stableAt: 0, keep: null,
-    changes: 0, changesAt: 0, giveUp: false,
-  };
-  function gxBoxSig(b) {
-    const cid = (String(b.className || '').match(/chara(\d+)/) || [])[1] || '';
-    const t = String(b.textContent || '');
-    const par = b.parentElement;
-    return [
-      cid,
-      /开启交易/.test(t) ? 'pre' : 'trade',
-      /买入委托|卖出委托/.test(t) ? 'table' : 'plain',
-      String((par && (par.id || par.className)) || '').slice(0, 40),
-    ].join('|');
-  }
-  function gxDupRestore(boxes) {
-    for (const b of boxes) gxShowBox(b);
-  }
-  function gxDedupeBoxes() {
-    let doc = null;
-    let boxes = [];
-    for (const d of allDocs()) {
-      let list;
-      try {
-        list = Array.from(d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox'));
-      } catch (e) {
-        continue;
-      }
-      list = list.filter((b) => {
-        if (!/(?:^|\s)chara\d+(?:\s|$)/.test(String(b.className || ''))) return false;
-        if (/^grailBox\d+$/.test(String(b.id || '')) && b.id !== 'grailBox') return false;
-        return true;
-      });
-      if (list.length) {
-        doc = d;
-        boxes = list;
-        break;
-      }
-    }
-    if (!doc) return;
-    if (!S.gxDedupe) {
-      gxDupRestore(boxes);
-      Object.assign(gxDup, { sig: '', stableAt: 0, keep: null, changes: 0, giveUp: false });
-      return;
-    }
-    const now = Date.now();
-    let href = '';
-    try {
-      href = String((HWIN && HWIN.location && HWIN.location.href) || '');
-    } catch (e) {}
-    const key = href + '#' + ((String(boxes[0].className || '').match(/chara(\d+)/) || [])[1] || '');
-    if (key !== gxDup.key) {
-      gxDup.key = key;
-      Object.assign(gxDup, {
-        sig: '', stableAt: 0, keep: null, changes: 0, changesAt: now, giveUp: false,
-      });
-    }
-    const ready = boxes.filter((b) => !/开启交易/.test(String(b.textContent || '')));
-    const sig = boxes.length + '#' + boxes.map(gxBoxSig).join('~');
-    if (sig !== gxDup.sig) {
-      gxDup.sig = sig;
-      gxDup.stableAt = now;
-      gxDup.keep = null;
-      gxDupRestore(boxes);
-      if (now - gxDup.changesAt > 10000) {
-        gxDup.changes = 0;
-        gxDup.changesAt = now;
-      }
-      gxDup.changes++;
-      if (gxDup.changes > 6) gxDup.giveUp = true;
-      return;
-    }
-    if (gxDup.giveUp || now - gxDup.stableAt < 1500) {
-      gxDupRestore(boxes);
-      return;
-    }
-    const groups = new Map();
-    for (const b of ready) {
-      const k = gxBoxSig(b);
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(b);
-    }
-    const hide = new Set();
-    for (const arr of groups.values()) {
-      if (arr.length < 2) continue;
-      let keep = gxDup.keep && gxDup.keep.isConnected && arr.indexOf(gxDup.keep) >= 0
-        ? gxDup.keep
-        : null;
-      if (!keep) {
-        keep = arr[0];
-        let best = Infinity;
-        for (const b of arr) {
-          let top = Infinity;
-          try {
-            top = b.getBoundingClientRect().top + ((doc.defaultView && doc.defaultView.scrollY) || 0);
-          } catch (e) {}
-          if (top < best) {
-            best = top;
-            keep = b;
-          }
-        }
-      }
-      gxDup.keep = keep;
-      for (const b of arr) if (b !== keep) hide.add(b);
-    }
-    for (const b of boxes) {
-      if (hide.has(b)) {
-        if (!b.hasAttribute('data-tgtk-dup')) {
-          b.setAttribute('data-tgtk-prev-display', b.style.display || '');
-          b.setAttribute('data-tgtk-dup', '1');
-        }
-        if (b.style.display !== 'none') b.style.setProperty('display', 'none', 'important');
-      } else {
-        gxShowBox(b);
-      }
-    }
-  }
-  function gxBox() {
-    for (const d of allDocs()) {
-      try {
-        for (const gb of d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')) {
-          if (gb.hasAttribute && gb.hasAttribute('data-tgtk-dup')) continue;
-          const m = String(gb.className || '').match(/(?:^|\s)chara(\d+)(?:\s|$)/);
-          if (m) return { doc: d, box: gb, cid: m[1] };
-        }
-      } catch (e) {}
-    }
-    return null;
-  }
-  function gxHidePop() {
-    const p = HDOC.getElementById('tgtk-gxpop');
-    if (p) p.remove();
-  }
-  function gxPop(titleText, anchor, opts) {
-    const opt = opts || {};
-    gxHidePop();
-    hideStarPop();
-    hideHistPop();
-    hideFavPop();
-    const pop = h('div', {
-      id: 'tgtk-gxpop',
-      class:
-        'tgtk-histpop tgtk-auctionpop' +
-        (opt.center ? ' tgtk-gxmodal' : '') +
-        (opt.centerCompact ? ' tgtk-gxcenter' : '') +
-        (opt.wide ? ' tgtk-gxbid' : ''),
-      'data-theme': S.theme === 'light' ? 'light' : 'dark',
-    });
-    const close = h('button', { class: 'tgtk-favclose', type: 'button', title: '关闭' }, '×');
-    close.addEventListener('click', gxHidePop);
-    const right = h('span', { class: 'tgtk-gxheadright' });
-    (opt.extra || []).forEach((n) => right.appendChild(n));
-    right.appendChild(close);
-    const head = h(
-      'div',
-      { class: 'tgtk-favhead' },
-      h('span', { class: 'tgtk-gxheadtitle' }, titleText),
-      right
-    );
-    pop.appendChild(head);
-    HDOC.body.appendChild(pop);
-    if (!opt.center && !opt.centerCompact) {
-      try {
-        positionHistPop(pop, anchor);
-      } catch (e) {}
-    }
-    return pop;
-  }
-  const gxInflight = Object.create(null);
-  async function gxData(cid, force) {
-    const c = GX.cache[cid];
-    if (!force && c && Date.now() - c.at < 60000) return c;
-    if (gxInflight[cid]) {
-      let waited = null;
-      try { waited = await gxInflight[cid]; } catch (e) {}
-      if (waited) return waited;
-      if (!force) return GX.cache[cid] || null;
-    }
-    const job = (async () => {
-      const out = { at: Date.now(), base: null, bid: null, temples: null };
-      try {
-        const v = await api(`chara/user/${cid}/tinygrail/false`);
-        if (v) out.base = { price: num(v.Price), amount: num(v.Amount) };
-      } catch (e) {}
-      try {
-        const v = await api('chara/auction/list', { method: 'POST', body: JSON.stringify([Number(cid)]) });
-        const arr = Array.isArray(v) ? v : (v && v.Items) || [];
-        const row = arr[0] || null;
-        out.bid = row
-          ? { users: num(row.State), filled: num(row.Type), price: num(row.Price), amount: num(row.Amount) }
-          : { users: 0, filled: 0, price: 0, amount: 0 };
-      } catch (e) {}
-      try {
-        const v = await api(`chara/temple/${cid}`);
-        out.temples = Array.isArray(v) ? v : (v && v.Items) || [];
-      } catch (e) {}
-      GX.cache[cid] = out;
-      return out;
-    })();
-    gxInflight[cid] = job;
-    GX.busy = cid;
-    try {
-      return await job;
-    } finally {
-      if (gxInflight[cid] === job) delete gxInflight[cid];
-      if (GX.busy === cid) GX.busy = '';
-    }
-  }
   function gxTempleLv(t) {
     const cap = num(t && t.Sacrifices);
     if (cap >= 12500) return 3;
@@ -13519,210 +12680,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) {}
     return out;
   }
-  function gxCleanName(raw) {
-    let t = String(raw || '').replace(/\s+/g, ' ').trim();
-    if (!t) return '';
-    const m = t.match(/「([^」]{1,60})」/);
-    if (m) return m[1].trim();
-    t = t.replace(/^#?\d+\s*[-–—]?\s*/, '');
-    t = t.split('₵')[0].split('[')[0];
-    t = t.split(/\s\/\s/)[0];
-    return t.trim();
-  }
-  function gxName(cid) {
-    const cached = gxCleanName(nameCache[cid] || '');
-    if (cached && !/^#?\d+$/.test(cached)) return cached;
-    try {
-      const rec = gxBox();
-      if (rec) {
-        const a = rec.box.querySelector('.title .name a') || rec.box.querySelector('.title a[href^="/character/"]');
-        let clean = gxCleanName(a ? a.textContent : '');
-        if (!clean || /^#?\d+$/.test(clean)) {
-          const t = rec.box.querySelector('.title');
-          clean = gxCleanName(t ? t.textContent : '');
-        }
-        if (clean && !/^#?\d+$/.test(clean)) return clean;
-      }
-      const nb = gxNewBox();
-      if (nb) {
-        const a = nb.box.querySelector('a[href*="/character/"]');
-        const clean = gxCleanName(a ? a.textContent : '');
-        if (clean && !/^#?\d+$/.test(clean)) return clean;
-      }
-    } catch (e) {}
-    return '';
-  }
-  function gxCharLabel(cid) {
-    const n = gxName(cid);
-    return n ? `${n} -「#${cid}」` : `「#${cid}」`;
-  }
-  function gxAuctionAnchor(box) {
-    return box.querySelector('#auctionHistoryButton') ||
-      box.querySelector('#auctionButton') ||
-      box.querySelector('#buildButton');
-  }
-  function gxDrawAuction(rec, data) {
-    const { doc, box } = rec;
-    gxStyle(doc);
-    const anchor = gxAuctionAnchor(box);
-    if (!anchor || !anchor.parentElement) return;
-    let bar = box.querySelector('#tgtk-gx-auction');
-    if (!S.gxAuction) {
-      if (bar) bar.remove();
-      return;
-    }
-    if (!bar) bar = h('span', { id: 'tgtk-gx-auction', class: 'tgtk-gx-auction' });
-    if (bar.parentElement !== anchor.parentElement || bar.nextElementSibling !== anchor) {
-      try {
-        anchor.parentElement.insertBefore(bar, anchor);
-      } catch (e) {
-        return;
-      }
-    }
-    const base = (data && data.base) || null;
-    const bid = (data && data.bid) || null;
-    const sig = [
-      base ? base.price + ':' + base.amount : '',
-      bid ? [bid.users, bid.filled, bid.price, bid.amount].join(',') : '-',
-    ].join('|');
-    if (bar.dataset.sig === sig) return;
-    bar.dataset.sig = sig;
-    bar.textContent = '';
-    if (bid) {
-      bar.appendChild(
-        h('span', { class: 'tgtk-gx-users', title: '竞拍人数 / 已拍股数' }, `${fmt(bid.users)} / ${fmt(bid.filled)}`)
-      );
-      if (bid.price > 0) {
-        bar.appendChild(
-          h(
-            'span',
-            { class: 'tgtk-gx-mine', title: '我的出价 / 我的股数' },
-            `₵${fmt(bid.price, 2)} / ${fmt(bid.amount)}`
-          )
-        );
-      }
-    }
-    bar.hidden = !bar.children.length;
-  }
-  function gxTempleSlot(bold) {
-    const kids = bold.childNodes;
-    let seen = false;
-    for (let i = 0; i < kids.length; i++) {
-      const t = String(kids[i].textContent || '');
-      if (!seen) {
-        if (/固定资产/.test(t)) {
-          seen = true;
-          if (/\d/.test(t)) return { parent: bold, ref: kids[i].nextSibling };
-        }
-        continue;
-      }
-      if (/\d/.test(t)) return { parent: bold, ref: kids[i].nextSibling };
-    }
-    return null;
-  }
-  function gxDrawTempleCount(rec, temples) {
-    const box = rec.box;
-    const bold = box.querySelector('.assets_box .bold') || box.querySelector('.assets_box .title .text');
-    if (!bold) return;
-    let span = box.querySelector('.tgtk-gx-temples');
-    if (!S.gxTempleCount || !temples || !temples.length) {
-      if (span) span.remove();
-      return;
-    }
-    const cnt = gxTempleCounts(temples);
-    const text = ` (${cnt[3]} + ${cnt[2]} + ${cnt[1]}${cnt[0] ? ` + 0级${cnt[0]}` : ''})`;
-    if (!span) {
-      span = h('span', { class: 'sub tgtk-gx-temples', title: '3级 / 2级 / 1级 圣殿数量' });
-      const slot = gxTempleSlot(bold);
-      try {
-        if (slot) slot.parent.insertBefore(span, slot.ref);
-        else bold.appendChild(span);
-      } catch (e) {
-        return;
-      }
-    }
-    if (span.textContent !== text) span.textContent = text;
-  }
-  function gxHijack(rec) {
-    const { box } = rec;
-    const past = box.querySelector('#auctionHistoryButton');
-    if (past) {
-      if (past.dataset.tgtkPast !== '1') {
-        let btn = past;
-        try {
-          btn = past.cloneNode(true);
-          btn.dataset.tgtkPast = '1';
-          past.parentElement.replaceChild(btn, past);
-        } catch (e) {
-          btn = past;
-          btn.dataset.tgtkPast = '1';
-        }
-        btn.setAttribute('title', '查看往期竞拍（成功按出价从高到低）');
-        btn.addEventListener(
-          'click',
-          (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-            const now = gxBox();
-            if (now) gxOpenPast(now, btn);
-          },
-          true
-        );
-        if (btn.tagName === 'INPUT') btn.value = '[往期竞拍]';
-        else btn.textContent = '[往期竞拍]';
-      }
-    }
-    const bidBtn = box.querySelector('#auctionButton');
-    if (bidBtn && bidBtn.dataset.tgtkBid !== '1') {
-      let btn = bidBtn;
-      try {
-        btn = bidBtn.cloneNode(true);
-        btn.dataset.tgtkBid = '1';
-        bidBtn.parentElement.replaceChild(btn, bidBtn);
-      } catch (e) {
-        btn = bidBtn;
-        btn.dataset.tgtkBid = '1';
-      }
-      btn.setAttribute('title', '参与竞拍（已拍过时自动带入我的出价与数量）');
-      btn.addEventListener(
-        'click',
-        (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          const now = gxBox();
-          if (now) gxOpenBid(now, btn);
-        },
-        true
-      );
-    }
-  }
-  async function gxMarkTemples(rec) {
-    if (!S.gxMyTemple && !S.gxPinMyTemple) return;
-    const list = rec.box.querySelector('#lastTemples');
-    if (!list) return;
-    const sig =
-      rec.cid + ':' + list.children.length + ':' +
-      (list.firstElementChild ? String(list.firstElementChild.textContent || '').slice(0, 20) : '');
-    if (GX.templeSig === sig && list.querySelector('.tgtk-my-temple')) return;
-    GX.templeSig = sig;
-    const me = await selfKey();
-    if (!me) return;
-    let mine = null;
-    const items = list.querySelectorAll('.item');
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const a = it.querySelector('.name a') || it.querySelector('a[href^="/user/"]');
-      const u = a ? String(a.getAttribute('href') || '').split('/').filter(Boolean).pop() : '';
-      const hit = !!u && u === me;
-      it.classList.toggle('tgtk-my-temple', hit && !!S.gxMyTemple);
-      if (hit) mine = it;
-    }
-    if (mine && S.gxPinMyTemple && list.firstElementChild !== mine) {
-      try { list.insertBefore(mine, list.firstElementChild); } catch (e) {}
-    }
-  }
   function gxTempleGrids() {
     const out = [];
     for (const d of allDocs()) {
@@ -13738,7 +12695,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
       for (const el of cands) {
         if (!el.isConnected || out.includes(el)) continue;
-        if (el.closest('#grailBox') || el.closest('#tgtk-panel') || el.closest('#topWeek')) continue;
+        if (el.closest('#tgtk-panel')) continue;
         if (el.closest('.tg-duel') || el.closest('#tg-duel-modal')) continue;
         if (el.closest('#tg-trade-box-temple') || /tgtk-/.test(String(el.className || ''))) continue;
         const kids = el.children;
@@ -13799,17 +12756,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
     });
   }
-  function gxTempleSize(rec) {
-    if (rec && rec.box) {
-      ['s', 'm', 'l'].forEach((k) => rec.box.classList.remove('tgtk-gx-sz-' + k));
-      const sz = S.gxTempleSize === 's' || S.gxTempleSize === 'l' ? S.gxTempleSize : 'm';
-      if (sz !== 'm') rec.box.classList.add('tgtk-gx-sz-' + sz);
-    }
-    const now = Date.now();
-    if (GX.szAt && now - GX.szAt < 4000) return;
-    GX.szAt = now;
-    gxTempleSizeFast(false);
-  }
   let gxSizeEl = null;
   function gxSizeControl() {
     if (gxSizeEl) return gxSizeEl;
@@ -13830,9 +12776,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       S.gxTempleSize = sel.value;
       persist();
       try {
-        gxTempleSize(gxBox());
-      } catch (e) {}
-      try {
         gxTempleSizeFast(false);
       } catch (e) {}
     });
@@ -13845,7 +12788,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function gxPlaceSize(parent, before, mode) {
     const sel = gxSizeControl();
     if (sel.getAttribute('data-tgtk-mode') !== mode) {
-      sel.classList.remove('tgtk-gxsize-new', 'tgtk-gxsize-old');
+      sel.classList.remove('tgtk-gxsize-new');
       sel.classList.add('tgtk-gxsize-' + mode);
       sel.setAttribute('data-tgtk-mode', mode);
     }
@@ -13853,38 +12796,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     try {
       parent.insertBefore(sel, before || null);
     } catch (e) {}
-  }
-  const gxGbCache = new WeakMap();
-  function gxGrailBoxes(d) {
-    const c = gxGbCache.get(d);
-    const now = Date.now();
-    if (c && now - c.at < 3000 && c.list.length && c.list.every((x) => x.isConnected)) return c.list;
-    let list = [];
-    try { list = Array.from(d.querySelectorAll('#grailBox,[id^="grailBox"],.grailBox')); } catch (e) {}
-    gxGbCache.set(d, { at: now, list });
-    return list;
-  }
-  function gxHeadScopes(gb) {
-    const out = [];
-    try {
-      const list = gb.querySelector(
-        '#lastTemples, [id^="lastTemples"], .assets, .grail_list, .temple_list'
-      );
-      if (!list) return Array.from(gb.children || []);
-      let n = list;
-      while (n && n !== gb && n.parentElement) {
-        const p = n.parentElement;
-        for (const sib of Array.from(p.children)) {
-          if (sib === n) continue;
-          if (sib.contains && sib.contains(list)) continue;
-          out.push(sib);
-        }
-        n = p;
-      }
-    } catch (e) {
-      return Array.from(gb.children || []);
-    }
-    return out; // 除了列表什么都没有 → 空数组，别退回整块
   }
   let gxSizeAt = 0;
   const gxSizeMiss = new WeakMap(); // doc → 这之前别再全量扫
@@ -13911,43 +12822,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           gxPlaceSize(header, filter, 'new');
           placed = true;
           break;
-        }
-      } catch (e) {}
-      try {
-        for (const gb of gxGrailBoxes(d)) {
-          if (gb.hasAttribute && gb.hasAttribute('data-tgtk-dup')) continue;
-          if (!/(?:^|\s)chara\d+(?:\s|$)/.test(String(gb.className || ''))) continue;
-          const scopes = gxHeadScopes(gb);
-          let showAll = null;
-          for (const sc of scopes) {
-            for (const el of sc.querySelectorAll('a,button,span,small,em,b')) {
-              if (el.children.length) continue;
-              const t = String(el.textContent || '').replace(/[\s\[\]（）()]/g, '');
-              if (t === '显示全部' || t === '显示重复' || t === '显示全部圣殿') {
-                showAll = el;
-                break;
-              }
-            }
-            if (showAll) break;
-          }
-          let host = showAll ? showAll.parentElement : null;
-          let before = showAll ? showAll.nextSibling : null;
-          if (!host) {
-            for (const sc of scopes) {
-              for (const el of sc.querySelectorAll('div,span,p')) {
-                const t = String(el.textContent || '');
-                if (t.length > 160 || !/固定资产/.test(t)) continue;
-                if (!/显示全部|往期竞拍|萌王投票|资产重组/.test(t)) continue;
-                if (!host || host.contains(el)) host = el;
-              }
-              if (host) break;
-            }
-          }
-          if (host) {
-            gxPlaceSize(host, before, 'old');
-            placed = true;
-            break;
-          }
         }
       } catch (e) {}
       if (placed) break;
@@ -14117,7 +12991,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         seen.add(el);
         const t = String(el.textContent || '').replace(/\s+/g, '');
         if (!/交易记录/.test(t) || t.length > 12 || /\(gm\)|（gm）/i.test(t)) continue;
-        if (el.closest && el.closest('#tgtk-panel,#tgtk-fab,#tgtk-gxpop,[id^="tgtk-"]')) continue;
+        if (el.closest && el.closest('#tgtk-panel,#tgtk-fab,[id^="tgtk-"]')) continue;
         let r = null;
         try {
           r = el.getBoundingClientRect();
@@ -14307,7 +13181,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
       for (const el of cands) {
         if (el.id === 'tgtk-starbox' || el.id === 'tgtk-star') continue;
-        if (el.closest && el.closest('#tgtk-panel,#tgtk-starbox,#tgtk-gxpop')) continue;
+        if (el.closest && el.closest('#tgtk-panel,#tgtk-starbox')) continue;
         const t = String(el.textContent || '').replace(/\s+/g, '');
         if (t !== '收藏' && t !== '+收藏' && t !== '＋收藏') continue;
         let r;
@@ -14355,7 +13229,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function gxBonusBtn() {
     for (const d of allDocs()) {
       try {
-        const hit = d.getElementById('bonusButton') || d.getElementById('tg-rakuen-home-bonus-button');
+        const hit = d.getElementById('tg-rakuen-home-bonus-button');
         if (hit) return hit;
         for (const el of d.querySelectorAll('[id$="bonus-button"],[id$="bonusButton"]')) {
           if (/签到|已领取|已签到/.test(String(el.textContent || ''))) return el;
@@ -14419,366 +13293,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     gxHideBonusBtn(btn, false);
   }
-  function gxIsRakuenHome() {
-    for (const d of allDocs()) {
-      let href = '';
-      try {
-        href = String((d.defaultView && d.defaultView.location && d.defaultView.location.href) || '');
-      } catch (e) {}
-      if (/\/rakuen(?:\/|\?|$)/i.test(href)) return true;
-    }
-    return false;
-  }
-  function gxUserHome() {
-    if (gxIsRakuenHome()) {
-      for (const d of allDocs()) {
-        try {
-          d.querySelectorAll('.tgtk-foldbtn').forEach((x) => x.remove());
-          d.querySelectorAll('.tgtk-grail-hidden').forEach((x) => x.classList.remove('tgtk-grail-hidden'));
-        } catch (e) {}
-      }
-      GX.foldBtn = null;
-      GX.applyGrail = null;
-      return;
-    }
-    let doc = null;
-    let title = null;
-    for (const d of allDocs()) {
-      try {
-        const t = d.querySelector('#grail li.title') || d.querySelector('#grail .title');
-        if (t) {
-          doc = d;
-          title = t;
-          break;
-        }
-      } catch (e) {}
-    }
-    if (!title) return;
-    gxStyle(doc || title.ownerDocument);
-    const wrap = title.closest('.horizontalOptions') || title.closest('ul') || title.parentElement;
-    const contentOf = () => {
-      let el = wrap && wrap.nextElementSibling;
-      if (el && !el.contains(title)) return el;
-      for (const d of allDocs()) {
-        try {
-          const b = d.querySelector('div.grail.page_inner');
-          if (b && !b.contains(title)) return b;
-        } catch (e) {}
-      }
-      return null;
-    };
-    const apply = () => {
-      const hidden = !!S.gxHideGrail;
-      const el = contentOf();
-      if (el) el.classList.toggle('tgtk-grail-hidden', hidden);
-      const root = title.closest('#grail') || (wrap && wrap.parentElement);
-      const bar = title.closest('.horizontalOptions') || wrap;
-      if (root && bar) {
-        for (const child of Array.from(root.children)) {
-          if (child === bar || child.contains(bar) || bar.contains(child)) continue;
-          child.classList.toggle('tgtk-grail-hidden', hidden);
-        }
-      }
-      if (root && root.parentElement) {
-        for (const sib of Array.from(root.parentElement.children)) {
-          if (sib === root || sib.contains(root)) continue;
-          const isPager = /^pager\d+$/.test(String(sib.id || '')) ||
-            (sib.classList && sib.classList.contains('page_inner') &&
-              sib.querySelector && sib.querySelector('a.p[data-page]'));
-          if (isPager) sib.classList.toggle('tgtk-grail-hidden', hidden);
-        }
-      }
-      for (const d of allDocs()) {
-        try {
-          for (const p of d.querySelectorAll('div.grail.page_inner')) {
-            if (!p.querySelector('a.p[data-page]')) continue;
-            if (p.closest && p.closest('#tgtk-panel')) continue;
-            p.classList.toggle('tgtk-grail-hidden', hidden);
-          }
-        } catch (e) {}
-      }
-      const a = GX.foldBtn && GX.foldBtn.querySelector('a');
-      if (a) a.textContent = S.gxHideGrail ? '[展开]' : '[折叠]';
-    };
-    GX.applyGrail = apply;
-    if (title.dataset.tgtkGx !== '1') {
-      title.dataset.tgtkGx = '1';
-      title.title = '显示 / 隐藏小圣杯';
-      title.style.cursor = 'pointer';
-      title.addEventListener(
-        'click',
-        (e) => {
-          if (gxIsRakuenHome()) return;
-          if (e.target && e.target.closest && e.target.closest('.tgtk-foldbtn')) return;
-          S.gxHideGrail = !S.gxHideGrail;
-          persist();
-          apply();
-        },
-        true
-      );
-    }
-    const host = title.parentElement;
-    if (host && !host.querySelector('.tgtk-foldbtn')) {
-      const li = h('li', { class: 'tgtk-foldbtn' }, h('a', { role: 'button' }, '[折叠]'));
-      li.addEventListener(
-        'click',
-        (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          S.gxHideGrail = !S.gxHideGrail;
-          persist();
-          apply();
-        },
-        true
-      );
-      try { host.appendChild(li); } catch (e) {}
-      GX.foldBtn = li;
-    } else if (host) {
-      GX.foldBtn = host.querySelector('.tgtk-foldbtn');
-    }
-    apply();
-  }
-  const GXLOG = { host: null, box: null, page: 1, data: null, at: 0, busy: false, err: '' };
-  const SLOG_CDN = 'https://tinygrail.mange.cn';
-  const SLOG_OSS = 'https://tinygrail.oss-cn-hangzhou.aliyuncs.com/';
-  const SLOG_OSS_HOST = SLOG_OSS.replace(/^https?:\/\//i, '');
-  const SLOG_AV = '//lain.bgm.tv/pic/user/l/icon.jpg';
-  function gxLogAvatar(icon) {
-    let a = String(icon || '').trim();
-    if (!a) return SLOG_AV;
-    const i = a.indexOf(SLOG_OSS_HOST);
-    if (i >= 0 && i <= 8) return SLOG_CDN + '/' + a.slice(i + SLOG_OSS_HOST.length) + '!w120';
-    if (a.indexOf('/avatar') === 0) return SLOG_CDN + a + '!w120';
-    return a.replace(/^http:\/\//i, '//');
-  }
-  function gxLogTime(t) {
-    const s = String(t || '');
-    const ms = Date.parse(s.replace(' ', 'T'));
-    if (!isFinite(ms)) return s.slice(5, 16).replace('T', ' ');
-    const min = Math.floor(Math.max(0, Date.now() - ms) / 60000);
-    if (min < 1) return '刚刚';
-    if (min < 60) return min + 'm ago';
-    const hr = Math.floor(min / 60);
-    if (hr < 24) return hr + 'h ago';
-    const day = Math.floor(hr / 24);
-    if (day < 30) return day + 'd ago';
-    return s.slice(0, 10);
-  }
-  function gxLogAction(log) {
-    const user = String(log.Nickname || log.UserName || '');
-    const amt = fmt(num(log.Amount), 0);
-    switch (num(log.Type)) {
-      case 0: return { user, label: '+' + amt, star: false, bad: false };
-      case 2: return { user, label: '鲤鱼之眼 +' + amt, star: false, bad: false };
-      case 3: return { user, label: '精炼成功 +' + amt, star: false, bad: false };
-      case 4: return { user, label: '精炼失败 +' + amt, star: false, bad: true };
-      case 5: return { user, label: '+' + amt, star: true, bad: false };
-      default: return { user: '', label: '受到攻击 -' + amt, star: false, bad: true };
-    }
-  }
-  function gxLogRow(log) {
-    const act = gxLogAction(log);
-    const rank = num(log.Rank);
-    const sf = num(log.StarForces);
-    const old = num(log.OldRank);
-    let delta = null;
-    if (rank > old) delta = h('span', { class: 'tgtk-slog-down' }, '↓' + (rank - old));
-    else if (rank < old) delta = h('span', { class: 'tgtk-slog-up' }, '↑' + (old - rank));
-    const badge = h(
-      'span', {
-        class: 'tgtk-slog-badge' + (rank > 0 && rank <= 500 ? ' ranked' : ''),
-        title: `通天塔排名第${rank}位 / 星之力 +${fmt(sf, 0)}`,
-      },
-      h('span', null, '#' + rank),
-      h('i', { class: 'tgtk-slog-bsep' }),
-      h('span', null, '✦' + fmt(sf, 0))
-    );
-    const av = h('span', { class: 'tgtk-slog-av' },
-      h('img', {
-        src: gxLogAvatar(log.Icon), alt: '', loading: 'lazy',
-        onerror: (e) => {
-          const im = e && e.currentTarget;
-          if (im && !im.getAttribute('data-tgtk-fb')) {
-            im.setAttribute('data-tgtk-fb', '1');
-            im.src = SLOG_AV;
-          }
-        },
-      })
-    );
-    const parts = [];
-    if (act.user) parts.push(h('span', {
-      class: 'tgtk-slog-user', title: '@' + act.user,
-    }, '@' + act.user));
-    parts.push(h('span', { class: 'tgtk-slog-amt' }, act.label));
-    if (act.star) parts.push(h('span', { class: 'tgtk-slog-star' }, '★'));
-    return h(
-      'div', { class: 'tgtk-slog-row', 'data-tgtk': '1' },
-      av,
-      h('div', { class: 'tgtk-slog-main' },
-        h('div', { class: 'tgtk-slog-l1' },
-          h('a', {
-            class: 'tgtk-slog-name',
-            href: 'https://bgm.tv/character/' + num(log.CharacterId),
-            target: '_blank', rel: 'noreferrer',
-          }, String(log.CharacterName || '')),
-          badge,
-          delta
-        ),
-        h('div', { class: 'tgtk-slog-l2' },
-          h('span', { class: 'tgtk-slog-act' + (act.bad ? ' bad' : '') }, parts),
-          h('span', { class: 'tgtk-slog-time' }, gxLogTime(log.LogTime))
-        )
-      )
-    );
-  }
-  const gxStarLogMiss = new WeakMap(); // doc → 这之前别再全页找「通天塔」
-  function gxFindStarLogHost() {
-    const __sln = Date.now();
-    for (const d of allDocs()) {
-      try {
-        if (d.getElementById('tg-rakuen-home-babel-tower-log-list') ||
-            d.querySelector('[id^="tg-rakuen-home-babel"]')) continue;
-      } catch (e) {}
-      let tower = null;
-      let host = null;
-      try {
-        tower = d.getElementById('starForces');
-        if (tower && /通天塔/.test(String(tower.textContent || ''))) {
-          host = tower.querySelector('.logs') || null;
-        }
-      } catch (e) {}
-      if (!host && (gxStarLogMiss.get(d) || 0) > __sln) continue;
-      if (!host) {
-        let t = null;
-        try {
-          for (const el of d.querySelectorAll('div,span,h2,h3,h4,li,b,strong')) {
-            if (el.children.length) continue;
-            if (!/通天塔/.test(String(el.textContent || ''))) continue;
-            t = el;
-            break;
-          }
-        } catch (e) { continue; }
-        if (!t) { gxStarLogMiss.set(d, __sln + 10000); continue; }
-        let up = t.parentElement;
-        for (let i = 0; i < 4 && up; i++, up = up.parentElement) {
-          const l = up.querySelector && up.querySelector('.logs');
-          if (l) { host = l; tower = up; break; }
-        }
-      }
-      if (!host) { gxStarLogMiss.set(d, __sln + 10000); continue; }
-      if (host.closest && host.closest('#tgtk-starlog')) continue;
-      if (host.id === 'tgtk-starlog' || /tgtk-slog/.test(String(host.className || ''))) continue;
-      return { doc: d, host };
-    }
-    return null;
-  }
-  function gxStarLogClean(doc) {
-    try {
-      const host = doc && doc.querySelector && doc.querySelector('#starForces .logs');
-      if (!host) return;
-      for (const child of Array.from(host.children)) {
-        if (child.classList && child.classList.contains('star_log')) child.remove();
-      }
-    } catch (e) {}
-  }
-  function gxStarLogDraw() {
-    const box = GXLOG.box;
-    if (!box || !box.isConnected) return;
-    const list = box.querySelector('.tgtk-slog-list');
-    const pager = box.querySelector('.tgtk-slog-pager');
-    if (!list || !pager) return;
-    const data = GXLOG.data;
-    const items = (data && (Array.isArray(data) ? data : data.Items)) || [];
-    list.textContent = '';
-    if (!items.length) {
-      list.appendChild(h('div', { class: 'tgtk-slog-empty' },
-        GXLOG.busy ? '读取中…' : (GXLOG.err || '暂无日志')));
-    } else {
-      for (const it of items) list.appendChild(gxLogRow(it));
-    }
-    pager.textContent = '';
-    const prev = h('button', { type: 'button', 'data-tgtk': '1' }, '上一页');
-    prev.disabled = GXLOG.busy || GXLOG.page <= 1;
-    prev.addEventListener('click', () => gxStarLogLoad(GXLOG.page - 1));
-    const next = h('button', { type: 'button', 'data-tgtk': '1' }, '下一页');
-    next.disabled = GXLOG.busy || items.length < 30;
-    next.addEventListener('click', () => gxStarLogLoad(GXLOG.page + 1));
-    const refresh = h('button', { type: 'button', 'data-tgtk': '1', title: '重新读取本页' }, '刷新');
-    refresh.disabled = GXLOG.busy;
-    refresh.addEventListener('click', () => gxStarLogLoad(GXLOG.page, true));
-    pager.appendChild(prev);
-    pager.appendChild(h('span', null, '第 ' + GXLOG.page + ' 页'));
-    pager.appendChild(next);
-    pager.appendChild(refresh);
-  }
-  async function gxStarLogLoad(page, force) {
-    if (GXLOG.busy) return;
-    const p = Math.max(1, Math.floor(num(page) || 1));
-    if (!force && GXLOG.at && GXLOG.data && GXLOG.page === p && Date.now() - GXLOG.at < 30000) {
-      gxStarLogDraw();
-      return;
-    }
-    GXLOG.busy = true;
-    GXLOG.err = '';
-    gxStarLogDraw();
-    try {
-      GXLOG.data = await api('chara/star/log/' + p + '/30');
-      GXLOG.page = p;
-      GXLOG.at = Date.now();
-    } catch (e) {
-      GXLOG.err = '读取失败：' + (e && e.message ? e.message : String(e));
-    } finally {
-      GXLOG.busy = false;
-      gxStarLogDraw();
-    }
-  }
-  function gxStarLog() {
-    const found = gxFindStarLogHost();
-    if (!found) return;
-    const { doc, host } = found;
-    try {
-      for (const old of Array.from(doc.querySelectorAll('#tgtk-starlog'))) {
-        if (old !== GXLOG.box || old.parentElement !== host) old.remove();
-      }
-    } catch (e) {}
-    try {
-      for (const child of Array.from(host.children)) {
-        if (child === GXLOG.box) continue;
-        if (child.id === 'tgtk-starlog' ||
-            (child.classList && (child.classList.contains('star_log') ||
-                                child.classList.contains('tgtk-starlog')))) child.remove();
-      }
-    } catch (e) {}
-    if (GXLOG.host === host && GXLOG.box && GXLOG.box.isConnected &&
-        GXLOG.box.parentElement === host) {
-      if (GXLOG.at && Date.now() - GXLOG.at > 60000) gxStarLogLoad(GXLOG.page, true);
-      return;
-    }
-    if (GXLOG.box && GXLOG.box.isConnected && GXLOG.host !== host) {
-      try {
-        host.textContent = '';
-        host.appendChild(GXLOG.box);
-        GXLOG.host = host;
-        gxStarLogDraw();
-        return;
-      } catch (e) {}
-    }
-    if (GXLOG.host !== host) {
-      GXLOG.data = null;
-      GXLOG.at = 0;
-      GXLOG.page = 1;
-    }
-    try { host.textContent = ''; } catch (e) { return; }
-    const box = h('div', { id: 'tgtk-starlog', class: 'tgtk-starlog', 'data-tgtk': '1' },
-      h('div', { class: 'tgtk-slog-list' }),
-      h('div', { class: 'tgtk-slog-pager' })
-    );
-    host.appendChild(box);
-    GXLOG.host = host;
-    GXLOG.box = box;
-    gxStarLogLoad(GXLOG.page);
-  }
-  let gxTopWeekMissAt = 0; // 文字反查一次没结果，10 秒内别再翻整页
   function gxTopWeekCards() {
     if (Date.now() - gxTopWeekMissAt < 10000) return [];
     const re = /^\d+\s*\/\s*[\d,]+\s*\/\s*[\d,]+$/;
@@ -14832,17 +13346,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (GX.topAt && now - GX.topAt < 1500) return;
     GX.topAt = now;
     let cards = [];
-    let root = null;
-    for (const d of allDocs()) {
-      try {
-        root = d.getElementById('topWeek');
-        if (root) break;
-      } catch (e) {}
-    }
-    if (root) {
-      cards = Array.from(root.querySelectorAll('.assets .item')).map((el) => ({ card: el, host: el }));
-    }
-    if (!cards.length) {
+    {
       for (const d of allDocs()) {
         let list = null;
         try { list = d.getElementById('tg-rakuen-home-top-week-list'); } catch (e) {}
@@ -14868,7 +13372,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
     }
     const key =
-      (root ? 'old:' : 'new:') + cards.length + ':' +
+      'new:' + cards.length + ':' +
       String(cards[0].card.textContent || '').slice(0, 40);
     if (GX.topkey === key && allDone) return;
     let arr = GX.topkey === key ? GX.top || [] : [];
@@ -14932,312 +13436,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     });
     GX.topNodes = hosts;
   }
-  function gxOpenBid(rec, anchor) {
-    const cid = rec.cid;
-    const data = GX.cache[cid] || {};
-    const bidBase = (v) => {
-      const x = num(v);
-      if (!(x > 0)) return 0;
-      const shown = Math.round(x * 100) / 100;
-      return shown + 1e-9 >= x ? shown : Math.round(shown * 100 + 1) / 100;
-    };
-    const base = bidBase(data.base && data.base.price);
-    const pop = gxPop(`股权拍卖 · ${gxCharLabel(cid)}`, anchor, { center: true, wide: true });
-    const hint = h('div', { class: 'tgtk-histsum' }, '读取中…');
-    pop.appendChild(hint);
-    const numSpan = h('span', { class: 'tgtk-gxnums' });
-    const mine = data.bid && data.bid.price > 0 && data.bid.amount > 0 ? data.bid : null;
-    const initPrice = mine ? mine.price : base;
-    const initAmount = mine ? mine.amount : Math.max(1, Math.floor(num(S.gxBidAmount) || 1));
-    const priceIn = h('input', {
-      type: 'number',
-      min: String(base || 0),
-      step: '0.01',
-      value: initPrice ? String(initPrice) : '',
-      title: '出价（不能低于底价）',
-    });
-    let priceTouched = false;
-    const amountIn = h('input', {
-      type: 'number',
-      min: '1',
-      step: '1',
-      value: String(initAmount),
-      title: '竞拍数量',
-    });
-    const sum = h('span', { class: 'tgtk-gxsum' }, '');
-    const upd = () => {
-      sum.textContent = '合计 -₵' + fmt(num(priceIn.value) * num(amountIn.value), 2);
-    };
-    const fill = (failed) => {
-      const d = GX.cache[cid] || {};
-      const b = d.bid || null;
-      const t = (d.base && d.base.amount) || 0;
-      const baseP = bidBase(d.base && d.base.price);
-      if (!d.base && !d.bid) {
-        hint.title = '';
-        hint.textContent = failed
-          ? '读不到拍卖信息（未登录 / 网络问题），可以手动填价格和数量再试'
-          : '正在读取底价…';
-        return;
-      }
-      if (baseP) priceIn.setAttribute('min', String(baseP));
-      numSpan.textContent = '';
-      if (b) {
-        numSpan.appendChild(
-          h('span', { class: 'tgtk-gx-users', title: '竞拍人数 / 已拍股数' }, `${fmt(b.users)} / ${fmt(b.filled)}`)
-        );
-        if (b.price > 0) {
-          numSpan.appendChild(
-            h('span', { class: 'tgtk-gx-mine', title: '我的出价 / 我的股数' }, `₵${fmt(b.price, 2)} / ${fmt(b.amount)}`)
-          );
-        }
-      }
-      hint.textContent = t
-        ? `底价 ₵${fmt(baseP, 2)} · 拍卖总量 ${fmt(t)} 股 · 待拍 ${fmt(Math.max(0, t - ((b && b.filled) || 0)))} 股`
-        : `底价 ₵${fmt(baseP, 2)} · 可拍 0 股 · 萌王投票仍可直接出价`;
-      const rawP = num(d.base && d.base.price);
-      hint.title = rawP > 0 && fmt(baseP, 2) !== fmt(rawP, 2) ? `实际底价 ₵${rawP}，出价不能低于它` : '';
-      if (b && b.price > 0 && b.amount > 0) {
-        priceIn.value = String(b.price);
-        amountIn.value = String(b.amount);
-        upd();
-      } else if (!priceTouched && baseP) {
-        priceIn.value = String(baseP);
-        upd();
-      }
-    };
-    fill();
-    const quick = h(
-      'div',
-      { class: 'tgtk-gxquick' },
-      h('button', { type: 'button', 'data-q': 'full' }, '[补满]'),
-      h('button', { type: 'button', 'data-q': 'amount' }, '[改量]'),
-      h('button', { type: 'button', 'data-q': 'price' }, '[改价]'),
-      numSpan
-    );
-    pop.appendChild(quick);
-    quick.addEventListener('click', (e) => {
-      const b = e.target && e.target.closest ? e.target.closest('[data-q]') : null;
-      if (!b) return;
-      e.preventDefault();
-      const q = b.getAttribute('data-q');
-      const d = GX.cache[cid] || {};
-      const baseP = bidBase(d.base && d.base.price);
-      const tot = (d.base && d.base.amount) || 0;
-      const bd = d.bid || { users: 0, filled: 0, price: 0, amount: 0 };
-      const myAll = bd.price > 0 && bd.amount > 0 ? bd.price * bd.amount : 0;
-      const curP = Number(priceIn.value) || 0;
-      const curA = Math.floor(Number(amountIn.value) || 0);
-      if (q === 'full') {
-        if (baseP) priceIn.value = String(baseP);
-        amountIn.value = String(Math.max(1, tot - bd.filled + bd.amount));
-      } else if (q === 'amount') {
-        const money = myAll || curP * curA;
-        if (curP > 0 && money > 0) amountIn.value = String(Math.max(1, Math.ceil(money / curP)));
-      } else if (q === 'price') {
-        const money = myAll || curP * curA;
-        if (curA > 0 && money > 0) priceIn.value = String(Math.ceil((money / curA) * 100) / 100);
-      }
-      upd();
-    });
-    priceIn.addEventListener('input', () => {
-      priceTouched = true;
-      upd();
-    });
-    amountIn.addEventListener('input', upd);
-    upd();
-    const msg = h('div', { class: 'tgtk-gxmsg' }, '');
-    const ok = h('button', { class: 'tgtk-btn tgtk-primary tgtk-gxok', type: 'button' }, '确定');
-    const cancel = h('button', { class: 'tgtk-btn tgtk-gxcancel', type: 'button' }, '取消竞拍');
-    cancel.hidden = !(data.bid && data.bid.price > 0);
-    const warnChk = h('input', { type: 'checkbox' });
-    warnChk.checked = !!S.gxBidWarn;
-    warnChk.addEventListener('change', () => {
-      S.gxBidWarn = !!warnChk.checked;
-      persist();
-    });
-    const warnLab = h(
-      'label',
-      { class: 'tgtk-gxwarn', title: '勾选后：这次的数量低于我已拍的数量时，先确认一次再提交' },
-      warnChk,
-      h('span', null, '数量降低提醒')
-    );
-    pop.appendChild(
-      h('div', { class: 'tgtk-gxlabels' }, h('span', null, '价格'), h('span', null, '数量'), sum)
-    );
-    pop.appendChild(h('div', { class: 'tgtk-gxrow' }, priceIn, amountIn, ok));
-    pop.appendChild(h('div', { class: 'tgtk-histfoot tgtk-gxfoot' }, cancel, msg, warnLab));
-    const refresh = async () => {
-      await gxData(cid, true);
-      const d = GX.cache[cid] || {};
-      fill(!d.base && !d.bid);
-      const now = gxBox();
-      if (now && String(now.cid) === String(cid)) {
-        gxDrawAuction(now, GX.cache[cid] || {});
-        gxDrawTempleCount(now, (GX.cache[cid] || {}).temples);
-      }
-      const b = (GX.cache[cid] || {}).bid;
-      cancel.hidden = !(b && b.price > 0);
-    };
-    if (!data.base || !data.bid) refresh();
-    ok.addEventListener('click', async () => {
-      const price = Number(priceIn.value) || 0;
-      const amount = Math.floor(Number(amountIn.value) || 0);
-      if (!(price > 0) || !(amount > 0)) {
-        msg.className = 'tgtk-gxmsg tgtk-gxbad';
-        msg.textContent = '价格和数量都要填大于 0 的数字。';
-        return;
-      }
-      const baseNow = ((GX.cache[cid] || {}).base || {}).price || base;
-      if (baseNow && price + 1e-9 < baseNow) {
-        msg.className = 'tgtk-gxmsg tgtk-gxbad';
-        msg.textContent = `出价不能低于底价 ₵${fmt(bidBase(baseNow), 2)}。`;
-        return;
-      }
-      if (S.gxBidWarn) {
-        ok.disabled = true; // 等接口期间先锁住，避免连点提交两次
-        try {
-          await gxData(cid, true);
-        } catch (e) {}
-        const b = (GX.cache[cid] || {}).bid;
-        if (b && b.amount > 0 && amount < b.amount) {
-          const cut = b.amount - amount;
-          const okGo = window.confirm(
-            `这次数量是 ${fmt(amount)} 股，比你已拍的 ${fmt(b.amount)} 股少 ${fmt(cut)} 股。\n` +
-              `提交后会撤掉这 ${fmt(cut)} 股（周六取消竞拍会扣资金），确定继续吗？`
-          );
-          if (!okGo) {
-            ok.disabled = false;
-            return;
-          }
-        }
-      }
-      ok.disabled = true;
-      ok.textContent = '提交中…';
-      try {
-        const v = await api(`chara/auction/${cid}/${price}/${amount}`, { method: 'POST', body: '{}' });
-        msg.className = 'tgtk-gxmsg tgtk-gxok';
-        msg.textContent = typeof v === 'string' && v ? v : `已出价 ₵${fmt(price, 2)} × ${fmt(amount)} 股`;
-        await refresh();
-      } catch (e) {
-        msg.className = 'tgtk-gxmsg tgtk-gxbad';
-        msg.textContent = '竞拍失败：' + (e && e.message ? e.message : e);
-      } finally {
-        ok.disabled = false;
-        ok.textContent = '确定';
-      }
-    });
-    cancel.addEventListener('click', async () => {
-      if (!window.confirm('确定取消这条竞拍？')) return;
-      cancel.disabled = true;
-      try {
-        const list = await api('chara/user/auction/1/200');
-        const arr = (list && list.Items) || (Array.isArray(list) ? list : []);
-        const row = (arr || []).find((x) => String(x.CharacterId) === String(cid));
-        if (!row || !row.Id) throw new Error('没找到你的竞拍记录');
-        await api(`chara/auction/cancel/${row.Id}`, { method: 'POST', body: '{}' });
-        msg.className = 'tgtk-gxmsg tgtk-gxok';
-        msg.textContent = '已取消竞拍';
-        await refresh();
-      } catch (e) {
-        msg.className = 'tgtk-gxmsg tgtk-gxbad';
-        msg.textContent = '取消失败：' + (e && e.message ? e.message : e);
-      } finally {
-        cancel.disabled = false;
-      }
-    });
-  }
-  function gxOpenPast(rec, anchor) {
-    const cid = rec.cid;
-    const sum = h('div', { class: 'tgtk-histsum' }, '读取中…');
-    const list = h('div', { class: 'tgtk-histlist' });
-    const stat = h('span', { class: 'tgtk-histstat' }, '');
-    const prev = h('button', { class: 'tgtk-btn tgtk-gxnav', type: 'button', title: '往前翻更早的一周' }, '前一周');
-    const next = h('button', { class: 'tgtk-btn tgtk-gxnav', type: 'button', title: '回到更近的一周' }, '后一周');
-    const pop = gxPop(`往期拍卖 · ${gxCharLabel(cid)}`, anchor, { centerCompact: true, extra: [next, prev] });
-    pop.appendChild(sum);
-    pop.appendChild(list);
-    pop.appendChild(h('div', { class: 'tgtk-histfoot tgtk-gxfoot' }, stat));
-    let page = 1;
-    const load = async () => {
-      sum.textContent = '读取中…';
-      list.textContent = '';
-      stat.textContent = `第 ${page} 周`;
-      next.hidden = page <= 1;
-      prev.hidden = false;
-      try {
-        const v = await api(`chara/auction/list/${cid}/${page}`);
-        const rows = (Array.isArray(v) ? v : (v && v.Items) || []).slice();
-        if (!rows.length) {
-          sum.textContent = '这一周没有拍卖记录';
-          list.appendChild(
-            h('div', { class: 'tgtk-histempty' }, page === 1 ? '本周暂无拍卖数据' : '这一周没有记录，可继续点「前一周」往前找')
-          );
-          return;
-        }
-        const wins = rows.filter((a) => num(a.State) === 1).sort((a, b) => num(b.Price) - num(a.Price));
-        const loses = rows.filter((a) => num(a.State) !== 1);
-        const okAmount = wins.reduce((s, a) => s + num(a.Amount), 0);
-        const money = wins.reduce((s, a) => s + num(a.Amount) * num(a.Price), 0);
-        const avg = okAmount ? money / okAmount : 0;
-        const ps = wins.map((a) => num(a.Price)).sort((x, y) => x - y);
-        const median = ps.length
-          ? ps.length % 2
-            ? ps[(ps.length - 1) / 2]
-            : (ps[ps.length / 2 - 1] + ps[ps.length / 2]) / 2
-          : 0;
-        sum.textContent =
-          `${rows.length} 人参与 · 成功 ${wins.length} 人 / ${fmt(okAmount)} 股` +
-          (wins.length ? ` · 均价 ₵${fmt(avg, 2)} · 中位 ₵${fmt(median, 2)}` : '');
-        list.appendChild(
-          h(
-            'div',
-            { class: 'tgtk-histrow tgtk-histhd' },
-            h('i', null, '时间'),
-            h('i', null, '竞拍者'),
-            h('i', null, '出价'),
-            h('i', null, '数量'),
-            h('i', null, '结果')
-          )
-        );
-        wins.concat(loses).forEach((a) => {
-          const win = num(a.State) === 1;
-          const when = String(a.Bid || a.Time || '').replace('T', ' ').slice(5, 16);
-          list.appendChild(
-            h(
-              'div',
-              { class: 'tgtk-histrow', title: String(a.Bid || a.Time || '') },
-              h('i', null, when),
-              h(
-                'i',
-                null,
-                a.Username
-                  ? h('a', { href: `/user/${a.Username}`, target: '_blank', rel: 'noreferrer' }, a.Nickname || a.Username)
-                  : a.Nickname || '-'
-              ),
-              h('i', null, '₵' + fmt(a.Price, 2)),
-              h('i', null, fmt(a.Amount)),
-              h('i', { style: win ? 'color:#c0392b' : 'color:#8a7f88' }, win ? '成功' : '失败')
-            )
-          );
-        });
-      } catch (e) {
-        sum.textContent = '读取失败';
-        list.appendChild(h('div', { class: 'tgtk-histempty' }, '接口返回：' + (e && e.message ? e.message : e)));
-      }
-    };
-    next.addEventListener('click', () => {
-      if (page > 1) {
-        page--;
-        load();
-      }
-    });
-    prev.addEventListener('click', () => {
-      page++;
-      load();
-    });
-    load();
-  }
   let gxTimer = null;
   const gxWatch = new WeakMap();
   let gxReapplyBusy = false;
@@ -15259,9 +13457,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     gxReapplyBusy = true;
     try {
       applySeamless(); // iframe 重载 / 新文档出现时把「无缝 link 图」开关补上
-      gxStarLogClean(doc); // signalR 推来的旧格式日志条目，40ms 内清掉
       tgTempleTools(); // 塔图弹窗重绘后 40ms 内把裁剪/复制/修改按钮挂回
-      gxDedupeBoxes(); // 插件重绘 / 又插入一份重复框时，40ms 内收掉
       gxMountSize(); // React 换掉圣殿表头后，40ms 内把尺寸开关挂回去
       const rec = gxNewBox();
       if (rec && rec.doc === doc) {
@@ -15333,7 +13529,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             if (tgt && tgt.nodeType === 1 && tgt.closest &&
               (tgt.closest('[id*="temple" i]') || tgt.closest('[class*="temple" i]'))) templeDirty = true;
             if (tgt && tgt.nodeType === 1 && tgt.closest &&
-              tgt.closest('#tgtk-gx-nauc,#tgtk-starbox,#tgtk-gxpop,#tgtk-panel,#tgtk-fab,[data-tgtk]')) continue;
+              tgt.closest('#tgtk-gx-nauc,#tgtk-starbox,#tgtk-panel,#tgtk-fab,[data-tgtk]')) continue;
             for (const n of Array.from(r.removedNodes || [])) {
               if (n.nodeType !== 1) continue;
               if (n.hasAttribute && n.hasAttribute('data-tgtk')) continue;
@@ -15458,10 +13654,23 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     try {
       const d = (TGT.crop && TGT.crop.doc) || HDOC;
       gxStyle(d);
+      /* 站点的圣殿/塔图弹窗是原生 <dialog> showModal（top layer，盖过一切 body 里的 z-index）：
+         以前 toast 挂 body 会被整个压住（真机复现：点「复制当前塔图地址」后看不到提示）。
+         有打开的 dialog 就挂进最上面那个里，没有才挂 body。 */
+      let host = d.body || d.documentElement;
+      try {
+        const dlgs = d.querySelectorAll('dialog:modal, dialog[open]');
+        if (dlgs.length) host = dlgs[dlgs.length - 1];
+      } catch (e) {
+        try {
+          const dlgs = d.querySelectorAll('dialog[open]');
+          if (dlgs.length) host = dlgs[dlgs.length - 1];
+        } catch (e2) {}
+      }
       let t = d.getElementById('tgtk-ttoast');
-      if (!t) {
-        t = h('div', { id: 'tgtk-ttoast', class: 'tgtk-ttoast', 'data-tgtk': '1' });
-        d.body.appendChild(t);
+      if (!t) t = h('div', { id: 'tgtk-ttoast', class: 'tgtk-ttoast', 'data-tgtk': '1' });
+      if (t.parentElement !== host) {
+        try { host.appendChild(t); } catch (e) { d.body.appendChild(t); }
       }
       t.textContent = msg;
       t.classList.add('on');
@@ -15998,7 +14207,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           !!(card.querySelector && card.querySelector('[data-id],[data-user-name],[style*="cover"]'));
         if (!isCard) return;
         if (card.id === 'tg-temple-detail' ||
-            (card.closest && card.closest('#tg-temple-detail,#TB_window.temple,#tgtk-crop,#tgtk-panel'))) return;
+            (card.closest && card.closest('#tg-temple-detail,#tgtk-crop,#tgtk-panel'))) return;
         const info = { cid: '', uid: '', userName: '', cover: '' };
         let m = raw.match(/^(\d+)#(\d+)$/);
         if (m) { info.uid = m[1]; info.cid = m[2]; }
@@ -16071,25 +14280,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return '';
   }
   function tgTarget(doc) {
-    const tb = doc.querySelector && doc.querySelector('#TB_window.temple');
-    if (tb) {
-      const host = tb.querySelector('.action');
-      const cv = tgCoverUrl(tb) || (TGT.last && TGT.last.cover) || '';
-      let cid = /^\d+$/.test((TGT.last && TGT.last.cid) || '') ? TGT.last.cid : '';
-      if (!cid) {
-        cid = tgCidByCover(cv);
-        if (cid && TGT.last) TGT.last.cid = cid;
-      }
-      if (!cid) cid = String(currentCharacterId() || '');
-      if (!host || !/^\d+$/.test(cid)) return null;
-      return {
-        doc, kind: 'old', root: tb, host, cid,
-        uid: (TGT.last && TGT.last.uid) || '',
-        userName: (TGT.last && TGT.last.userName) || '',
-        cover: cv,
-        link: !!(TGT.last && TGT.last.link && String(TGT.last.cid || '') === String(cid)),
-      };
-    }
     const det = doc.querySelector && doc.querySelector('#tg-temple-detail');
     if (det) {
       let cid = String(det.getAttribute('data-character-id') ||
@@ -16213,37 +14403,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (age < 600) return 'pending';
         return put('other');
       }
-      const ids = ['changeCoverButton', 'resetCoverButton', 'linkButton', 'editLineButton',
-        'refineButton', 'chargeButton', 'attackButton', 'fishButton', 'starButton'];
-      let hasNative = false;
-      for (const id of ids) {
-        const el = t.root.querySelector && t.root.querySelector('#' + id);
-        if (!el) continue;
-        hasNative = true;
-        if (el.style && el.style.display === 'none') continue;
-        try {
-          const g = t.doc.defaultView && t.doc.defaultView.getComputedStyle;
-          if (g && g(el).display === 'none') continue;
-        } catch (e) {}
-        return put('own');
-      }
-      const age = t.root.__tgtkBornAt ? Date.now() - t.root.__tgtkBornAt : tgPopupAge(t);
-      if (hasNative && age < 900) return (!domOther && cachedOwn) ? put('own') : 'pending';
-      return (!domOther && cachedOwn) ? put('own') : put('other');
     } catch (e) { return (!domOther && cachedOwn) ? put('own') : put('other'); }
-  }
-  function tgOldSlot(host) {
-    if (!host || !host.children) return null;
-    const kids = Array.prototype.slice.call(host.children);
-    for (const el of kids) {
-      if (el.id === 'tgtk-ttoolbar' || el.id === 'tgtk-tlinkbar') continue;
-      if (/闪光结晶/.test(String(el.textContent || ''))) return el;
-    }
-    for (const el of kids) {
-      if (el.id === 'tgtk-ttoolbar' || el.id === 'tgtk-tlinkbar') continue;
-      if (/^\s*\[?塔图\]?\s*$/.test(String(el.textContent || '')) || /星之力/.test(String(el.textContent || ''))) return el;
-    }
-    return null;
   }
   function tgPlaceSide(bar, root) {
     try {
@@ -16286,10 +14446,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const { doc, host, root, kind } = found;
     const state = tgOwnerState(found);
     const mode = state === 'own' ? 'own' : (found.link ? 'pending' : state);
-    const actBar = kind === 'new' ? found.actBar : null;
+    const actBar = found.actBar;
     let bar = doc.getElementById('tgtk-ttoolbar');
     if (!bar) bar = h('span', { id: 'tgtk-ttoolbar', class: 'tgtk-ttoolbar', 'data-tgtk': '1' });
-    bar.classList.toggle('tgtk-oldmini', kind === 'old');
     if (bar.dataset.tgtkMode !== mode) {
       bar.textContent = '';
       for (const d of allDocs()) {
@@ -16329,30 +14488,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
     }
     bar.style.display = mode === 'pending' ? 'none' : (actBar ? 'contents' : '');
-    let brk = doc.getElementById('tgtk-tbrk');
-    if (kind === 'old' && mode === 'own') {
-      const slot = tgOldSlot(host);
-      if (slot && slot.parentElement === host) {
-        if (!brk) brk = h('span', { id: 'tgtk-tbrk', class: 'tgtk-brk', 'data-tgtk': '1' });
-        if (brk.nextElementSibling !== bar || bar.nextElementSibling !== slot) {
-          host.insertBefore(brk, slot);
-          host.insertBefore(bar, slot);
-        }
-      } else {
-        host.appendChild(bar);
-      }
-      bar.style.marginLeft = '';
-      bar.classList.remove('tgtk-tfloat');
-    } else if (kind === 'old') {
-      host.appendChild(bar);
-      bar.style.marginLeft = '';
-      bar.classList.remove('tgtk-tfloat');
-    } else if (bar.parentElement !== host) {
+    if (bar.parentElement !== host) {
       const inDlg = bar.parentElement && bar.parentElement.tagName === 'DIALOG' && bar.classList.contains('tgtk-tside');
-      if (!(inDlg && kind === 'new' && mode === 'other')) host.appendChild(bar);
+      if (!(inDlg && mode === 'other')) host.appendChild(bar);
     }
     if (kind === 'new' && actBar) {
-      bar.classList.remove('tgtk-tfloat', 'tgtk-oldmini');
+      bar.classList.remove('tgtk-tfloat');
       bar.classList.add('tgtk-inact');
       bar.style.marginLeft = '';
       if (bar.parentElement !== actBar) actBar.appendChild(bar);
@@ -16427,27 +14568,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           { link: linkInfo, partnerMine });
       };
       const sig = linkInfo.linkCid + '|' + linkInfo.linkUid;
-      if (kind === 'new') {
-        let hb = bar.querySelector('.tgtk-heartbtn');
-        if (hb && hb.dataset.tgtkSig !== sig) { hb.remove(); hb = null; }
-        if (!hb) {
-          hb = tgBtn('', '自由裁剪 LINK 塔图（可同时更换 LINK 圣殿的塔图）', openLinkCrop, TGT_HEART);
-          hb.classList.add('tgtk-heartbtn');
-          hb.dataset.tgtkSig = sig;
-          bar.insertBefore(hb, bar.firstChild); // 新版：放在自由裁剪塔图左边
-        }
-      } else {
-        let lb = doc.getElementById('tgtk-tlinkbar');
-        let hb = lb && lb.querySelector('.tgtk-heartbtn');
-        if (hb && hb.dataset.tgtkSig !== sig) { lb.remove(); lb = null; hb = null; }
-        if (!lb) {
-          lb = h('span', { id: 'tgtk-tlinkbar', class: 'tgtk-ttoolbar tgtk-oldmini', 'data-tgtk': '1' });
-          hb = tgBtn('', '自由裁剪 LINK 塔图（可同时更换 LINK 圣殿的塔图）', openLinkCrop, TGT_HEART);
-          hb.classList.add('tgtk-heartbtn');
-          hb.dataset.tgtkSig = sig;
-          lb.appendChild(hb);
-        }
-        if (lb.parentElement !== host) host.appendChild(lb); // 旧版：行尾，与行首的裁剪键对称
+      let hb = bar.querySelector('.tgtk-heartbtn');
+      if (hb && hb.dataset.tgtkSig !== sig) { hb.remove(); hb = null; }
+      if (!hb) {
+        hb = tgBtn('', '自由裁剪 LINK 塔图（可同时更换 LINK 圣殿的塔图）', openLinkCrop, TGT_HEART);
+        hb.classList.add('tgtk-heartbtn');
+        hb.dataset.tgtkSig = sig;
+        bar.insertBefore(hb, bar.firstChild);
       }
     }
   }
@@ -16635,7 +14762,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       el.closest('#tgtk-panel,#tgtk-crop,#tgtk-fab,#tgtk-ttoolbar,#tgtk-tlinkbar,[id^="tgtk-"]'));
     for (const doc of docs) {
       let det = null;
-      try { det = doc.querySelector('#tg-temple-detail') || doc.querySelector('#TB_window.temple'); } catch (e) {}
+      try { det = doc.querySelector('#tg-temple-detail'); } catch (e) {}
       const scopes = det ? [det, doc] : [doc];
       for (const s of scopes) {
         if (!input) {
@@ -16654,7 +14781,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             if (ours(el)) continue;
             const txt = String(el.textContent || '').replace(/\s+/g, '');
             if (!/修改|更换|上传|选择图片/.test(txt)) continue;
-            if (det && !det.contains(el) && !el.closest('#tg-temple-actions,.action')) continue;
+            if (det && !det.contains(el) && !el.closest('#tg-temple-actions')) continue;
             btn = el;
             break;
           }
@@ -16714,12 +14841,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return ossUrl;
   }
   const TGGC_LS = 'tgtk:gifcovers:v1';
+  const TGGC_BASE_LS = 'tgtk:gifbase:v1';  // 贴图当时站点封面的文件名：站点换图后旧贴图自动作废
   const TGGC_MAX = 10 * 1024 * 1024;   // 站点对塔图 GIF 的上限
   const TGGC_STORE = 720;              // 解码后单帧最大宽度（预览 / 编码都够用）
   const TGGC_CACHE = 12;               // 内存里最多缓存几帧
   const TGGC = {
     dec: null, count: 0, w: 0, h: 0, cache: new Map(),
-    binds: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
+    binds: {}, bases: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
   };
   function gcKb(n) {
     n = num(n);
@@ -16857,6 +14985,22 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     return null;
   }
+  /** 站点此刻显示的那张塔图（cover/<hash>.ext）：用来发现站点上的封面已经被换过 */
+  function gcSiteCoverHash(host) {
+    try {
+      const box = gcCoverBox(host);
+      if (!box) return '';
+      const imgs = box.querySelectorAll('img');
+      for (let i = 0; i < imgs.length; i++) {
+        const im = imgs[i];
+        if (im.closest && im.closest('.tgtk-gifov')) continue;
+        const m = String(im.getAttribute('src') || im.currentSrc || '')
+          .match(/cover\/[A-Za-z0-9_-]+\.(?:jpe?g|png|gif|webp)/i);
+        if (m) return m[0];
+      }
+    } catch (e) {}
+    return '';   // GIF 暂停时是 canvas，拿不到地址 → 跳过这次比对
+  }
   function gcPlaying(box) {
     if (box.querySelector('canvas')) return false;
     const imgs = box.querySelectorAll('img');
@@ -16929,39 +15073,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     gcSync(box);
   }
-  function gcPaintOldCard(card, url) {
-    const cur = String(card.style.backgroundImage || '');
-    let base = cur;
-    if (/^url\(["']?data:image\//i.test(cur)) {
-      base = card.__tgtkGifBase != null ? card.__tgtkGifBase : cur.slice(cur.indexOf('),') + 1);
-    } else {
-      card.__tgtkGifBase = cur;   // 站点自己的那层，先记下来
-    }
-    const want = 'url("' + url + '"),' + base;
-    if (cur !== want) card.style.backgroundImage = want;
-  }
-  function gcUnpaintOldCards(d) {
-    let cards = [];
-    try { cards = d.querySelectorAll('.item[data-id] .card[data-id]'); } catch (e) { return; }
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
-      if (card.__tgtkGifBase == null) continue;
-      try { card.style.backgroundImage = card.__tgtkGifBase; } catch (e) {}
-      card.__tgtkGifBase = null;
-    }
-  }
-  function gcApplyOld(d) {
-    let cards = [];
-    try { cards = d.querySelectorAll('.item[data-id] .card[data-id]'); } catch (e) { cards = []; }
-    for (let i = 0; i < cards.length; i++) {
-      const card = cards[i];
-      const m = /^(\d+)#(\d+)$/.exec(String(card.getAttribute('data-id') || ''));
-      if (!m) continue; // 旧版 LINK 卡是 cid_uid（两半拼图），一律不贴
-      const cid = m[2];
-      const url = TGGC.binds[cid + ':' + m[1]] || TGGC.binds[cid + ':*'];
-      if (url) gcPaintOldCard(card, url);
-    }
-  }
   function gcApplyAll() {
     if (!Object.keys(TGGC.binds).length) return;
     for (const d of allDocs()) {
@@ -16971,12 +15082,24 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         const host = hosts[i];
         const key = gcHostKey(host);
         if (!key) continue;
-        const url = TGGC.binds[key] || TGGC.binds[key.split(':')[0] + ':*'];
+        const cid = key.split(':')[0];
+        const bkey = TGGC.binds[key] ? key : (TGGC.binds[cid + ':*'] ? cid + ':*' : '');
+        const url = bkey ? TGGC.binds[bkey] : '';
         if (!url) continue;
+        /* 贴图时记下过站点封面文件名；现在站点上的封面换了一张（改过塔图）→ 旧贴图作废，
+           不能继续盖着新图（否则「修改塔图」后看到的还是换之前那张）。 */
+        const cur = gcSiteCoverHash(host);
+        if (cur) {
+          const base = TGGC.bases[bkey] || '';
+          if (base && base !== cur) {
+            gcDropCid(cid);
+            continue;
+          }
+          if (!base) { TGGC.bases[bkey] = cur; gcSaveBases(); }
+        }
         const box = gcCoverBox(host);
         if (box) gcMount(box, url);
       }
-      gcApplyOld(d);
     }
     TGGC.obs = TGGC.obs.filter((o) => {
       if (o.box && o.box.isConnected) return true;
@@ -16987,12 +15110,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function gcTempleish(node) {
     if (!node || node.nodeType !== 1) return false;
     if (/^tg-temple/.test(node.id || '')) return true;
-    try {
-      if (node.matches) {
-        if (node.matches('.card[data-id]')) return true;
-        if (node.matches('.item[data-id], .grail_list')) return true;
-      }
-    } catch (e) {}
     return !!(node.querySelector && node.querySelector(GC_SEL));
   }
   let gcSoonPending = 0;
@@ -17037,18 +15154,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           mo.observe(d.documentElement, { childList: true, subtree: true });
           TGGC.mos.push(mo);
         } catch (e) {}
-        try {
-          d.addEventListener('click', (e) => {
-            try {
-              if (!Object.keys(TGGC.binds).length) return;
-              const t = e.target;
-              const hit = t && t.closest && t.closest('.grail_user_tab, #pager1, .item[data-id], .grail_list');
-              if (!hit) return;
-              setTimeout(() => { try { gcApplyAll(); } catch (err) {} }, 60);
-              setTimeout(() => { try { gcApplyAll(); } catch (err) {} }, 320);
-            } catch (err) {}
-          }, true);
-        } catch (e) {}
       }
     };
     attach();
@@ -17081,10 +15186,57 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) {}
     return n;
   }
+  function gcSaveBases() {
+    try {
+      if (!Object.keys(TGGC.bases).length) HWIN.localStorage.removeItem(TGGC_BASE_LS);
+      else HWIN.localStorage.setItem(TGGC_BASE_LS, JSON.stringify(TGGC.bases));
+    } catch (e) {}
+  }
+  function gcLoadBases() {
+    try {
+      const o = JSON.parse(HWIN.localStorage.getItem(TGGC_BASE_LS) || 'null');
+      if (o && typeof o === 'object') {
+        Object.keys(o).forEach((k) => {
+          if (typeof o[k] === 'string' && /^cover\//.test(o[k])) TGGC.bases[k] = o[k];
+        });
+      }
+    } catch (e) {}
+  }
+  /** 丢弃某座塔的本地贴图（换过站点塔图 / 换新图后）：删绑定、删底图记录、摘掉页面上已经贴着的旧图 */
+  function gcDropCid(cid) {
+    cid = String(cid || '');
+    if (!cid) return 0;
+    const pre = cid + ':';
+    let n = 0;
+    Object.keys(TGGC.binds).forEach((k) => {
+      if (k.indexOf(pre) === 0) { delete TGGC.binds[k]; n++; }
+    });
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(pre) === 0) delete TGGC.bases[k]; });
+    if (!n) return 0;
+    gcSaveBinds();
+    gcSaveBases();
+    for (const d of allDocs()) {
+      let hosts;
+      try { hosts = d.querySelectorAll(GC_SEL); } catch (e) { continue; }
+      for (let i = 0; i < hosts.length; i++) {
+        const host = hosts[i];
+        const key = gcHostKey(host);
+        if (!key || key.split(':')[0] !== cid) continue;
+        const box = gcCoverBox(host);
+        if (!box) continue;
+        const ov = box.querySelector('.tgtk-gifov');
+        if (ov) ov.remove();
+        gcSync(box);
+      }
+    }
+    return n;
+  }
   function gcBind(cid, uid, url) {
     if (!cid || !url) return '';
     const key = String(cid) + ':' + String(uid || gcMyUid() || '*');
     TGGC.binds[key] = url;
+    // 贴图以「此刻的站点封面」为底：清掉此前的底图记录，gcApplyAll 会按当前封面重新记
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(String(cid) + ':') === 0) delete TGGC.bases[k]; });
     gcWarm(url);
     gcSaveBinds();
     gcApplyAll();
@@ -17092,20 +15244,22 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function gcClear() {
     TGGC.binds = {};
+    TGGC.bases = {};
     TGGC.obs.forEach((o) => { try { o.mo.disconnect(); } catch (e) {} });
     TGGC.obs = [];
     for (const d of allDocs()) {
       try {
         const list = d.querySelectorAll('.tgtk-gifov');
         for (let i = 0; i < list.length; i++) list[i].remove();
-        gcUnpaintOldCards(d);
       } catch (e) {}
     }
     gcSaveBinds();
+    gcSaveBases();
   }
   function gcCoverCount() { return Object.keys(TGGC.binds).length; }
   function startGifCovers() {
     const n = gcLoadBinds();
+    gcLoadBases();
     gcWatch();
     if (n) {
       gcApplyAll();
@@ -17265,10 +15419,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const refreshTip = () => {
       if (link) { tip.textContent = ''; return; }   // LINK 不要说明行（用户要求），信息都在按键和帧信息里
       if (gifMode) {
-        if (target.kind === 'old') {
-          tip.textContent = '旧版不支持 GIF 塔图：拖入 .gif 选一帧贴成封面即可（只在本机生效）';
-          return;
-        }
         if (st.img && !st.animated) {
           tip.textContent = gifOnly
             ? '静态图：只在本机贴图，站点上的塔图不动（取消「只更换封面」才直接换塔图）'
@@ -17801,6 +15951,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       const rw = Math.max(2, Math.round(hw));
       return renderRegion(s, rx, Math.round(o.sy), rw, Math.round(o.sh), rw, Math.round(o.sh));
     };
+    let gifBoundNow = false;   // 这次「确定」里已经贴过新封面/新帧（换图后不能被当成旧贴图清掉）
     const applyGif = async () => {
       if (st.img && !st.animated) {
         if (!link && !gifOnly) return true;         // 单塔没勾 → 走下面的换塔图
@@ -17817,9 +15968,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
           const wantOther = !!(chk.checked && partnerMine && link.linkCid);
           if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+          gifBoundNow = true;
           tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         } else {
           gcBind(target.cid, uid, gcCoverUrl(still, st.fit, st.box, 520));
+          gifBoundNow = true;
           tgToast('封面已贴好（只在本机生效，站点塔图没动）');
         }
         tgCropClose();
@@ -17833,11 +15986,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
         const wantOther = !!(chk.checked && partnerMine && link.linkCid);
         if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+        gifBoundNow = true;
         tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         tgCropClose();
         return false;
       }
       gcBind(target.cid, uid, gcCoverUrl(fr, st.fit, st.box, 520));
+      gifBoundNow = true;
       if (gifOnly || !st.animated) {
         tgToast(gifOnly ? '封面已贴好（只在本机生效，站点上的 GIF 没动）'
           : '封面已贴好（GIF 还是站点原来那张）');
@@ -17852,6 +16007,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     };
     const ok = tgBtn('确定并更换', '按所选画质导出后上传', async () => {
       ok.disabled = true;
+      gifBoundNow = false;
       try {
         if (gifMode && !(await applyGif())) { ok.disabled = false; return; }
         try { await ensureUrl(); } catch (e) {}
@@ -17874,11 +16030,14 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             await tgUpload(link.linkCid, link.linkUid, b.dataUrl, b.mime);
           }
           try {
-            const im = target.kind === 'old'
-              ? target.doc.querySelector('#TB_window.temple img.cover')
-              : target.doc.querySelector('#tg-temple-detail img');
+            const im = target.doc.querySelector('#tg-temple-detail img');
             if (im) im.src = a.dataUrl;
           } catch (e) {}
+          // 站点上的塔图换新了：之前贴在本机的旧封面（GIF 选帧 / 裁剪贴图）作废，
+          // 否则刷新后它还会盖住新图，看着像「塔图没换成功」
+          gcDropCid(target.cid);
+          if (b) gcDropCid(link.linkCid);
+          pinAllReset();   // 置顶队列里的旧 Cover 也要重拉，否则个人圣殿卡还是旧图
           tgToast(b ? '本塔与 LINK 塔的塔图都已更换，刷新后完全生效' : '塔图已更换，刷新后完全生效');
           tgCropClose();
           ok.disabled = false;
@@ -17889,6 +16048,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (canonSelf && !selfSide.animated) {
           tip.textContent = '正在按原地址提交…';
           await tgPostCover(target.cid, target.uid, canonSelf);
+          gcDropCid(target.cid);
+          pinAllReset();
           tgToast('塔图已更换（原地址提交），刷新页面就能看到新图');
           tgCropClose();
           ok.disabled = false;
@@ -17904,15 +16065,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             (target.root && target.root.querySelector &&
               target.root.querySelector('#tg-temple-actions')) ||
             (target.doc && target.doc.querySelector &&
-              target.doc.querySelector('#tg-temple-detail #tg-temple-actions')) ||
-            (target.kind === 'old' && target.doc && target.doc.querySelector &&
-              target.doc.querySelector('#TB_window.temple input[type="file"],#TB_window.temple .modify'))
+              target.doc.querySelector('#tg-temple-detail #tg-temple-actions'))
           );
         } catch (e) {}
         if (out.url) {
           tip.textContent = '正在提交原图地址…（' + (out.w ? out.w + '×' + out.h : '原图') + '）';
           await tgPostCover(target.cid, target.uid, out.url);
+          gcDropCid(target.cid);
+          pinAllReset();
         } else if (out.animated && tgSiteGifUpload(target, out)) {
+          // 刚在 GIF 选帧里贴过新帧就留着；否则旧贴图挡住新 GIF，作废
+          if (!gifBoundNow) gcDropCid(target.cid);
+          pinAllReset();
           ok.disabled = false;
           return;
         } else if (out.animated && target.uid && !ownActs) {
@@ -17920,6 +16084,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         } else if (out.animated) {
           tip.textContent = 'GIF 上传入口没接住，改按静态图上传（只保留第一帧）…';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
           tgToast('已按静态图上传：GIF 动图请用站点自己的「修改」换');
           tgCropClose();
           ok.disabled = false;
@@ -17929,11 +16095,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             ? '站点上传入口没找到，改用工具箱直传…'
             : '正在上传…（' + out.w + '×' + out.h + '）';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
         }
         try {
-          const im = target.kind === 'old'
-            ? target.doc.querySelector('#TB_window.temple img.cover')
-            : target.doc.querySelector('#tg-temple-detail img');
+          const im = target.doc.querySelector('#tg-temple-detail img');
           if (im && out.dataUrl) im.src = out.dataUrl;
         } catch (e) {}
         tgToast('塔图已更换，刷新后完全生效');
@@ -18094,10 +16260,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   const TUI = { pins: [], bots: [], on: true, botOn: true, cols: 4, ts: 0 };
   let tuiUiRefresh = null; // buildUI 里挂上：名单 / 列数从别处变了就刷新面板
-  let cldReady = false; // 拉过一次之后才允许往回写，避免启动时把云端盖成空
-  let cldPushTimer = 0;
-  let cldStatEl = null;
-  let cldStatMsg = '';
   function tuiIds(list) {
     const out = [];
     (Array.isArray(list) ? list : []).forEach((x) => {
@@ -18129,7 +16291,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       localStorage.setItem(LS_TUI, JSON.stringify(TUI));
     } catch (e) {}
     if (bump !== false) {
-      cldPushSoon();
       try { scheduleSync(); } catch (e) {}
     }
   }
@@ -18143,203 +16304,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (tuiRead() && tuiUiRefresh) tuiUiRefresh();
     });
   } catch (e) {}
-  const CLD_KEY = 'tgtk_templeui';
-  function cldFrameList() {
-    const list = [];
-    const push = (w) => {
-      try {
-        if (w && list.indexOf(w) < 0) list.push(w);
-      } catch (e) {}
-    };
-    push(window);
-    push(HWIN);
-    WINS.forEach(push);
-    for (let i = 0; i < list.length && i < 10; i++) {
-      try {
-        const fr = list[i].frames;
-        for (let k = 0; k < fr.length && k < 12; k++) push(fr[k]);
-      } catch (e) {}
-    }
-    return list;
-  }
-  function cldFromApp(app) {
-    try {
-      const cs = app && app.cloud_settings;
-      if (!cs || typeof cs.update !== 'function') return null;
-      if (typeof cs.getAll === 'function' || typeof cs.get === 'function') return cs;
-    } catch (e) {}
-    return null;
-  }
-  let cldWhere = '';
-  function cldPick() {
-    try {
-      if (typeof chiiApp !== 'undefined') {
-        const cs = cldFromApp(chiiApp);
-        if (cs) {
-          cldWhere = 'chiiApp';
-          return cs;
-        }
-      }
-    } catch (e) {}
-    const frames = cldFrameList();
-    for (let i = 0; i < frames.length; i++) {
-      const w = frames[i];
-      try {
-        const cs = cldFromApp(w.chiiApp);
-        if (cs) {
-          cldWhere = w === window ? 'self.chiiApp' : w === HWIN ? 'top.chiiApp' : 'frame.chiiApp';
-          return cs;
-        }
-      } catch (e) {}
-    }
-    return null;
-  }
-  function cldApi() {
-    return cldPick();
-  }
-  function cldDiag() {
-    const safe = (fn) => {
-      try {
-        return fn();
-      } catch (e) {
-        return 'ERR:' + ((e && e.message) || e);
-      }
-    };
-    const frames = cldFrameList();
-    const detail = frames.map((w, i) => {
-      const tag = w === window ? 'self' : w === HWIN ? 'top' : 'frame#' + i;
-      return safe(() => {
-        const app = w.chiiApp;
-        if (!app) return tag + ':无';
-        const cs = app.cloud_settings;
-        if (cs) return tag + ':cloud_settings[' + Object.keys(cs).join('/') + ']';
-        return tag + ':chiiApp 存在但没有 cloud_settings';
-      });
-    });
-    return {
-      host: HOST.outer ? 'iframe（组件）' : '顶层（可能是油猴脚本）',
-      frames: frames.length,
-      作用域里有没有chiiApp: safe(() => (typeof chiiApp !== 'undefined' ? '有' : '无')),
-      detail,
-    };
-  }
-  function cldSetStat(text) {
-    cldStatMsg = text;
-    if (cldStatEl) cldStatEl.textContent = text;
-  }
-  function cldSnapshot() {
-    return {
-      v: 1, ts: TUI.ts || 0,
-      pins: TUI.pins.slice(), bots: TUI.bots.slice(),
-      on: !!TUI.on, botOn: !!TUI.botOn, cols: TUI.cols,
-    };
-  }
-  function cldPushSoon() {
-    if (!cldReady || !cldApi()) return;
-    clearTimeout(cldPushTimer);
-    cldPushTimer = setTimeout(() => {
-      cldPush().catch(() => {});
-    }, 700);
-  }
-  async function cldPush() {
-    const cs = cldApi();
-    if (!cs) return false;
-    if (!TUI.ts) {
-      TUI.ts = Date.now();
-      tuiSave(false);
-    }
-    try {
-      await Promise.resolve(cs.update({ [CLD_KEY]: JSON.stringify(cldSnapshot()) }));
-      try {
-        if (typeof cs.save === 'function') await Promise.resolve(cs.save());
-      } catch (e) {}
-      return true;
-    } catch (e) {
-      cldSetStat('云设置：写入失败（改动已存在本机，本地照常生效）');
-      return false;
-    }
-  }
-  let cldTry = 0;
-  let cldLastTry = 0;
-  let cldPulled = false; // 成功读到过云端就不再重复拉（避免状态行被「已连接」覆盖）
-  function cldRetrySilent() {
-    if (cldTry >= 3) {
-      const d = cldDiag();
-      try {
-        console.log('[小圣杯工具箱] 云设置不可用：', d);
-      } catch (e) {}
-      return false;
-    }
-    cldTry++;
-    setTimeout(() => {
-      cldPull().catch(() => {});
-    }, 1500 * cldTry);
-    return true;
-  }
-  async function cldPull() {
-    if (cldPulled) return false;
-    const cs = cldApi();
-    cldLastTry = Date.now();
-    if (!cs) {
-      cldSetStat(
-        HOST.outer
-          ? '云设置：组件里没找到 chiiApp（改动只存本机）'
-          : '云设置：当前不是组件环境，用不了云设置（改动只存本机）'
-      );
-      cldRetrySilent();
-      return false;
-    }
-    cldTry = 0;
-    try {
-      console.log('[小圣杯工具箱] 云设置已接上：' + cldWhere);
-    } catch (e) {}
-    let raw = null;
-    try {
-      let bag;
-      if (typeof cs.getAll === 'function') {
-        const all = await Promise.resolve(cs.getAll());
-        bag = typeof all === 'string' ? JSON.parse(all || '{}') : all || {};
-        raw = bag[CLD_KEY];
-      } else {
-        raw = await Promise.resolve(cs.get(CLD_KEY));
-      }
-      if (typeof raw === 'string') raw = JSON.parse(raw);
-    } catch (e) {
-      cldSetStat('云设置：读取失败，先按本机来（稍后自动重试）');
-      cldRetrySilent();
-      return false;
-    }
-    cldPulled = true;
-    cldReady = true;
-    const remoteTs = num0(raw && raw.ts);
-    const localTs = num0(TUI.ts);
-    if (raw && Array.isArray(raw.pins) && remoteTs > localTs) {
-      TUI.pins = tuiIds(raw.pins);
-      TUI.bots = tuiIds(raw.bots).filter((x) => TUI.pins.indexOf(x) < 0);
-      TUI.on = raw.on !== false;
-      TUI.botOn = raw.botOn !== false;
-      TUI.cols = [4, 5, 6].includes(Number(raw.cols)) ? Number(raw.cols) : 4;
-      TUI.ts = remoteTs;
-      tuiSave(false);
-      if (tuiUiRefresh) tuiUiRefresh();
-      if (pinUiRefresh) pinUiRefresh();
-      pinRefreshSnaps();
-      cldSetStat(
-        `云设置：已从云端同步（${TUI.pins.length} 座置顶` +
-          (TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : '') +
-          ` · 每行 ${TUI.cols} 个）`
-      );
-      return true;
-    }
-    cldSetStat(
-      `云设置：已连接` +
-        (TUI.pins.length || TUI.bots.length
-          ? `（${TUI.pins.length} 座置顶${TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : ''}）`
-          : '')
-    );
-    if (!raw || remoteTs < localTs) cldPushSoon();
-    return false;
-  }
   let pinSnap = Object.create(null); // { cid: { at, obj } } 置顶塔的快照（工具箱列表显示用）
   let pinNames = Object.create(null); // cid → 角色名（快照里没名字时兜底，刷新后不会退回 #id）
   try {
@@ -18626,6 +16590,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     pinAll.busy = p;
     return p;
   }
+  /** 丢掉全量队列缓存（换过塔图后队列里的 Cover 还是旧图，必须重新拉一遍） */
+  function pinAllReset() {
+    pinAll.items = null; pinAll.at = 0; pinAll.busy = null; pinAll.busyUser = ''; pinAll.failAt = 0; pinAll.user = '';
+    try { localStorage.removeItem(PIN_ALL_LS); } catch (e) {}
+  }
   let pinReloadAt = 0;
   let pinSoftTryAt = 0;
   function pinHasOwnGrid() {
@@ -18902,7 +16871,19 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (!info || !value || !Array.isArray(value.Items) || !ordered || !ordered.length) return false;
     const size = Math.max(1, info.size || value.Items.length || 24);
     const start = (Math.max(1, info.page) - 1) * size;
-    const pageItems = ordered.slice(start, start + size);
+    let pageItems = ordered.slice(start, start + size);
+    /* 全量队列（含落盘缓存）里的塔对象可能已经是几分钟前的：刚改过塔图，里面的 Cover 还是旧图。
+       拿它当这一页的数据，个人圣殿卡就显示旧图（角色详情页走的是另一个接口，是新图）。
+       顺序照置顶队列，但同一角色的对象优先用本次响应里的新数据；只有跨页挪进来的才用缓存对象。 */
+    const fresh = Object.create(null);
+    for (let i = 0; i < value.Items.length; i++) {
+      const it = value.Items[i];
+      if (it && it.CharacterId != null) fresh[String(it.CharacterId)] = it;
+    }
+    pageItems = pageItems.map((x) => {
+      if (!x || x.CharacterId == null) return x;
+      return fresh[String(x.CharacterId)] || x;
+    });
     if (!pageItems.length) {
       value.Items = [];
       value.TotalItems = ordered.length;
@@ -19606,13 +17587,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (m) return decodeURIComponent(m[1]);
     } catch (e) {}
     try {
-      const a = d.querySelector(
-        '#grail a[href*="/user/"], [id^="grail"] a[href*="/user/"], .grail_list a[href*="/user/"], .grailBox a[href*="/user/"]'
-      );
-      const m = a && /\/user\/([^/?#]+)/.exec(a.getAttribute('href') || '');
-      if (m) return decodeURIComponent(m[1]);
-    } catch (e) {}
-    try {
       return guessedUsername() || '';
     } catch (e) {
       return '';
@@ -19740,17 +17714,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function starCharaScope(d) {
     try {
       const mods = d.querySelectorAll(
-        '#tg-modal, [id^="tg-modal"], dialog.tinygrail, [id*="character-modal" i], #TB_window, ' +
+        '#tg-modal, [id^="tg-modal"], dialog.tinygrail, [id*="character-modal" i], ' +
         '.dialog, .new_dialog'
       );
       for (let i = mods.length - 1; i >= 0; i--) {
         const m = mods[i];
         if (!m || !m.isConnected) continue;
-        const box = m.querySelector('#grailBox, [id^="grailBox"]');
-        if (box && /(^|\s)chara\d+(\s|$)/.test(String(box.className || ''))) {
-          if (tgNodeVisible(m)) return m;
-          continue;
-        }
         if (!m.querySelector(
           '[id^="tg-trade-box"], [id^="tg-ico-box"], [id^="tg-character"], [data-character-id]'
         )) continue;
@@ -19768,34 +17737,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (starCharaScope(d) !== d) return true;
     try {
       if (d.querySelector('[id^="tg-trade-box-temple"] > .item')) return true;
-      let cid = '';
-      let same = 0;
-      const cards = d.querySelectorAll('.item[data-id]');
-      for (let i = 0; i < cards.length && i < 60; i++) {
-        const c = starCardCid(cards[i]);
-        if (!c) continue;
-        if (!cid) cid = c;
-        if (c === cid) same++;
-        else return false;
-      }
-      if (cid && same >= 2) return true;
     } catch (e) {}
     return false;
-  }
-  function starCidOf(card) {
-    const cands = [];
-    const push = (el) => {
-      const id = el && el.getAttribute ? pinCardCid(el) : '';
-      if (id && cands.indexOf(id) < 0) cands.push(id);
-    };
-    push(card);
-    if (card.querySelectorAll) {
-      card.querySelectorAll('[data-id], [data-character-id]').forEach(push);
-    }
-    for (let i = 0; i < cands.length; i++) if (cands[i] in starMap) return cands[i];
-    const byCover = pinCidByCover(pinCoverKey(pinCardCover(card)));
-    if (byCover && byCover in starMap) return byCover;
-    return cands[0] || byCover || '';
   }
   const STAR_NUM_RE = /^[+\-–—✦★\s]*\d+(?:[.,]\d+)?%?$/;
   function starNumNode(card, box) {
@@ -20272,17 +18215,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         push(el);
       });
     } catch (e) {}
-    let onUserPage = false;
-    try {
-      onUserPage = /^\/user\//.test(String((d.defaultView && d.defaultView.location && d.defaultView.location.pathname) || ''));
-    } catch (e) {}
-    try {
-      d.querySelectorAll('#grail .grail_list, #grail .temple_list').forEach((el) => {
-        if (!onUserPage && !el.querySelector('.item[data-id] .title, .item[data-id] .name')) return;
-        if (!el.querySelector('.item[data-id]')) return;
-        push(el);
-      });
-    } catch (e) {}
     return out;
   }
   function locateGrids(d) {
@@ -20349,7 +18281,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function locateHasAny() {
     if (locatePanelRoot()) return true;
-    if (locateOldRoot()) return true;
     return !!locateGridAny();
   }
   function locateCardOf(d, cid) {
@@ -20545,7 +18476,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       locatePending = { cid: '', at: 0 };
       return;
     }
-    if (!locateGridAny() && !locateOldRoot()) return;
+    if (!locateGridAny()) return;
     locatePendingBusy = true;
     const id = locatePending.cid;
     locatePending = { cid: '', at: 0 };
@@ -20702,7 +18633,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           if (!ccid) {
             try {
               const scope0 = starCharaScope(d);
-              const anyCard = scope0.querySelector('.item[data-id]');
+              const anyCard = scope0.querySelector('#tg-trade-box-temple .item, [data-character-id]');
               const c0 = anyCard && starCardCid(anyCard);
               if (c0) ccid = c0;
             } catch (e) {}
@@ -20717,9 +18648,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           const scope = starCharaScope(d);
           const cards = [];
           [
-            '.item[data-id]',
             '[id^="tg-trade-box-temple"] > .item',
-            '.grail_list > .item',
           ].forEach((sel) => {
             try {
               scope.querySelectorAll(sel).forEach((c) => {
@@ -20760,12 +18689,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         ) {
           starMapLoad(owner);
         }
-        d.querySelectorAll('#grail .grail_list .item, #grail .temple_list .item').forEach((card) => {
-          if (card.closest && card.closest('.link_list, .chara_list, .init_list')) return;
-          const cid = starCidOf(card);
-          if (cid) pinPillFor(card, cid);
-          if (cid && S.gxStarPill && owner && cid in starMap) starPillPaint(card, starMap[cid]);
-        });
       } catch (e) {}
       try {
         for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-modal, #tg-rakuen-home-assets-tab')) {
@@ -20818,209 +18741,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       clearTimeout(pinToastTimer);
       pinToastTimer = setTimeout(() => pinToastEl.classList.remove('tgtk-toast-on'), 1600);
     } catch (e) {}
-  }
-  function gxDivHook() {
-    for (const d of allDocs()) {
-      if (!d || !d.querySelector || d.__tgtkDivBound) continue;
-      try {
-        d.__tgtkDivBound = true;
-        d.addEventListener(
-          'click',
-          function (e) {
-            const t = e.target;
-            if (!t || !t.closest) return;
-            const btn = t.closest('#testButton');
-            if (!btn || !d.querySelector('#grailBox2 .user_info')) return;
-            e.preventDefault();
-            e.stopPropagation();
-            gxDivShow(d);
-          },
-          true
-        );
-      } catch (e) {}
-    }
-  }
-  function gxDivRow(doc, label, value, cls) {
-    return tgH(
-      doc,
-      'div',
-      { class: 'tgtk-div-row' + (cls ? ' ' + cls : '') },
-      tgH(doc, 'span', null, label),
-      tgH(doc, 'b', null, value)
-    );
-  }
-  function gxDivShow(doc) {
-    let old = null;
-    try { old = doc.getElementById('tgtk-div'); } catch (e) {}
-    if (old) old.remove();
-    const dlg = tgH(doc, 'dialog', { id: 'tgtk-div', class: 'tgtk-div', 'data-tgtk': '1' });
-    const close = () => {
-      try { if (dlg.close) dlg.close(); } catch (e) {}
-      try { dlg.remove(); } catch (e) {}
-    };
-    const body = tgH(doc, 'div', { class: 'tgtk-div-body' }, tgH(doc, 'div', { class: 'tgtk-div-msg' }, '读取中…'));
-    dlg.appendChild(
-      tgH(
-        doc,
-        'div',
-        { class: 'tgtk-div-hd' },
-        tgH(doc, 'b', null, '股息预测'),
-        tgH(doc, 'button', { class: 'tgtk-div-x', type: 'button', title: '关闭', onclick: close }, '×')
-      )
-    );
-    dlg.appendChild(body);
-    (doc.body || doc.documentElement).appendChild(dlg);
-    try {
-      if (typeof dlg.showModal === 'function') dlg.showModal();
-      else dlg.setAttribute('open', '');
-    } catch (e) {
-      try { dlg.setAttribute('open', ''); } catch (err) {}
-    }
-    try { dlg.focus({ preventScroll: true }); } catch (e) {}
-    dlg.addEventListener('cancel', (e) => {
-      e.preventDefault();
-      close();
-    });
-    dlg.addEventListener('click', (e) => {
-      if (e.target === dlg) close();
-    });
-    api('event/share/bonus/test')
-      .then((v) => {
-        const share = num(v && v.Share);
-        const tax = num(v && v.Tax);
-        const net = Math.max(0, share - tax);
-        const deg = share > 0 ? Math.round((net / share) * 3600) / 10 : 0;
-        const donut = tgH(doc, 'div', { class: 'tgtk-div-donut' });
-        try { donut.style.setProperty('--tgtk-deg', deg + 'deg'); } catch (e) {}
-        body.textContent = '';
-        body.appendChild(
-          tgH(
-            doc,
-            'div',
-            { class: 'tgtk-div-top' },
-            donut,
-            tgH(
-              doc,
-              'div',
-              { class: 'tgtk-div-legend' },
-              tgH(doc, 'span', null, tgH(doc, 'i', { class: 'pk' }), '税后收入'),
-              tgH(doc, 'span', null, tgH(doc, 'i', { class: 'bl' }), '个人所得税')
-            )
-          )
-        );
-        body.appendChild(
-          tgH(
-            doc,
-            'div',
-            { class: 'tgtk-div-rows' },
-            gxDivRow(doc, '计息股份', fmt(num(v && v.Total)) + ' 股'),
-            gxDivRow(doc, '圣殿数量', fmt(num(v && v.Temples)) + ' 座'),
-            gxDivRow(doc, '预期股息', '₵' + fmt(share, 2)),
-            gxDivRow(doc, '个人所得税', '₵' + fmt(tax, 2), 'tgtk-div-tax'),
-            gxDivRow(doc, '税率', (share > 0 ? Math.round((tax / share) * 100) : 0) + '%')
-          )
-        );
-        body.appendChild(
-          tgH(
-            doc,
-            'div',
-            { class: 'tgtk-div-net' },
-            tgH(doc, 'span', null, '税后收入'),
-            tgH(doc, 'b', null, '₵' + fmt(net, 2))
-          )
-        );
-      })
-      .catch((err) => {
-        body.textContent = '';
-        body.appendChild(
-          tgH(doc, 'div', { class: 'tgtk-div-msg' }, '读取失败：' + String((err && err.message) || err || '未知错误'))
-        );
-      });
-  }
-  function gxIcoNextNeed(box) {
-    const bold = box.querySelector('.desc .bold');
-    const t = (bold && bold.textContent) || '';
-    const m = /投入\s*[₵¥]?\s*([\d,]+)/.exec(t);
-    if (m) return num(String(m[1]).replace(/,/g, ''));
-    const tm = /已筹集\s*[₵¥]?\s*([\d,]+)/.exec(t);
-    if (!tm) return 0;
-    const total = num(String(tm[1]).replace(/,/g, ''));
-    const pre = box.querySelector('.predicted .tag');
-    const lm = /level\s*(\d+)/i.exec((pre && pre.textContent) || '');
-    const lv = lm ? num(lm[1]) : 0;
-    let next = 600000;
-    for (let i = 1; i <= lv; i++) next += Math.pow(i + 1, 2) * 100000;
-    return Math.max(0, next - total);
-  }
-  function gxIcoNextBtn() {
-    for (const d of allDocs()) {
-      let box = null;
-      try { box = d.getElementById('grailBox'); } catch (e) { continue; }
-      if (!box || !box.querySelector || !box.querySelector('.predicted')) continue; // 只认 ICO 页
-      const descs = box.querySelectorAll('.desc');
-      let desc = null;
-      for (let i = 0; i < descs.length; i++) {
-        if (/追加注资请在下方输入金额/.test(descs[i].textContent || '')) { desc = descs[i]; break; }
-      }
-      if (!desc || desc.querySelector('.tgtk-iconext')) continue;
-      const btn = tgH(
-        d,
-        'button',
-        { class: 'tgtk-iconext', type: 'button', title: '自动填入「升到下一等级」还差的金额' },
-        '下一级'
-      );
-      btn.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        const trade = box.querySelector('.trade');
-        const input = trade && trade.querySelector('input.money');
-        if (!input) return;
-        const need = gxIcoNextNeed(box);
-        input.value = String(Math.max(5000, Math.ceil(need > 0 ? need : 0)));
-        const win = d.defaultView || window;
-        try { input.dispatchEvent(new win.Event('input', { bubbles: true })); } catch (err) {}
-        try { input.dispatchEvent(new win.Event('change', { bubbles: true })); } catch (err) {}
-      });
-      desc.appendChild(btn);
-    }
-  }
-  function gxIcoListedTag() {
-    for (const d of allDocs()) {
-      let box = null;
-      try {
-        box = d.getElementById('grailBox');
-      } catch (e) {
-        continue;
-      }
-      if (!box || !box.querySelector) continue;
-      const pred = box.querySelector('.predicted');
-      if (!pred) continue;
-      const tagEl = pred.querySelector('.tag');
-      const lm = /level\s*(\d+)/i.exec((tagEl && tagEl.textContent) || '');
-      const lv = lm ? num(lm[1]) : 0;
-      if (!lv) continue;
-      const want = '上市 Lv' + icoListedLevel(lv);
-      let tag = pred.querySelector('.tgtk-icolv');
-      if (!tag) {
-        tag = tgH(d, 'span', { class: 'tgtk-icolv', title: '按 ICO 等级推算的上市后角色等级' }, want);
-        let host = pred;
-        let len = Infinity;
-        for (const el of pred.querySelectorAll('div,span,em,p,b,i')) {
-          const t = el.textContent || '';
-          if (!/发行价/.test(t)) continue;
-          if (t.length < len) {
-            len = t.length;
-            host = el;
-          }
-        }
-        try {
-          host.appendChild(tag);
-        } catch (e) {
-          continue;
-        }
-      }
-      if (tag.textContent !== want) tag.textContent = want;
-    }
   }
   function gxIcoPrice(box) {
     let t = '';
@@ -21243,10 +18963,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function gxIcoRoots(d) {
     const out = [];
     try {
-      const ob = d.getElementById('grailBox');
-      if (ob && ob.querySelector && ob.querySelector('.predicted')) out.push({ root: ob, kind: 'old' });
-    } catch (e) {}
-    try {
       let nb = d.getElementById('tg-ico-box');
       if (!nb) {
         try { nb = d.querySelector('[id^="tg-ico-box"], [id*="ico-box" i], [id^="tg-ico-"][data-character-id]'); } catch (e) {}
@@ -21295,30 +19011,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         const kind = box.kind;
         const price = gxIcoPrice(root);
         if (!price) continue;
-        const rows = kind === 'new'
-          ? root.querySelectorAll(
-              '[data-amount][data-rank], [data-user-name][data-amount], #tg-ico-box-user-list [data-user-name], ' +
-              '#tg-ico-box-user-list > div, [id*="ico-box-user-list" i] > div'
-            )
-          : root.querySelectorAll('.users .user');
+        const rows = root.querySelectorAll(
+          '[data-amount][data-rank], [data-user-name][data-amount], #tg-ico-box-user-list [data-user-name], ' +
+          '#tg-ico-box-user-list > div, [id*="ico-box-user-list" i] > div'
+        );
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           let name = '';
           let rank = i + 1;
           let el = null;
-          if (kind === 'new') {
-            name = String(row.getAttribute('data-user-name') || '');
-            rank = num(row.getAttribute('data-rank')) || i + 1;
-            el = gxIcoBadge(row);
-          } else {
-            const a = row.querySelector('a[href*="/user/"]');
-            if (a) {
-              const href = String(a.getAttribute('href') || '');
-              const p = href.indexOf('/user/');
-              if (p >= 0) name = href.slice(p + 6).split(/[/?#]/)[0];
-            }
-            el = row.querySelector('.tag.board');
-          }
+          name = String(row.getAttribute('data-user-name') || '');
+          rank = num(row.getAttribute('data-rank')) || i + 1;
+          el = gxIcoBadge(row);
           if (!el) continue;
           if (rank > 3 && !(me && name === me)) continue;
           const on = el.classList.contains('tgtk-share-on');
@@ -21351,27 +19055,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function startGrailExtras() {
     if (gxTimer) return;
-    if (!GX.bound) {
-      GX.bound = true;
-      DOCS.forEach((d) => {
-        try {
-          d.addEventListener(
-            'click',
-            (e) => {
-              const pop = HDOC.getElementById('tgtk-gxpop');
-              if (!pop) return;
-              if (pop.contains(e.target)) return;
-              if (e.target && e.target.closest && e.target.closest('#auctionHistoryButton,#auctionButton,#tgtk-gx-auction')) return;
-              pop.remove();
-            },
-            true
-          );
-          d.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') gxHidePop();
-          });
-        } catch (e) {}
-      });
-    }
   const RFA = { cid: '', pop: null, off: null, mo: null, moRoot: null, style: null,
     running: false, stop: false, confirming: false, target: 0, targetStr: '',
     spent: 0, hammers: 0, status: '', last: '', done: false,
@@ -21834,7 +19517,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
               for (const d of allDocs()) {
                 try {
                   if (d.querySelector(
-                    '#grailBox, [id^="grailBox"], .grail_list, .item[data-id], ' +
                     '[data-character-id], [id^="tg-"], a[href*="tinygrail.com"]'
                   )) {
                     GX.pageEver = true;
@@ -21849,40 +19531,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         gxStartWatch();
         try { pinEnsureSorted(); } catch (e) {}
         try { if (Date.now() > (pinReloadAt || 0)) pinApplyOrder(); } catch (e) {}
-        gxDedupeBoxes(); // 每轮兜底：重复框也可能是懒加载之后才出现的
         gxMountSize(); // 角色页内嵌的圣殿尺寸开关，每轮确认还在
-        const rec = gxBox();
-        if (rec) {
-          if (isIcoPage(rec.cid)) {
-            const old = rec.box.querySelector('#tgtk-gx-auction');
-            if (old) old.remove();
-            const tc = rec.box.querySelector('.tgtk-gx-temples');
-            if (tc) tc.remove();
-            GX.cache[rec.cid] = null;
-          } else {
-            gxTempleSize(rec);
-            gxMarkTemples(rec).catch(() => {});
-            gxHijack(rec);
-            const cached = GX.cache[rec.cid];
-            if (cached) {
-              gxDrawAuction(rec, cached);
-              gxDrawTempleCount(rec, cached.temples);
-            }
-            if (!cached || Date.now() - cached.at > 60000) {
-              gxData(rec.cid)
-                .then((d) => {
-                  if (!d) return;
-                  const now = gxBox();
-                  if (!now || String(now.cid) !== String(rec.cid)) return;
-                  gxDrawAuction(now, d);
-                  gxDrawTempleCount(now, d.temples);
-                })
-                .catch(() => {});
-            }
-          }
-        } else {
-          gxTempleSize(null);
-        }
         let nrec = gxNewBox();
         if (!nrec) {
           const cid = String(currentCharacterId() || '');
@@ -21923,22 +19572,15 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         }
         gxNewBidModal();
         gxBonus().catch(() => {});
-        gxUserHome();
-        gxStarLog();
         tgTempleTools();
         try { rfTick(); } catch (e) {}
         const safeTick = (fn) => { try { fn(); } catch (e) {} };
-        safeTick(gxDivHook);
         safeTick(gxUserTempleFill);
-        safeTick(gxIcoNextBtn);
-        safeTick(gxIcoListedTag);
         safeTick(gxIcoShares);
         safeTick(applyTempleCols);
         safeTick(pinInstallAll);
         safeTick(pinDecorTick);
         safeTick(pinRefreshSnaps);
-        safeTick(mountDockSwitch);
-        safeTick(syncFabVisible);
         gxTopWeek().catch(() => {});
       } catch (e) {}
     };
@@ -22006,87 +19648,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (b === els.tradeRead) b.textContent = v ? '读取中…' : '读取挂单';
     });
   }
-  function dockBar() {
-    let d = null;
-    try {
-      d = HDOC.getElementById('dock');
-    } catch (e) {
-      return null;
-    }
-    if (!d) return null;
-    try {
-      const r = d.getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-    } catch (e) {
-      return null;
-    }
-    return d;
-  }
-  function syncFabVisible() {
-    const fab = HDOC.getElementById('tgtk-fab');
-    if (!fab) return;
-    const hide = !!S.fabHidden && !!dockBar();
-    if (fab.hidden !== hide) fab.hidden = hide;
-    if (hide && els && els.panel && !els.panel.hidden) togglePanel(false);
-    const sw = HDOC.getElementById('tgtk-docksw');
-    if (sw) {
-      if (sw.classList.contains('tgtk-on') === hide) {
-        sw.classList.toggle('tgtk-on', !hide);
-        sw.classList.toggle('tgtk-off', hide);
-      }
-      const tip = (hide ? '显示' : '隐藏') + '工具箱（Alt+T）';
-      if (sw.title !== tip) sw.title = tip;
-    }
-  }
-  function toggleFab(force) {
-    S.fabHidden = force === undefined ? !S.fabHidden : !!force;
-    persist();
-    syncFabVisible();
-  }
-  function mountDockSwitch() {
-    if (HDOC.getElementById('tgtk-docksw')) return;
-    const dock = dockBar();
-    if (!dock) return;
-    const ul = dock.querySelector('ul') || dock;
-    const a = HDOC.createElement('a');
-    a.id = 'tgtk-docksw';
-    a.href = 'javascript:void(0);';
-    a.setAttribute('role', 'button');
-    a.title = '隐藏工具箱（Alt+T）';
-    const NS = 'http://www.w3.org/2000/svg';
-    const svg = HDOC.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', '17');
-    svg.setAttribute('height', '17');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.9');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    [
-      ['rect', { x: '3', y: '7.5', width: '18', height: '12', rx: '2.5' }],
-      ['path', { d: 'M9 7.5V5.6A1.6 1.6 0 0 1 10.6 4h2.8A1.6 1.6 0 0 1 15 5.6v1.9' }],
-      ['path', { d: 'M3 12.5h18' }],
-      ['path', { d: 'M10.5 12.5v2.2h3v-2.2' }],
-    ].forEach(([tag, attrs]) => {
-      const el = HDOC.createElementNS(NS, tag);
-      Object.keys(attrs).forEach((k) => el.setAttribute(k, attrs[k]));
-      svg.appendChild(el);
-    });
-    a.appendChild(svg);
-    a.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleFab();
-    });
-    const li = HDOC.createElement('li');
-    li.className = 'tgtk-dockitem';
-    li.appendChild(a);
-    const last = ul.querySelector('li.last') || ul.lastElementChild;
-    if (last && last.parentNode === ul) ul.insertBefore(li, last);
-    else ul.appendChild(li);
-    syncFabVisible();
-  }
   function togglePanel(force) {
     if (els && els.panel && !els.panel.isConnected) els = null;
     if (!els) buildUI();
@@ -22101,10 +19662,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       clearFavAddAutofill();
       setTimeout(clearFavAddAutofill, 160);
       setTimeout(clearFavAddAutofill, 700);
-      if (!cldReady && Date.now() - cldLastTry > 30000) {
-        cldTry = 0;
-        setTimeout(() => { cldPull().catch(() => {}); }, 300);
-      }
     } else {
       hideCharaSuggest();
       hideFavPop();
@@ -22170,7 +19727,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     copyText(ids.join(' '), (m) => setFavStatus(`${m} ${fmt(ids.length)} 个角色 ID（${where}）`));
   }
   const CSS = `
-#tgtk-panel,#tgtk-fab,.tgtk-sug,.tgtk-favpop,#tgtk-star,.tgtk-starpop,.tgtk-histpop,.tgtk-movepop,.tgtk-pintoast{
+#tgtk-panel,#tgtk-fab,.tgtk-sug,.tgtk-favpop,#tgtk-star,.tgtk-starpop,.tgtk-movepop,.tgtk-pintoast{
   --tg-bg:#20242e; --tg-sunken:#181b22; --tg-sunken2:#1b1f27;
   --tg-surface:#262b36; --tg-surface2:#2a2f3b; --tg-surface3:#333947;
   --tg-line:#3b4150; --tg-line-soft:rgba(255,255,255,.07); --tg-bar:rgba(255,255,255,.14);
@@ -22180,7 +19737,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   --tg-hit:#2d2739; --tg-okbg:#1e2a23; --tg-badbg:#2b1f24;
   --tg-bad:#ff9aa8; --tg-warn:#ffd08a;
 }
-#tgtk-panel[data-theme="light"],.tgtk-sug[data-theme="light"],.tgtk-favpop[data-theme="light"],#tgtk-star[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-histpop[data-theme="light"],.tgtk-movepop[data-theme="light"],.tgtk-pintoast[data-theme="light"]{
+#tgtk-panel[data-theme="light"],.tgtk-sug[data-theme="light"],.tgtk-favpop[data-theme="light"],#tgtk-star[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-movepop[data-theme="light"],.tgtk-pintoast[data-theme="light"]{
   --tg-bg:#fcfafb; --tg-sunken:#f4eff3; --tg-sunken2:#f8f3f6;
   --tg-surface:#f4eef2; --tg-surface2:#ece4ea; --tg-surface3:#e2d7df;
   --tg-line:#d9cbd4; --tg-line-soft:rgba(96,64,84,.12); --tg-bar:rgba(96,64,84,.16);
@@ -22192,7 +19749,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 }
 #tgtk-panel[data-theme="light"]{box-shadow:0 18px 50px rgba(90,58,78,.18)}
 .tgtk-sug[data-theme="light"]{box-shadow:0 10px 32px rgba(90,58,78,.22)}
-.tgtk-favpop[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-histpop[data-theme="light"],.tgtk-movepop[data-theme="light"]{box-shadow:0 12px 36px rgba(90,58,78,.24)}
+.tgtk-favpop[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-movepop[data-theme="light"]{box-shadow:0 12px 36px rgba(90,58,78,.24)}
 #tgtk-panel,#tgtk-panel *{box-sizing:border-box}
 #tgtk-panel button,#tgtk-fab{font-family:inherit}
 .tgtk-line .tgtk-favbtn{margin-left:-2px}
@@ -22238,13 +19795,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   font-size:9px;line-height:14px}
 .tgtk-sugmiss .tgtk-sugname{color:var(--tg-mute)}
 .tgtk-sugempty{padding:6px;color:var(--tg-mute);font-size:11px;line-height:1.5}
-#dock .tgtk-dockitem{display:flex;align-items:center;margin:0;padding:0;list-style:none}
-#tgtk-docksw{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
-  background:none;border:0;color:inherit;opacity:.6;cursor:pointer;text-decoration:none;
-  transition:opacity .15s,color .15s}
-#tgtk-docksw:hover{opacity:1}
-#tgtk-docksw.tgtk-off{opacity:.3}
-#tgtk-docksw.tgtk-on{opacity:1;color:var(--tg-accent)}
 #tgtk-fab{position:fixed;right:18px;bottom:86px;z-index:2147483000;padding:8px 14px;border:0;border-radius:999px;
   background:var(--tg-accent);color:#fff;font:600 13px/1.4 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
   box-shadow:0 6px 18px rgba(228,111,161,.38);cursor:grab;opacity:.92;transition:transform .15s,opacity .15s;
@@ -22806,69 +20356,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-starpop .tgtk-btn.tgtk-primary{color:var(--tg-accent-fg);border-color:rgba(228,111,161,.45)}
 .tgtk-starpop .tgtk-starremove,.tgtk-starpop .tgtk-starremove:hover{color:var(--tg-bad);background:transparent}
 .tgtk-starpop .tgtk-starremove:hover{border-color:var(--tg-bad)}
-.tgtk-histpop{position:fixed;z-index:2147483007;width:432px;max-width:calc(100vw - 12px);box-sizing:border-box;
-  padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--tg-bg);color:var(--tg-fg);
-  border:1px solid var(--tg-line);border-radius:9px;box-shadow:0 12px 36px rgba(0,0,0,.5);
-  font:12px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-.tgtk-histpop .tgtk-favhead{font-size:11px;font-weight:400;color:var(--tg-dim)}
-.tgtk-histpop .tgtk-favhead span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tgtk-histsum{color:var(--tg-dim);font-size:10px;font-variant-numeric:tabular-nums}
-.tgtk-histlist{display:flex;flex-direction:column;max-height:46vh;overflow-y:auto;box-sizing:border-box;
-  border:1px solid var(--tg-line-soft);border-radius:6px}
-.tgtk-histrow{display:grid;grid-template-columns:86px 1fr 1fr 1fr;gap:6px;align-items:center;
-  padding:4px 8px;border-bottom:1px solid var(--tg-line-soft);font-variant-numeric:tabular-nums}
-.tgtk-histrow:last-child{border-bottom:0}
-.tgtk-histrow i{font-style:normal;text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tgtk-histrow i:first-child{text-align:left;color:var(--tg-fg2)}
-.tgtk-histrow:not(.tgtk-histhd):hover{background:var(--tg-hit)}
-.tgtk-histhd{position:sticky;top:0;z-index:1;background:var(--tg-sunken2);color:var(--tg-mute);
-  font-size:10px;font-weight:600;border-bottom:1px solid var(--tg-line)}
-.tgtk-histempty{color:var(--tg-mute);font-size:11px;padding:16px 8px;text-align:center}
-.tgtk-histfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;
-  border-top:1px solid var(--tg-line-soft);padding-top:6px}
-.tgtk-histstat{color:var(--tg-mute);font-size:10px}
-.tgtk-histpop .tgtk-btn{flex:none;padding:4px 10px;font-size:11px;font-weight:400;line-height:1.35;
-  border:1px solid var(--tg-line);border-radius:6px;background:var(--tg-surface);color:var(--tg-fg2);cursor:pointer}
-.tgtk-histpop .tgtk-btn:hover:enabled{border-color:var(--tg-accent);color:var(--tg-accent-fg);background:var(--tg-hit)}
-.tgtk-histpop .tgtk-btn:disabled{opacity:.45;cursor:default}
-.tgtk-histpop.tgtk-gxmodal{position:fixed !important;left:50% !important;top:50% !important;
-  transform:translate(-50%,-50%);width:820px;max-width:calc(100vw - 32px);max-height:86vh;
-  z-index:2147483010;padding:12px 14px;gap:8px;font-size:13px;border-radius:12px;
-  overflow-y:auto;box-shadow:0 24px 64px rgba(0,0,0,.55)}
-.tgtk-histpop.tgtk-gxcenter{position:fixed !important;left:50% !important;
-  top:calc(50% - 170px) !important;right:auto !important;bottom:auto !important;
-  transform:translateX(-50%);
-  z-index:2147483010;max-height:calc(50vh + 154px);
-  display:flex;flex-direction:column;overflow:hidden;
-  box-shadow:0 20px 52px rgba(0,0,0,.5)}
-.tgtk-histpop.tgtk-gxcenter > :not(.tgtk-histlist){flex:none}
-.tgtk-histpop.tgtk-gxcenter .tgtk-histsum{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tgtk-histpop.tgtk-gxcenter .tgtk-histlist{flex:0 1 auto;min-height:120px;max-height:none;overflow-y:auto}
-.tgtk-histpop.tgtk-gxmodal.tgtk-gxbid{width:465px}
-.tgtk-gxmodal .tgtk-favhead{font-size:13px;gap:10px;align-items:center;min-height:24px}
-.tgtk-gxmodal .tgtk-gxheadtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap;color:var(--tg-fg)}
-.tgtk-gxheadright{display:flex;align-items:center;gap:4px;flex:none}
-.tgtk-gxmodal .tgtk-gxnav{padding:2px 8px !important;font-size:11px !important;line-height:1.4 !important}
-.tgtk-gxmodal .tgtk-favclose{font-size:18px;padding:0 6px}
-.tgtk-gxmodal .tgtk-histlist{max-height:56vh}
-.tgtk-gxmodal .tgtk-histrow{padding:6px 10px;font-size:12.5px}
-.tgtk-gxmodal .tgtk-histsum{font-size:12px;color:var(--tg-fg2)}
-.tgtk-gxmodal .tgtk-gxfoot{justify-content:flex-start;gap:10px;border-top:0;padding-top:0}
-.tgtk-gxlabels{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;color:var(--tg-mute);font-size:12px}
-.tgtk-gxlabels .tgtk-gxsum{text-align:right;color:var(--tg-fg2);font-size:12px;font-variant-numeric:tabular-nums}
-.tgtk-gxrow{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:center}
-.tgtk-gxrow input{width:100%;height:38px;box-sizing:border-box;padding:0 10px;font-size:15px;
-  border:1px solid var(--tg-line);border-radius:8px;background:var(--tg-surface);color:var(--tg-fg);
-  font-variant-numeric:tabular-nums}
-.tgtk-gxrow input:focus{outline:none;border-color:var(--tg-accent)}
-.tgtk-gxrow .tgtk-gxok{height:38px;padding:0 26px;font-size:14px;font-weight:600}
-.tgtk-gxbid .tgtk-gxquick{font-size:13px;gap:16px;padding:2px 2px 7px}
-.tgtk-gxbid .tgtk-gxmsg{padding-top:2px}
-.tgtk-gxfoot .tgtk-gxmsg{flex:1 1 auto;min-width:0}
-.tgtk-gxwarn{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:4px;
-  color:var(--tg-mute);font-size:11px;line-height:1.4;cursor:pointer;user-select:none;white-space:nowrap}
-.tgtk-gxwarn input{margin:0;width:12px;height:12px;cursor:pointer;accent-color:#d4568e}
 `;
   function hostAlive() {
     try {
@@ -22892,16 +20379,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function cleanupHostUI() {
     try {
       for (const d of allDocs()) {
-        ['tgtk-fab', 'tgtk-panel', 'tgtk-star', 'tgtk-starbox', 'tgtk-hist', 'tgtk-starpop', 'tgtk-histpop', 'tgtk-style'].forEach((id) => {
+        ['tgtk-fab', 'tgtk-panel', 'tgtk-star', 'tgtk-starbox', 'tgtk-starpop', 'tgtk-style'].forEach((id) => {
           const x = d.getElementById(id);
           if (x) x.remove();
         });
-        d.querySelectorAll('#tgtk-docksw, .tgtk-dockitem').forEach((x) => {
-          const li = x.closest ? x.closest('li.tgtk-dockitem') : null;
-          if (li) li.remove();
-          else x.remove();
-        });
-        d.querySelectorAll('.tgtk-sug,.tgtk-favpop,.tgtk-starpop,.tgtk-histpop').forEach((x) => x.remove());
+        d.querySelectorAll('.tgtk-sug,.tgtk-favpop,.tgtk-starpop').forEach((x) => x.remove());
       }
     } catch (e) {}
     els = null;
@@ -23010,6 +20492,22 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return liveJobs[cid];
   }
   let beatStarted = false;
+  function ensureFabMounted() {
+    try {
+      if (!fabEl || !HDOC.body) return false;
+      let changed = false;
+      if (!HDOC.body.contains(fabEl)) { HDOC.body.appendChild(fabEl); changed = true; }
+      if (!HDOC.getElementById('tgtk-style') && styleEl) {
+        (HDOC.head || HDOC.documentElement).appendChild(styleEl); changed = true;
+      }
+      try {
+        if (els && els.panel && !els.panel.hidden && els.panel.parentElement !== HDOC.body) {
+          HDOC.body.appendChild(els.panel);
+        }
+      } catch (e) {}
+      return changed;
+    } catch (e) { return false; }
+  }
   function startBeat() {
     setInterval(() => {
       try {
@@ -23019,7 +20517,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }, 1500);
   }
   function boot() {
-    if (!HOST.outer && window.top !== window.self && window.innerWidth < 680) return;
     const alive = hostAlive();
     const mine = HWIN.__TGTK_HOST__ === HOST_TOKEN;
     if (alive && !mine) return; // 已有活的主实例
@@ -23031,6 +20528,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     const style = HDOC.createElement('style');
     style.id = 'tgtk-style';
     style.textContent = CSS;
+    styleEl = style;
     (HDOC.head || HDOC.documentElement).appendChild(style);
     try { applySeamlessClass(); } catch (e) {} // 优先可见：样式一注入就挂无缝类，不等 tick
     const fab = h(
@@ -23046,6 +20544,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (!els) buildUI();
       togglePanel();
     });
+    fabEl = fab;
     HDOC.body.appendChild(fab);
     makeDraggable(fab, fab, {
       key: 'fabPos',
@@ -23054,8 +20553,6 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         hideFavPop();
       },
     });
-    mountDockSwitch();
-    syncFabVisible();
     startStarBadge();
     startGifCovers();
     startGrailExtras();
@@ -23104,11 +20601,16 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       } catch (e) {}
     };
     try { window.addEventListener('focus', autoPullNow); document.addEventListener('visibilitychange', autoPullNow); } catch (e) {}
-    setTimeout(() => { cldPull().catch(() => {}); }, 1200);
+    [120, 320, 650, 1000, 1500, 2200, 3200, 4600, 6500, 9000].forEach((ms) => {
+      setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, ms);
+    });
   }
   setInterval(() => {
     try {
-      if (hostAlive()) return;
+      if (hostAlive()) {
+        if (HWIN.__TGTK_HOST__ === HOST_TOKEN) ensureFabMounted();
+        return;
+      }
       if (!HWIN.__TGTK_HOST__) { boot(); return; }
       cleanupHostUI();
       claimHost();
@@ -23123,7 +20625,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (testing) {
       HWIN.__TGTK_T__ = {
         ver: TGTK_VERSION, TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
-        gcBind, gcClear, gcApplyAll, gcCoverCount, tgCropOpen, tgCropClose,
+        gcBind, gcClear, gcApplyAll, gcCoverCount, gcDropCid, tgCropOpen, tgCropClose,
         cropState: () => (TGT.crop && TGT.crop.st) || null,
         starPillPaint, starPillRestore,
         starOwnerName: (d) => starOwnerName(d || document),
@@ -23158,12 +20660,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           GX.pageAt = 0;
         },
         pinLocateGet, pinLocateSet, pinLocateClear, pinLocateHas, pinOrdered, pinOn, locateTick, locateCardOf,
-        locateRefreshBtns, templeLiveRefresh, templeLiveOld, locateCurrentPage, pinToggle, botToggle, gcApplyOld,
+        locateRefreshBtns, templeLiveRefresh, locateCurrentPage, pinToggle, botToggle,
         locateFindCard, locateHosts, locateReopenPop, locateRun,
-        locateOldRoot, locateOldKick, locateRunOld, locateHasAny, locateMarkAll, pinDecorTick,
+        locateHasAny, locateMarkAll, pinDecorTick,
         locateGrids, locateGridAny, locateCardAny, locateHasAny,
         pinPageCids: (pg) => (pinPages[pg] && pinPages[pg].items ? pinPages[pg].items.map((x) => String(x.CharacterId)) : null),
-        pinAllReset: () => { pinAll.at = 0; pinAll.items = null; pinAll.busy = null; pinAll.failAt = 0; pinAll.user = ''; try { localStorage.removeItem(PIN_ALL_LS); } catch (e) {} },
+        pinAllReset,
         pinLists: () => ({ pins: pinList(), bots: botList(), on: !!TUI.on, botOn: TUI.botOn !== false }),
         stOf, lvText, lvRankOf, levelInfo,
         holdRows: () => holdRows().map((x) => String(x.CharacterId)),
@@ -23255,16 +20757,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           setMagicFrom(S.magic || 'chaos', from || '');
           S.mTo = to || '';
         },
-        gxOpenBid,
-        gxData,
         duelAutoRun,
         duelLobby,
         duelRowId,
         duelRowAmount,
         gxCacheSet: (cid, o) => { GX.cache[cid] = o; },
-        gxBidPop: () => document.getElementById('tgtk-gxpop'),
         tgToolsNow: () => tgTempleTools(),
-        gxHidePop,
       };
     }
   } catch (e) {

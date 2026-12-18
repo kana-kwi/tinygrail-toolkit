@@ -1,6 +1,20 @@
 /**
  * 小圣杯工具箱 · Bangumi 超合金组件
  * ------------------------------------------------------------------
+ * 第三方服务声明（组件设置中已声明“会调用第三方脚本 / API”，简介同步说明）：
+ *   1) TinyGrail 小圣杯 API：https://tinygrail.com/api/（跨域请求，fetch credentials:'include'，
+ *      仅携带 tinygrail.com 自己的登录 Cookie）。只在用户使用对应功能时由浏览器直接访问；
+ *      发送功能所需参数（角色 / 圣殿 ID、分页、搜索词、买卖价格数量、精炼模式与面板 Quote 等）
+ *      和普通 HTTP 请求信息（IP、User-Agent）；不发送 Bangumi 的账号或 Cookie。
+ *      图片从 tinygrail.mange.cn / tinygrail.oss-cn-hangzhou.aliyuncs.com 加载。
+ *   2) GitHub Gist API：https://api.github.com（可选，默认关闭）。仅在用户主动启用 Gist 同步并
+ *      自填 GitHub Token + Gist ID（或点击“创建 Gist”）时访问；发送 Token 及同步数据
+ *      （收藏夹 / 收藏角色、置顶 / 置底名单、常用设置），不发送 Bangumi / TinyGrail 登录凭据。
+ *   3) 用户自填的同步接口地址（可选，GET / PUT）：仅在用户启用“自定义接口”同步时，向其填写的
+ *      地址发送同样的同步数据。
+ *   4) 外链跳转：仅用户主动点击“视频裁剪”时新标签打开 https://fuyuake.top/xsb/link/crop。
+ *   其余数据仅保存在本机 localStorage / IndexedDB；无广告、无统计 SDK。
+ * ------------------------------------------------------------------
  * 功能：
  *   1) 塔筛选：固定资产阈值（默认 < 250，比较符可在 < / = / > 之间切换）、
  *      「塔图是否换过」、「损坏 / 未损坏」各带一个筛选，勾哪个就按哪个筛，
@@ -640,7 +654,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.9.56（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.9.61（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -715,7 +729,8 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.9.56';
+  const TGTK_VERSION = '2.9.61';
+  // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -1884,7 +1899,10 @@
     return { checked: true, removed: bad.size, rows, kept: r.ok.size, ids: Array.from(bad) };
   }
 
-  /* ---- 自动云同步：GitHub 私密 Gist 或自定义 GET/PUT 接口 ---- */
+  /* ---- 自动云同步：GitHub 私密 Gist 或自定义 GET/PUT 接口（可选，默认关闭） ----
+   * 第三方服务：GitHub API https://api.github.com（仅用户启用 Gist 同步并填 Token + Gist ID 后访问）。
+   * 发送：Token（Authorization）、Gist ID、同步 JSON（收藏夹 / 收藏角色 / 置顶置底名单 / 常用设置）；
+   * 不发送 Bangumi / TinyGrail 的 Cookie 或密码。自定义接口同理，只发往用户填写的 URL。 */
   function cloudConfigured() {
     try {
       if (S.syncMode === 'gist') return !!(S.syncToken && S.syncGist);
@@ -20443,12 +20461,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
    * 这里放公用的两块：逐帧解码（ImageDecoder）、覆盖层贴图。
    * ================================================================== */
   const TGGC_LS = 'tgtk:gifcovers:v1';
+  const TGGC_BASE_LS = 'tgtk:gifbase:v1';  // 贴图当时站点封面的文件名：站点换图后旧贴图自动作废
   const TGGC_MAX = 10 * 1024 * 1024;   // 站点对塔图 GIF 的上限
   const TGGC_STORE = 720;              // 解码后单帧最大宽度（预览 / 编码都够用）
   const TGGC_CACHE = 12;               // 内存里最多缓存几帧
   const TGGC = {
     dec: null, count: 0, w: 0, h: 0, cache: new Map(),
-    binds: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
+    binds: {}, bases: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
   };
 
   function gcKb(n) {
@@ -20611,6 +20630,22 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     return null;
   }
+  /** 站点此刻显示的那张塔图（cover/<hash>.ext）：用来发现站点上的封面已经被换过 */
+  function gcSiteCoverHash(host) {
+    try {
+      const box = gcCoverBox(host);
+      if (!box) return '';
+      const imgs = box.querySelectorAll('img');
+      for (let i = 0; i < imgs.length; i++) {
+        const im = imgs[i];
+        if (im.closest && im.closest('.tgtk-gifov')) continue;
+        const m = String(im.getAttribute('src') || im.currentSrc || '')
+          .match(/cover\/[A-Za-z0-9_-]+\.(?:jpe?g|png|gif|webp)/i);
+        if (m) return m[0];
+      }
+    } catch (e) {}
+    return '';   // GIF 暂停时是 canvas，拿不到地址 → 跳过这次比对
+  }
   /** 站点是不是正在这张卡上播原 GIF（播放时 canvas 被 replaceWith 成了 img） */
   function gcPlaying(box) {
     if (box.querySelector('canvas')) return false;
@@ -20741,8 +20776,21 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         const host = hosts[i];
         const key = gcHostKey(host);
         if (!key) continue;
-        const url = TGGC.binds[key] || TGGC.binds[key.split(':')[0] + ':*'];
+        const cid = key.split(':')[0];
+        const bkey = TGGC.binds[key] ? key : (TGGC.binds[cid + ':*'] ? cid + ':*' : '');
+        const url = bkey ? TGGC.binds[bkey] : '';
         if (!url) continue;
+        /* 贴图时记下过站点封面文件名；现在站点上的封面换了一张（改过塔图）→ 旧贴图作废，
+           不能继续盖着新图（否则「修改塔图」后看到的还是换之前那张）。 */
+        const cur = gcSiteCoverHash(host);
+        if (cur) {
+          const base = TGGC.bases[bkey] || '';
+          if (base && base !== cur) {
+            gcDropCid(cid);
+            continue;
+          }
+          if (!base) { TGGC.bases[bkey] = cur; gcSaveBases(); }
+        }
         const box = gcCoverBox(host);
         if (box) gcMount(box, url);
       }
@@ -20862,11 +20910,58 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) {}
     return n;
   }
+  function gcSaveBases() {
+    try {
+      if (!Object.keys(TGGC.bases).length) HWIN.localStorage.removeItem(TGGC_BASE_LS);
+      else HWIN.localStorage.setItem(TGGC_BASE_LS, JSON.stringify(TGGC.bases));
+    } catch (e) {}
+  }
+  function gcLoadBases() {
+    try {
+      const o = JSON.parse(HWIN.localStorage.getItem(TGGC_BASE_LS) || 'null');
+      if (o && typeof o === 'object') {
+        Object.keys(o).forEach((k) => {
+          if (typeof o[k] === 'string' && /^cover\//.test(o[k])) TGGC.bases[k] = o[k];
+        });
+      }
+    } catch (e) {}
+  }
+  /** 丢弃某座塔的本地贴图（换过站点塔图 / 换新图后）：删绑定、删底图记录、摘掉页面上已经贴着的旧图 */
+  function gcDropCid(cid) {
+    cid = String(cid || '');
+    if (!cid) return 0;
+    const pre = cid + ':';
+    let n = 0;
+    Object.keys(TGGC.binds).forEach((k) => {
+      if (k.indexOf(pre) === 0) { delete TGGC.binds[k]; n++; }
+    });
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(pre) === 0) delete TGGC.bases[k]; });
+    if (!n) return 0;
+    gcSaveBinds();
+    gcSaveBases();
+    for (const d of allDocs()) {
+      let hosts;
+      try { hosts = d.querySelectorAll(GC_SEL); } catch (e) { continue; }
+      for (let i = 0; i < hosts.length; i++) {
+        const host = hosts[i];
+        const key = gcHostKey(host);
+        if (!key || key.split(':')[0] !== cid) continue;
+        const box = gcCoverBox(host);
+        if (!box) continue;
+        const ov = box.querySelector('.tgtk-gifov');
+        if (ov) ov.remove();
+        gcSync(box);
+      }
+    }
+    return n;
+  }
   /** 贴一张封面：cid 必填；uid 拿不到就用 *（只在读不到登录信息时兜底） */
   function gcBind(cid, uid, url) {
     if (!cid || !url) return '';
     const key = String(cid) + ':' + String(uid || gcMyUid() || '*');
     TGGC.binds[key] = url;
+    // 贴图以「此刻的站点封面」为底：清掉此前的底图记录，gcApplyAll 会按当前封面重新记
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(String(cid) + ':') === 0) delete TGGC.bases[k]; });
     gcWarm(url);
     gcSaveBinds();
     gcApplyAll();
@@ -20874,6 +20969,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function gcClear() {
     TGGC.binds = {};
+    TGGC.bases = {};
     TGGC.obs.forEach((o) => { try { o.mo.disconnect(); } catch (e) {} });
     TGGC.obs = [];
     for (const d of allDocs()) {
@@ -20884,12 +20980,14 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       } catch (e) {}
     }
     gcSaveBinds();
+    gcSaveBases();
   }
   function gcCoverCount() { return Object.keys(TGGC.binds).length; }
 
   /** 页面一开就把上次贴过的 GIF 封面复原（站点 React 异步渲染，观察器 + 轮询一起兜） */
   function startGifCovers() {
     const n = gcLoadBinds();
+    gcLoadBases();
     gcWatch();
     if (n) {
       gcApplyAll();
@@ -21721,6 +21819,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
      *      也就是工具箱原来那套 GIF 直交（原文件 / 原地址，不重编码、动画完整保留）
      * 返回 true = 继续往下走提交流程；false = 已经处理完（浮层已关）
      */
+    let gifBoundNow = false;   // 这次「确定」里已经贴过新封面/新帧（换图后不能被当成旧贴图清掉）
     const applyGif = async () => {
       /* 选帧界面里放进来的是静态图（不是 GIF），按用户 2026-11-13 的方案：
          单塔：勾了「只更换封面」→ 只在本机贴图；没勾 → 不贴，直接换塔图
@@ -21742,9 +21841,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
           const wantOther = !!(chk.checked && partnerMine && link.linkCid);
           if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+          gifBoundNow = true;
           tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         } else {
           gcBind(target.cid, uid, gcCoverUrl(still, st.fit, st.box, 520));
+          gifBoundNow = true;
           tgToast('封面已贴好（只在本机生效，站点塔图没动）');
         }
         tgCropClose();
@@ -21758,11 +21859,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
         const wantOther = !!(chk.checked && partnerMine && link.linkCid);
         if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+        gifBoundNow = true;
         tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         tgCropClose();
         return false;
       }
       gcBind(target.cid, uid, gcCoverUrl(fr, st.fit, st.box, 520));
+      gifBoundNow = true;
       if (gifOnly || !st.animated) {
         // !st.animated：这份帧是从当前塔图自己读的，GIF 本身没变，贴完就够
         tgToast(gifOnly ? '封面已贴好（只在本机生效，站点上的 GIF 没动）'
@@ -21780,6 +21883,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 
     const ok = tgBtn('确定并更换', '按所选画质导出后上传', async () => {
       ok.disabled = true;
+      gifBoundNow = false;
       try {
         // GIF 模式：先贴封面；没勾「只更换封面」就继续往下走原来的 GIF 直交
         if (gifMode && !(await applyGif())) { ok.disabled = false; return; }
@@ -21810,6 +21914,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
               : target.doc.querySelector('#tg-temple-detail img');
             if (im) im.src = a.dataUrl;
           } catch (e) {}
+          // 站点上的塔图换新了：之前贴在本机的旧封面（GIF 选帧 / 裁剪贴图）作废，
+          // 否则刷新后它还会盖住新图，看着像「塔图没换成功」
+          gcDropCid(target.cid);
+          if (b) gcDropCid(link.linkCid);
+          pinAllReset();   // 置顶队列里的旧 Cover 也要重拉，否则个人圣殿卡还是旧图
           tgToast(b ? '本塔与 LINK 塔的塔图都已更换，刷新后完全生效' : '塔图已更换，刷新后完全生效');
           tgCropClose();
           ok.disabled = false;
@@ -21824,6 +21933,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (canonSelf && !selfSide.animated) {
           tip.textContent = '正在按原地址提交…';
           await tgPostCover(target.cid, target.uid, canonSelf);
+          gcDropCid(target.cid);
+          pinAllReset();
           // 注意：**不要**去改弹窗里那张 <img>。新版塔图弹窗里第一个 img 往往是
           // 「封面模糊底图」那一层，把它换成新地址只会让整张卡片糊成一片；
           // 而真正的塔图是站点自己用 canvas 画的，改 src 也刷不新。刷新页面即可看到新图。
@@ -21853,7 +21964,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           // 地址来的 GIF：不下载、不重编码，直接把原地址交给站点（动画完整保留）
           tip.textContent = '正在提交原图地址…（' + (out.w ? out.w + '×' + out.h : '原图') + '）';
           await tgPostCover(target.cid, target.uid, out.url);
+          gcDropCid(target.cid);
+          pinAllReset();
         } else if (out.animated && tgSiteGifUpload(target, out)) {
+          // 刚在 GIF 选帧里贴过新帧就留着；否则旧贴图挡住新 GIF，作废
+          if (!gifBoundNow) gcDropCid(target.cid);
+          pinAllReset();
           // 本地 GIF 已交给小圣杯自己的「修改」上传：站点会写出 .gif 的 Cover，
           // 刷新后仍是动图。我们这边不再上传、也不弹「已更换」（站点自己会提示）。
           ok.disabled = false;
@@ -21867,6 +21983,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           // 自己的塔但没接住站点的选图框：退回静态图直传，别让 zip 到 403
           tip.textContent = 'GIF 上传入口没接住，改按静态图上传（只保留第一帧）…';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
           tgToast('已按静态图上传：GIF 动图请用站点自己的「修改」换');
           tgCropClose();
           ok.disabled = false;
@@ -21876,6 +21994,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             ? '站点上传入口没找到，改用工具箱直传…'
             : '正在上传…（' + out.w + '×' + out.h + '）';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
         }
         try {
           const im = target.kind === 'old'
@@ -22705,6 +22825,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     pinAll.busy = p;
     return p;
   }
+  /** 丢掉全量队列缓存（换过塔图后队列里的 Cover 还是旧图，必须重新拉一遍） */
+  function pinAllReset() {
+    pinAll.items = null; pinAll.at = 0; pinAll.busy = null; pinAll.busyUser = ''; pinAll.failAt = 0; pinAll.user = '';
+    try { localStorage.removeItem(PIN_ALL_LS); } catch (e) {}
+  }
 
   /** 置顶队列刚加载完（首屏可能是在它之前拿到的未排序数据）：原地按排序重排已渲染的圣殿卡，
    *  不用关开浮窗 / 切 tab 才生效。只动「自己的」个人页网格；按 card cid（或 pinPages 原始顺序）对号。 */
@@ -23019,7 +23144,19 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (!info || !value || !Array.isArray(value.Items) || !ordered || !ordered.length) return false;
     const size = Math.max(1, info.size || value.Items.length || 24);
     const start = (Math.max(1, info.page) - 1) * size;
-    const pageItems = ordered.slice(start, start + size);
+    let pageItems = ordered.slice(start, start + size);
+    /* 全量队列（含落盘缓存）里的塔对象可能已经是几分钟前的：刚改过塔图，里面的 Cover 还是旧图。
+       拿它当这一页的数据，个人圣殿卡就显示旧图（角色详情页走的是另一个接口，是新图）。
+       顺序照置顶队列，但同一角色的对象优先用本次响应里的新数据；只有跨页挪进来的才用缓存对象。 */
+    const fresh = Object.create(null);
+    for (let i = 0; i < value.Items.length; i++) {
+      const it = value.Items[i];
+      if (it && it.CharacterId != null) fresh[String(it.CharacterId)] = it;
+    }
+    pageItems = pageItems.map((x) => {
+      if (!x || x.CharacterId == null) return x;
+      return fresh[String(x.CharacterId)] || x;
+    });
     if (!pageItems.length) {
       value.Items = [];
       value.TotalItems = ordered.length;
@@ -27945,7 +28082,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (testing) {
       HWIN.__TGTK_T__ = {
         ver: TGTK_VERSION, TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
-        gcBind, gcClear, gcApplyAll, gcCoverCount, tgCropOpen, tgCropClose,
+        gcBind, gcClear, gcApplyAll, gcCoverCount, gcDropCid, tgCropOpen, tgCropClose,
         cropState: () => (TGT.crop && TGT.crop.st) || null,
         // 旧版圣殿卡的星之力胶囊：离线测「找 .buff → 换数字 / 换色 / 还原」
         starPillPaint, starPillRestore,

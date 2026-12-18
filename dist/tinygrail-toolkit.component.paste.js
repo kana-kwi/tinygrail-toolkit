@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.56
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.61
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -20,7 +20,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.56';
+  const TGTK_VERSION = '2.9.61';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -16703,12 +16703,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return ossUrl;
   }
   const TGGC_LS = 'tgtk:gifcovers:v1';
+  const TGGC_BASE_LS = 'tgtk:gifbase:v1';  // 贴图当时站点封面的文件名：站点换图后旧贴图自动作废
   const TGGC_MAX = 10 * 1024 * 1024;   // 站点对塔图 GIF 的上限
   const TGGC_STORE = 720;              // 解码后单帧最大宽度（预览 / 编码都够用）
   const TGGC_CACHE = 12;               // 内存里最多缓存几帧
   const TGGC = {
     dec: null, count: 0, w: 0, h: 0, cache: new Map(),
-    binds: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
+    binds: {}, bases: {}, warmed: {}, obs: [], docs: [], mos: [], started: false,
   };
   function gcKb(n) {
     n = num(n);
@@ -16846,6 +16847,21 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     return null;
   }
+  function gcSiteCoverHash(host) {
+    try {
+      const box = gcCoverBox(host);
+      if (!box) return '';
+      const imgs = box.querySelectorAll('img');
+      for (let i = 0; i < imgs.length; i++) {
+        const im = imgs[i];
+        if (im.closest && im.closest('.tgtk-gifov')) continue;
+        const m = String(im.getAttribute('src') || im.currentSrc || '')
+          .match(/cover\/[A-Za-z0-9_-]+\.(?:jpe?g|png|gif|webp)/i);
+        if (m) return m[0];
+      }
+    } catch (e) {}
+    return '';   // GIF 暂停时是 canvas，拿不到地址 → 跳过这次比对
+  }
   function gcPlaying(box) {
     if (box.querySelector('canvas')) return false;
     const imgs = box.querySelectorAll('img');
@@ -16960,8 +16976,19 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         const host = hosts[i];
         const key = gcHostKey(host);
         if (!key) continue;
-        const url = TGGC.binds[key] || TGGC.binds[key.split(':')[0] + ':*'];
+        const cid = key.split(':')[0];
+        const bkey = TGGC.binds[key] ? key : (TGGC.binds[cid + ':*'] ? cid + ':*' : '');
+        const url = bkey ? TGGC.binds[bkey] : '';
         if (!url) continue;
+        const cur = gcSiteCoverHash(host);
+        if (cur) {
+          const base = TGGC.bases[bkey] || '';
+          if (base && base !== cur) {
+            gcDropCid(cid);
+            continue;
+          }
+          if (!base) { TGGC.bases[bkey] = cur; gcSaveBases(); }
+        }
         const box = gcCoverBox(host);
         if (box) gcMount(box, url);
       }
@@ -17070,10 +17097,55 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     } catch (e) {}
     return n;
   }
+  function gcSaveBases() {
+    try {
+      if (!Object.keys(TGGC.bases).length) HWIN.localStorage.removeItem(TGGC_BASE_LS);
+      else HWIN.localStorage.setItem(TGGC_BASE_LS, JSON.stringify(TGGC.bases));
+    } catch (e) {}
+  }
+  function gcLoadBases() {
+    try {
+      const o = JSON.parse(HWIN.localStorage.getItem(TGGC_BASE_LS) || 'null');
+      if (o && typeof o === 'object') {
+        Object.keys(o).forEach((k) => {
+          if (typeof o[k] === 'string' && /^cover\//.test(o[k])) TGGC.bases[k] = o[k];
+        });
+      }
+    } catch (e) {}
+  }
+  function gcDropCid(cid) {
+    cid = String(cid || '');
+    if (!cid) return 0;
+    const pre = cid + ':';
+    let n = 0;
+    Object.keys(TGGC.binds).forEach((k) => {
+      if (k.indexOf(pre) === 0) { delete TGGC.binds[k]; n++; }
+    });
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(pre) === 0) delete TGGC.bases[k]; });
+    if (!n) return 0;
+    gcSaveBinds();
+    gcSaveBases();
+    for (const d of allDocs()) {
+      let hosts;
+      try { hosts = d.querySelectorAll(GC_SEL); } catch (e) { continue; }
+      for (let i = 0; i < hosts.length; i++) {
+        const host = hosts[i];
+        const key = gcHostKey(host);
+        if (!key || key.split(':')[0] !== cid) continue;
+        const box = gcCoverBox(host);
+        if (!box) continue;
+        const ov = box.querySelector('.tgtk-gifov');
+        if (ov) ov.remove();
+        gcSync(box);
+      }
+    }
+    return n;
+  }
   function gcBind(cid, uid, url) {
     if (!cid || !url) return '';
     const key = String(cid) + ':' + String(uid || gcMyUid() || '*');
     TGGC.binds[key] = url;
+    Object.keys(TGGC.bases).forEach((k) => { if (k.indexOf(String(cid) + ':') === 0) delete TGGC.bases[k]; });
     gcWarm(url);
     gcSaveBinds();
     gcApplyAll();
@@ -17081,6 +17153,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function gcClear() {
     TGGC.binds = {};
+    TGGC.bases = {};
     TGGC.obs.forEach((o) => { try { o.mo.disconnect(); } catch (e) {} });
     TGGC.obs = [];
     for (const d of allDocs()) {
@@ -17091,10 +17164,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       } catch (e) {}
     }
     gcSaveBinds();
+    gcSaveBases();
   }
   function gcCoverCount() { return Object.keys(TGGC.binds).length; }
   function startGifCovers() {
     const n = gcLoadBinds();
+    gcLoadBases();
     gcWatch();
     if (n) {
       gcApplyAll();
@@ -17790,6 +17865,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       const rw = Math.max(2, Math.round(hw));
       return renderRegion(s, rx, Math.round(o.sy), rw, Math.round(o.sh), rw, Math.round(o.sh));
     };
+    let gifBoundNow = false;   // 这次「确定」里已经贴过新封面/新帧（换图后不能被当成旧贴图清掉）
     const applyGif = async () => {
       if (st.img && !st.animated) {
         if (!link && !gifOnly) return true;         // 单塔没勾 → 走下面的换塔图
@@ -17806,9 +17882,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
           const wantOther = !!(chk.checked && partnerMine && link.linkCid);
           if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+          gifBoundNow = true;
           tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         } else {
           gcBind(target.cid, uid, gcCoverUrl(still, st.fit, st.box, 520));
+          gifBoundNow = true;
           tgToast('封面已贴好（只在本机生效，站点塔图没动）');
         }
         tgCropClose();
@@ -17822,11 +17900,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         gcBind(target.cid, uid, pair[curHalf === 'right' ? 1 : 0]);
         const wantOther = !!(chk.checked && partnerMine && link.linkCid);
         if (wantOther) gcBind(link.linkCid, link.linkUid || '', pair[curHalf === 'right' ? 0 : 1]);
+        gifBoundNow = true;
         tgToast(wantOther ? '两座塔的封面都贴好了（只在本机生效）' : '本塔封面已贴好（只在本机生效）');
         tgCropClose();
         return false;
       }
       gcBind(target.cid, uid, gcCoverUrl(fr, st.fit, st.box, 520));
+      gifBoundNow = true;
       if (gifOnly || !st.animated) {
         tgToast(gifOnly ? '封面已贴好（只在本机生效，站点上的 GIF 没动）'
           : '封面已贴好（GIF 还是站点原来那张）');
@@ -17841,6 +17921,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     };
     const ok = tgBtn('确定并更换', '按所选画质导出后上传', async () => {
       ok.disabled = true;
+      gifBoundNow = false;
       try {
         if (gifMode && !(await applyGif())) { ok.disabled = false; return; }
         try { await ensureUrl(); } catch (e) {}
@@ -17868,6 +17949,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
               : target.doc.querySelector('#tg-temple-detail img');
             if (im) im.src = a.dataUrl;
           } catch (e) {}
+          gcDropCid(target.cid);
+          if (b) gcDropCid(link.linkCid);
+          pinAllReset();   // 置顶队列里的旧 Cover 也要重拉，否则个人圣殿卡还是旧图
           tgToast(b ? '本塔与 LINK 塔的塔图都已更换，刷新后完全生效' : '塔图已更换，刷新后完全生效');
           tgCropClose();
           ok.disabled = false;
@@ -17878,6 +17962,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (canonSelf && !selfSide.animated) {
           tip.textContent = '正在按原地址提交…';
           await tgPostCover(target.cid, target.uid, canonSelf);
+          gcDropCid(target.cid);
+          pinAllReset();
           tgToast('塔图已更换（原地址提交），刷新页面就能看到新图');
           tgCropClose();
           ok.disabled = false;
@@ -17901,7 +17987,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         if (out.url) {
           tip.textContent = '正在提交原图地址…（' + (out.w ? out.w + '×' + out.h : '原图') + '）';
           await tgPostCover(target.cid, target.uid, out.url);
+          gcDropCid(target.cid);
+          pinAllReset();
         } else if (out.animated && tgSiteGifUpload(target, out)) {
+          if (!gifBoundNow) gcDropCid(target.cid);
+          pinAllReset();
           ok.disabled = false;
           return;
         } else if (out.animated && target.uid && !ownActs) {
@@ -17909,6 +17999,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         } else if (out.animated) {
           tip.textContent = 'GIF 上传入口没接住，改按静态图上传（只保留第一帧）…';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
           tgToast('已按静态图上传：GIF 动图请用站点自己的「修改」换');
           tgCropClose();
           ok.disabled = false;
@@ -17918,6 +18010,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
             ? '站点上传入口没找到，改用工具箱直传…'
             : '正在上传…（' + out.w + '×' + out.h + '）';
           await tgUpload(target.cid, target.uid, out.dataUrl, out.mime);
+          gcDropCid(target.cid);
+          pinAllReset();
         }
         try {
           const im = target.kind === 'old'
@@ -18615,6 +18709,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     pinAll.busy = p;
     return p;
   }
+  function pinAllReset() {
+    pinAll.items = null; pinAll.at = 0; pinAll.busy = null; pinAll.busyUser = ''; pinAll.failAt = 0; pinAll.user = '';
+    try { localStorage.removeItem(PIN_ALL_LS); } catch (e) {}
+  }
   let pinReloadAt = 0;
   let pinSoftTryAt = 0;
   function pinHasOwnGrid() {
@@ -18891,7 +18989,16 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (!info || !value || !Array.isArray(value.Items) || !ordered || !ordered.length) return false;
     const size = Math.max(1, info.size || value.Items.length || 24);
     const start = (Math.max(1, info.page) - 1) * size;
-    const pageItems = ordered.slice(start, start + size);
+    let pageItems = ordered.slice(start, start + size);
+    const fresh = Object.create(null);
+    for (let i = 0; i < value.Items.length; i++) {
+      const it = value.Items[i];
+      if (it && it.CharacterId != null) fresh[String(it.CharacterId)] = it;
+    }
+    pageItems = pageItems.map((x) => {
+      if (!x || x.CharacterId == null) return x;
+      return fresh[String(x.CharacterId)] || x;
+    });
     if (!pageItems.length) {
       value.Items = [];
       value.TotalItems = ordered.length;
@@ -23112,7 +23219,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (testing) {
       HWIN.__TGTK_T__ = {
         ver: TGTK_VERSION, TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
-        gcBind, gcClear, gcApplyAll, gcCoverCount, tgCropOpen, tgCropClose,
+        gcBind, gcClear, gcApplyAll, gcCoverCount, gcDropCid, tgCropOpen, tgCropClose,
         cropState: () => (TGT.crop && TGT.crop.st) || null,
         starPillPaint, starPillRestore,
         starOwnerName: (d) => starOwnerName(d || document),
