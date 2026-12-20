@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.9.61
+// @version      2.9.65
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.61';
+  const TGTK_VERSION = '2.9.65';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -181,6 +181,11 @@
     logTop: 20,
     ledgerView: 'fund',
     refineCap: 0, // 一键精炼花费上限（cc，0 = 不限；达到上限前停止，随常用设置同步）
+    /* 一键精炼自定义策略：null = 期望最优（默认）；否则 { n: [7档一般情况模式], b: [7档上次受损模式] }。
+       模式 0/1/2 = 普通/稳固/极限；7 档 = 0–2 / 3–5 / 6–9 / 10–14 / 15–19 / 20–24 / 25–40。
+       站点概率按这 7 档变化、费用按 1.2^等级 等比 → 档内最优与等级无关，7 档足够表达全部策略。
+       随常用设置同步（旧版收到未知键会忽略）。 */
+    refinePolicy: null,
     starMode: 'range',
     starFilter: 'all', // all / lt1w / 1w5w / 5w10w / gt10w
     starSort: 'desc',
@@ -1861,24 +1866,9 @@
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
   }
-  function applyFavPick(inp, id, multi) {
-    if (multi) {
-      const parts = String(inp.value || '')
-        .trim()
-        .split(/[\s,，、]+/)
-        .filter(Boolean);
-      if (!parts.includes(id)) parts.push(id);
-      inp.value = parts.join(' ');
-    } else {
-      inp.value = id;
-    }
-    fireEl(inp, 'input');
-    fireEl(inp, 'change');
-    fireEl(inp, 'blur');
-    try {
-      inp.focus();
-    } catch (e) {}
-  }
+  /* 收藏夹快选：点条目只是选中 / 取消选中，点「完成」才把选中的 ID 写进左侧输入框（多选空格分隔）。
+     原来「点一下立即填入并关闭」的旧实现（applyFavPick）已由 openFavPop 里的完成逻辑取代。 */
+
   function openFavPop(btn, inp, opts) {
     if (favPop && favPopBtn === btn) {
       hideFavPop();
@@ -1888,12 +1878,15 @@
     hideCharaSuggest();
     favPopBtn = btn;
     const multi = !!(opts && opts.multi);
+    // onPick：置顶 / 置底那种「点一下就直接加进名单」的用法，不走输入框
     const onPick = opts && typeof opts.onPick === 'function' ? opts.onPick : null;
     const pop = h('div', { class: 'tgtk-favpop', 'data-theme': S.theme === 'light' ? 'light' : 'dark' });
     favPop = pop;
+
     const close = h('button', { class: 'tgtk-favclose', type: 'button', title: '关闭' }, '×');
     const done = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button' }, '完成');
-    const head = h('div', { class: 'tgtk-favhead' }, h('span', null, `★ 收藏夹 · ${favs.length}`), close);
+    const headTxt = h('span', null, `★ 收藏夹 · ${favs.length}`);
+    const head = h('div', { class: 'tgtk-favhead' }, headTxt, close);
     const folderSel = h('select', { class: 'tgtk-favfolder', title: '按收藏夹筛选' });
     const fillFolderSel = () => {
       folderSel.textContent = '';
@@ -1904,29 +1897,43 @@
     fillFolderSel();
     const search = h('input', { type: 'text', autocomplete: 'off', placeholder: '搜收藏的角色名 / ID' });
     const list = h('div', { class: 'tgtk-favpoplist' });
+    const pickMode = !onPick;   // 选角色填进左侧输入框：先点选，点「完成」才写入
+    const initVals = pickMode
+      ? String(inp.value || '').trim().split(/[\s,，、]+/).filter(Boolean)
+      : [];
+    const chosen = new Set(multi ? initVals : (initVals.length === 1 ? [initVals[0]] : []));
     const footTxt = h(
       'span',
       null,
-      onPick ? '点一下直接加入，可连续点' : multi ? '可连续点多个角色（点一下追加一个）' : '点一下填入左侧输入框'
+      onPick ? '点一下直接加入，可连续点' : (`已选 ${chosen.size} 个`)
     );
-    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, done);
-    const chosen = new Set(
-      multi && !onPick
-        ? String(inp.value || '')
-            .trim()
-            .split(/[\s,，、]+/)
-            .filter(Boolean)
-        : []
-    );
+    const visibleIds = () => Array.from(list.querySelectorAll('.tgtk-favrow'))
+      .map((r) => r.getAttribute('data-favid')).filter(Boolean);
+    const setFoot = () => {
+      if (!onPick) footTxt.textContent = `已选 ${chosen.size} 个`;
+    };
+    const selAll = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button', title: '选中当前列表里的全部角色' }, '全选');
+    selAll.addEventListener('click', () => {
+      const ids = visibleIds();
+      if (!ids.length) return;
+      // 当前列表已全选 → 再点一次就是取消这页的全选
+      if (ids.every((id) => chosen.has(id))) ids.forEach((id) => chosen.delete(id));
+      else ids.forEach((id) => chosen.add(id));
+      setFoot();
+      render();
+    });
+    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, (multi && pickMode) ? selAll : null, done);
+
     const render = () => {
       list.textContent = '';
       const q = String(search.value || '').trim().toLowerCase();
       const fId = S.favPopFolder || 'all';
       const tree = fId === 'all' ? null : folderTree(fId);
-      const rows = favEntries().filter(
-        (x) =>
-          (!q || (x.name && x.name.toLowerCase().includes(q)) || x.id.includes(q)) &&
-          (!tree || tree.includes(x.folder))
+      // 标题的数字 = 当前所选收藏夹里的角色数（不随搜索词变）
+      const scope = favEntries().filter((x) => !tree || tree.includes(x.folder));
+      headTxt.textContent = `★ 收藏夹 · ${scope.length}`;
+      const rows = scope.filter(
+        (x) => !q || (x.name && x.name.toLowerCase().includes(q)) || x.id.includes(q)
       );
       if (!favs.length) {
         list.appendChild(h('div', { class: 'tgtk-favempty' }, '收藏夹是空的，去「收藏」页添加角色'));
@@ -1939,6 +1946,8 @@
           if (!groups.has(k)) groups.set(k, []);
           groups.get(k).push(x);
         });
+        // 分组顺序跟上面的「收藏夹」下拉保持一致（按收藏夹创建顺序），
+        // 否则列表一个顺序、下拉另一个顺序，来回对照很容易看花。
         const folderOrder = new Map(folderOptions(false, false).map(([id], i) => [id, i]));
         const orderedKeys = [...groups.keys()].sort(
           (a, b) => (folderOrder.has(a) ? folderOrder.get(a) : 9999) - (folderOrder.has(b) ? folderOrder.get(b) : 9999)
@@ -1965,6 +1974,7 @@
             );
             row.addEventListener('mousedown', (e) => e.preventDefault());
             row.addEventListener('click', () => {
+              // 置顶 / 置底：点一下就直接加，浮层不关，可以接着点下一个
               if (onPick) {
                 const after = (ok) => {
                   if (ok === false) return;
@@ -1977,18 +1987,26 @@
                 else after(r);
                 return;
               }
-              applyFavPick(inp, x.id, multi);
-              if (!multi) {
-                hideFavPop();
-                return;
+              // 选角色填输入框：点一下只是选中 / 取消选中，等点「完成」再写入
+              if (multi) {
+                if (chosen.has(x.id)) chosen.delete(x.id); else chosen.add(x.id);
+              } else {
+                chosen.clear();
+                chosen.add(x.id);
               }
-              chosen.add(x.id);
-              footTxt.textContent = `已加入 ${chosen.size} 个角色，可继续点`;
+              setFoot();
               render();
             });
             list.appendChild(row);
           });
         });
+      }
+      if (multi && pickMode) {
+        // 当前列表已全部选中 → 按钮改成「取消全选」（再点就是把这一页的选中都取消）
+        const ids = visibleIds();
+        const allOn = ids.length > 0 && ids.every((id) => chosen.has(id));
+        selAll.textContent = allOn ? '取消全选' : '全选';
+        selAll.title = allOn ? '取消选中当前列表里的全部角色' : '选中当前列表里的全部角色';
       }
       positionFavPop(pop, btn);
     };
@@ -1997,8 +2015,19 @@
       persist();
       render();
     });
+
     close.addEventListener('click', hideFavPop);
-    done.addEventListener('click', hideFavPop);
+    done.addEventListener('click', () => {
+      if (pickMode && chosen.size) {
+        const ids = Array.from(chosen);
+        inp.value = multi ? ids.join(' ') : String(ids[ids.length - 1]);
+        fireEl(inp, 'input');
+        fireEl(inp, 'change');
+        fireEl(inp, 'blur');
+        try { inp.focus(); } catch (e) {}
+      }
+      hideFavPop();
+    });
     search.addEventListener('input', render);
     search.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -2017,6 +2046,7 @@
     pop.appendChild(foot);
     HDOC.body.appendChild(pop);
     render();
+    // 没在收藏页点过「刷新全部」时，收藏项只有名字没有等级：开浮层时补一次 chara/list
     ensureFavLevels(() => {
       if (favPop === pop) render();
     });
@@ -2024,9 +2054,13 @@
       search.focus();
     } catch (e) {}
   }
+
+  /** 小星星按钮：接在角色输入框右边，点开收藏夹 */
   function favBtn(title) {
     return h('button', { class: 'tgtk-favbtn', type: 'button', title: title || '从收藏夹选角色' }, '★');
   }
+
+  /** 多目标输入框最右边的「清空」：清掉文本并触发一次 input，让上层状态跟着归零 */
   function clearBtn(inp, title) {
     const b = h('button', { class: 'tgtk-clearbtn', type: 'button', title: title || '清空输入框' }, '清空');
     b.addEventListener('click', () => {
@@ -2045,6 +2079,7 @@
     if (!btn || !inp) return;
     btn.addEventListener('click', () => openFavPop(btn, inp, opts));
   }
+
   const dismissFavOutside = (e) => {
     if (starPop) {
       if (starPop.contains(e.target)) return;
@@ -11711,9 +11746,9 @@
     bindFavPicker(mFromFav, mFrom);
     bindFavPicker(mToFav, mTo);
     bindFavPicker(sCharFav, sChar, { multi: true });
-    bindFavPicker(hSearchFav, hSearch);
+    bindFavPicker(hSearchFav, hSearch, { multi: true });
     bindFavPicker(sdTargetFav, sdTarget);
-    bindFavPicker(sdQueryFav, sdQuery);
+    bindFavPicker(sdQueryFav, sdQuery, { multi: true });
     bindFavPicker(fInputFav, fInput, { multi: true });
     els.noteBtn.addEventListener('click', () => setNoteMode(els.noteView.hidden));
     els.noteText.value = loadNote();
@@ -19059,9 +19094,11 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     running: false, stop: false, confirming: false, target: 0, targetStr: '',
     spent: 0, hammers: 0, status: '', last: '', done: false,
     log: [], summary: null, startLv: 0, startPrev: null,
-    cap: 0, capStr: '' };
+    cap: 0, capStr: '', policyView: false, polOpen: '' };
   const RF_MODES = ['普通', '稳固', '极限'];
   const RF_RESULTS = ['奇迹', '成功', '停滞', '受损', '崩坏'];
+  const RF_GEAR_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01A1.7 1.7 0 0 0 10.05 3V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"/></svg>';
   function rfRefineRoot() {
     for (const d of allDocs()) {
       let r = null;
@@ -19073,6 +19110,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
   function rfNoteUrl(u) {
     try { const m = String(u || '').match(/magic\/refine\/v2\/(\d+)/); if (m) RFA.cid = m[1]; } catch (e) {}
   }
+  /** 认当前精炼的角色 ID：钩子没抓到就从 performance 资源条目里翻最后一次 magic/refine/v2/{id} */
   function rfCid() {
     if (RFA.cid) return RFA.cid;
     try {
@@ -19089,6 +19127,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     try { const c = currentCharacterId(); if (/^\d+$/.test(String(c || ''))) RFA.cid = String(c); } catch (e) {}
     return RFA.cid || '';
   }
+  /* 期望花费：与服务端一致的 BaseOdds 分档 + 上次结果转移 + 费用，价值迭代求最优策略的期望 cc */
   const RF_BANDS = [
     [2, [[5,75,20,0,0],[0,90,10,0,0],[27,53,15,0,5]]],
     [5, [[6,65,15,6,8],[1,65,20,11,3],[28,43,10,1,18]]],
@@ -19146,14 +19185,163 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     RF_EXP_CACHE[key] = out;
     return out;
   }
+  const RF_PEXP_CACHE = Object.create(null);
+  /** 解 N 元一次方程组 A·x = b（高斯消元，列主元）。A 会被就地改掉；无解返回 null。 */
+  function rfSolveLin(A, b, N) {
+    for (let col = 0; col < N; col++) {
+      let piv = col, best = Math.abs(A[col][col]);
+      for (let r = col + 1; r < N; r++) {
+        const v = Math.abs(A[r][col]);
+        if (v > best) { best = v; piv = r; }
+      }
+      if (best < 1e-14) return null;
+      if (piv !== col) {
+        const tr = A[piv]; A[piv] = A[col]; A[col] = tr;
+        const tb = b[piv]; b[piv] = b[col]; b[col] = tb;
+      }
+      const rc = A[col], dg = rc[col];
+      for (let r = col + 1; r < N; r++) {
+        const rr = A[r];
+        const f = rr[col] / dg;
+        if (!f) continue;
+        rr[col] = 0;
+        for (let c = col + 1; c < N; c++) rr[c] -= f * rc[c];
+        b[r] -= f * b[col];
+      }
+    }
+    const x = new Array(N).fill(0);
+    for (let i = N - 1; i >= 0; i--) {
+      let s = b[i];
+      const ri = A[i];
+      for (let c = i + 1; c < N; c++) s -= ri[c] * x[c];
+      x[i] = s / ri[i];
+    }
+    return x;
+  }
+  /** 按「给定策略」求从 (level, prev) 到 target 的期望花费：
+     每个状态用策略指定的模式（不取 min）→ 形成线性方程组 V = c + P·V，直接解（值迭代对「全程极限」这类
+     坏策略收敛极慢，几千轮都算不准；解方程一次到位）。所以它的期望 ≥ 最优期望。 */
+  function rfExpectPol(level, prev, target, pol) {
+    level = num(level); target = Math.min(40, num(target));
+    if (!(target > level)) return 0;
+    const pkey = pol ? (pol.n.join('') + pol.b.join('')) : '';
+    const key = 'p' + pkey + '|' + level + '|' + prev + '|' + target;
+    if (RF_PEXP_CACHE[key] != null) return RF_PEXP_CACHE[key];
+    const S = 6, NONE = 5, T = target, N = T * S;
+    const A = [];
+    for (let i = 0; i < N; i++) A.push(new Float64Array(N));
+    const b = new Float64Array(N);
+    const dLv = [2, 1, 0, -1, 0];
+    for (let l = 0; l < T; l++) {
+      for (let s = 0; s < S; s++) {
+        const i = l * S + s;
+        const pv = s === NONE ? null : s;
+        const m = rfPolMode(l, pv, pol);
+        const o = rfOdds(rfBase(l)[m], pv);
+        const row = A[i];
+        row[i] += 1;
+        b[i] = rfCost(l, m);
+        for (let k = 0; k < 5; k++) {
+          if (!o[k]) continue;
+          let nl = (k === 4) ? 0 : l + dLv[k];
+          if (nl < 0) nl = 0;
+          if (nl >= T) continue;   // 已达到/超过目标 → 后续花费 0
+          row[nl * S + k] -= o[k] / 100;
+        }
+      }
+    }
+    const x = rfSolveLin(A, b, N);
+    let out;
+    if (x) out = x[level * S + (prev === null || prev === undefined ? NONE : prev)];
+    else out = rfExpect(level, prev, target);
+    if (!(out >= 0) || !isFinite(out)) out = rfExpect(level, prev, target);
+    RF_PEXP_CACHE[key] = out;
+    return out;
+  }
+  /** 当前策略下的期望 + 最优期望对比：{ e, opt, pct }（pct = 比最优贵百分之几，保留 1 位） */
+  function rfExpPair(level, prev, target) {
+    let opt = 0;
+    try { opt = rfExpect(level, prev, target); } catch (e) {}
+    const pol = rfPolGet();
+    if (!pol || rfPolIsDef(pol)) return { e: opt, opt, pct: 0 };
+    let e = opt;
+    try { e = rfExpectPol(level, prev, target, pol); } catch (err) { e = opt; }
+    const pct = (opt > 0 && e > opt) ? Math.round((e / opt - 1) * 1000) / 10 : 0;
+    return { e, opt, pct };
+  }
   function rfLoadPanel() {
     const cid = rfCid();
     if (!cid) return;
     api('magic/refine/v2/' + cid, { timeout: 25000 }).then((p) => { RFA.panel = p; if (RFA.pop) rfRenderPop(); }).catch(() => {});
   }
+  /** 期望最优策略：上次结果「受损」(Previous=3)→极限；否则 ≤+2 极限、+3~+9 普通、≥+10 稳固 */
   function rfModeFor(level, prev) {
     if (prev === 3) return 2;
     return level <= 2 ? 2 : level <= 9 ? 0 : 1;
+  }
+  /* ---- 自定义策略：7 个等级档 ×（一般情况 / 上次受损）→ 模式 0/1/2 ----
+     与 RF_BANDS 同一套分档：同档概率相同、费用按 1.2^等级 等比，所以档内最划算的模式相同（与等级无关）。
+     默认 null = 用 rfModeFor（期望最优）；自定义存 S.refinePolicy = { n:[...7], b:[...7] }。 */
+  const RF_POL_DEF = { n: [2, 0, 0, 1, 1, 1, 1], b: [2, 2, 2, 2, 2, 2, 2] };
+  const RF_POL_BANDS = [[0, 2], [3, 5], [6, 9], [10, 14], [15, 19], [20, 24], [25, 40]];
+  const RF_POL_NAMES = ['0–2', '3–5', '6–9', '10–14', '15–19', '20–24', '25–40'];
+  function rfPolBand(lv) {
+    lv = num(lv);
+    if (lv <= 2) return 0; if (lv <= 5) return 1; if (lv <= 9) return 2; if (lv <= 14) return 3;
+    if (lv <= 19) return 4; if (lv <= 24) return 5; return 6;
+  }
+  function rfPolGet() {
+    const p = S.refinePolicy;
+    if (!p || typeof p !== 'object' || !Array.isArray(p.n) || !Array.isArray(p.b)) return null;
+    if (p.n.length !== 7 || p.b.length !== 7) return null;
+    const ok = (a) => a.every((m) => m === 0 || m === 1 || m === 2);
+    return ok(p.n) && ok(p.b) ? { n: p.n, b: p.b } : null;
+  }
+  function rfPolIsDef(p) {
+    if (!p) return true;
+    for (let i = 0; i < 7; i++) if (p.n[i] !== RF_POL_DEF.n[i] || p.b[i] !== RF_POL_DEF.b[i]) return false;
+    return true;
+  }
+  function rfPolMode(lv, prev, pol) {
+    const p = pol || rfPolGet();
+    if (!p) return rfModeFor(lv, prev);
+    const i = rfPolBand(lv);
+    return prev === 3 ? p.b[i] : p.n[i];
+  }
+  /** 连续同模式的档位合成段：[[0,2,mode],[3,9,mode],…] */
+  function rfPolSeg(a) {
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const lo = RF_POL_BANDS[i][0], hi = RF_POL_BANDS[i][1];
+      const last = out[out.length - 1];
+      if (last && last[2] === a[i]) last[1] = hi; else out.push([lo, hi, a[i]]);
+    }
+    return out;
+  }
+  function rfPolSegTxt(segs) {
+    if (segs.length === 1 && segs[0][0] === 0 && segs[0][1] >= 40) return '全部→' + RF_MODES[segs[0][2]];
+    return segs.map(([lo, hi, m], i) => {
+      const lab = (i === segs.length - 1 && hi >= 40) ? (lo + '+') : (lo === hi ? String(lo) : lo + '–' + hi);
+      return lab + '→' + RF_MODES[m];
+    }).join(' · ');
+  }
+  /** 策略一句话摘要（给面板策略行用）：默认返回与原说明一致的措辞 */
+  function rfPolText(p) {
+    if (rfPolIsDef(p)) {
+      return '上次「受损」→ 极限；否则 +0~+2 → 极限，+3~+9 → 普通，+10 及以上 → 稳固';
+    }
+    const nAll = p.n.every((m) => m === p.n[0]);
+    const bsAll = p.b.every((m) => m === p.b[0]);
+    if (nAll && bsAll && p.n[0] === p.b[0]) return '全部→' + RF_MODES[p.n[0]];
+    return '一般 ' + rfPolSegTxt(rfPolSeg(p.n)) +
+      '；上次「受损」' + (bsAll ? '→' + RF_MODES[p.b[0]] : ' ' + rfPolSegTxt(rfPolSeg(p.b)));
+  }
+  function rfPolSave(p) {
+    try {
+      if (!p || rfPolIsDef(p)) S.refinePolicy = null;
+      else S.refinePolicy = { n: p.n.slice(), b: p.b.slice() };
+      persist();
+    } catch (e) {}
   }
   function rfStyle(doc) {
     try {
@@ -19165,7 +19353,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         '.tgtk-rfbtn:hover{color:#b93e75 !important;border-bottom-color:rgba(212,86,142,.45) !important}' +
         '.tgtk-rfpop{position:fixed;z-index:2147483000;width:430px;max-width:calc(100vw - 24px);max-height:76vh;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:12px 14px 12px;border-radius:12px;background:#fff;color:#332b31;border:1px solid #f0b6cf;box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left}' +
         'html[data-theme="dark"] .tgtk-rfpop{background:#20242e;color:#e6e8ee;border-color:#4a5162}' +
-        '.tgtk-rfhd{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;margin-bottom:6px}' +
+        '.tgtk-rfhd{position:relative;display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:24px;margin-bottom:6px;padding-right:30px;box-sizing:border-box}' +
         '.tgtk-rfhd b{font-size:13px}' +
         '.tgtk-rfrow{display:flex;align-items:center;gap:6px;margin-bottom:6px}' +
         '.tgtk-rfcur{flex:none;font-size:12px;font-weight:600;color:#d4568e;white-space:nowrap}html[data-theme="dark"] .tgtk-rfcur{color:#ffb3cf}' +
@@ -19199,7 +19387,43 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         '.tgtk-rfbtns button{height:26px;padding:0 12px;border-radius:6px;border:1px solid rgba(212,86,142,.5);background:transparent;color:#d4568e;font:600 12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}' +
         '.tgtk-rfbtns button.pri{background:#d4568e;border-color:#d4568e;color:#fff}' +
         '.tgtk-rfbtns button:disabled{opacity:.45;cursor:default}' +
-        'html[data-theme="dark"] .tgtk-rfbtns button:not(.pri){color:#ffb3cf;border-color:rgba(255,179,207,.45)}';
+        'html[data-theme="dark"] .tgtk-rfbtns button:not(.pri){color:#ffb3cf;border-color:rgba(255,179,207,.45)}' +
+        /* 策略设置：右上角齿轮 + 策略编辑表（齿轮用绝对定位钉在面板右上角，不受站点对 button margin 的样式影响） */
+        '.tgtk-rfgear{position:absolute;right:0;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 5px;border:0;border-radius:6px;background:transparent;color:#8a7883;cursor:pointer;font:600 12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;z-index:2}' +
+        '.tgtk-rfgear:hover{background:#f6edf2;color:#d4568e}' +
+        'html[data-theme="dark"] .tgtk-rfgear{color:#a9b2c2}html[data-theme="dark"] .tgtk-rfgear:hover{background:#2a2f3b;color:#ffb3cf}' +
+        '.tgtk-rfpolnote{margin:0 0 6px;font-size:11px;line-height:1.6;color:#7a6670}html[data-theme="dark"] .tgtk-rfpolnote{color:#a9b2c2}' +
+        '.tgtk-rfpolgr{margin:0 0 6px;border:1px solid #efe4ea;border-radius:6px;max-height:42vh;overflow-y:auto;overflow-x:hidden}' +
+        'html[data-theme="dark"] .tgtk-rfpolgr{border-color:#333a48}' +
+        '.tgtk-rfpolhdrow,.tgtk-rfpolrow{display:flex;align-items:center;gap:6px;padding:3px 8px;font-size:12px}' +
+        '.tgtk-rfpolhdrow{color:#8a7883;background:#faf4f7;font-size:11px}html[data-theme="dark"] .tgtk-rfpolhdrow{color:#a9b2c2;background:#262b36}' +
+        '.tgtk-rfpolhdrow span{flex:1;min-width:0}.tgtk-rfpolhdrow span:first-child{flex:0 0 46px}' +
+        '.tgtk-rfpolrow+.tgtk-rfpolrow{border-top:1px solid #f3e9ee}html[data-theme="dark"] .tgtk-rfpolrow+.tgtk-rfpolrow{border-color:#2c3340}' +
+        '.tgtk-rfpollab{flex:0 0 46px;white-space:nowrap;color:#6b5a64}html[data-theme="dark"] .tgtk-rfpollab{color:#a9b2c2}' +
+        '.tgtk-rfpolcell{position:relative;flex:1;min-width:0;display:flex}' +
+        '.tgtk-rfpolsel{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:4px;height:24px;padding:0 7px;border:1px solid #d9cbd4;border-radius:5px;background:#fff;color:#332b31;font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;text-align:left;box-sizing:border-box}' +
+        '.tgtk-rfpolsel::after{content:"▾";font-size:10px;line-height:1;color:#b98aa1}' +
+        '.tgtk-rfpolsel:hover{border-color:#e6a9c4}' +
+        '.tgtk-rfpolsel.open{border-color:#d4568e;box-shadow:0 0 0 2px rgba(212,86,142,.14)}' +
+        'html[data-theme="dark"] .tgtk-rfpolsel{background:#2a2f3b;color:#e6e8ee;border-color:#4a5162}' +
+        'html[data-theme="dark"] .tgtk-rfpolsel::after{color:#c7a6b8}' +
+        /* 下拉选项面板（粉色，固定定位挂在 pop 上，不被表格的 overflow 裁掉） */
+        '.tgtk-rfpollist{position:fixed;z-index:2147483600;min-width:74px;padding:3px;border-radius:6px;border:1px solid #f0b6cf;background:#fdf0f5;box-shadow:0 8px 22px rgba(90,58,78,.25);box-sizing:border-box}' +
+        'html[data-theme="dark"] .tgtk-rfpollist{background:#2a2f3b;border-color:#4a5162}' +
+        '.tgtk-rfpolit{padding:4px 9px;border-radius:4px;font-size:12px;line-height:1.4;color:#7a3a55;cursor:pointer;white-space:nowrap}' +
+        '.tgtk-rfpolit:hover{background:#f9dce9;color:#b93e75}' +
+        '.tgtk-rfpolit.on,.tgtk-rfpolit.on:hover{background:#d4568e;color:#fff;font-weight:600}' +
+        'html[data-theme="dark"] .tgtk-rfpolit{color:#f0b8cd}html[data-theme="dark"] .tgtk-rfpolit:hover{background:#3a3140;color:#ffb3cf}' +
+        'html[data-theme="dark"] .tgtk-rfpolit.on,html[data-theme="dark"] .tgtk-rfpolit.on:hover{background:#d4568e;color:#fff}' +
+        '.tgtk-rfpolpresets{display:flex;align-items:center;gap:9px;margin:0 0 6px;flex-wrap:wrap}' +
+        '.tgtk-rfpolbtn{flex:none;height:26px;padding:0 13px;border-radius:6px;border:1px solid rgba(212,86,142,.5);background:transparent;color:#d4568e;font:600 12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}' +
+        '.tgtk-rfpolbtn:hover{background:#fbeff5}' +
+        '.tgtk-rfpolbtn.on,.tgtk-rfpolbtn.on:hover{background:#d4568e;border-color:#d4568e;color:#fff}' +
+        'html[data-theme="dark"] .tgtk-rfpolbtn{color:#ffb3cf;border-color:rgba(255,179,207,.45)}html[data-theme="dark"] .tgtk-rfpolbtn:hover{background:#2a2f3b}' +
+        'html[data-theme="dark"] .tgtk-rfpolbtn.on,html[data-theme="dark"] .tgtk-rfpolbtn.on:hover{background:#d4568e;border-color:#d4568e;color:#fff}' +
+        '.tgtk-rfpolpv{margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#faf4f7;color:#7a6670;font-size:11px;line-height:1.6}' +
+        'html[data-theme="dark"] .tgtk-rfpolpv{background:#262b36;color:#a9b2c2}' +
+        '.tgtk-rfpolpv b{color:#b93e75}html[data-theme="dark"] .tgtk-rfpolpv b{color:#ffb3cf}';
       (doc.head || doc.documentElement).appendChild(st);
     } catch (e) {}
   }
@@ -19223,7 +19447,9 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     try { if (RFA.off) { RFA.off.d(); RFA.off = null; } } catch (e) {}
     try { if (RFA.pop && RFA.pop.parentElement) RFA.pop.remove(); } catch (e) {}
     RFA.pop = null;
+    RFA.polOpen = '';
   }
+  /** 打开面板：挂进精炼弹窗 <dialog> 里 —— dialog 在 top layer，挂 body 会被压在弹窗下面 */
   function rfOpenPop() {
     rfClosePop();
     const f = rfRefineRoot();
@@ -19235,6 +19461,8 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     dlg.appendChild(pop);
     RFA.pop = pop;
     RFA.confirming = false;
+    RFA.policyView = false;
+    RFA.polOpen = '';
     if (!RFA.running) { RFA.status = ''; RFA.done = false; RFA.capStr = Number(S.refineCap) > 0 ? String(S.refineCap) : ''; }
     try {
       const doc = f.doc;
@@ -19269,6 +19497,140 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     p.style.left = Math.round(left) + 'px';
     p.style.top = Math.round(top) + 'px';
   }
+  /** 把下拉选项面板贴到它的触发按钮正下方（fixed 坐标；下方放不下就翻到按钮上方） */
+  function rfPlacePolList() {
+    try {
+      const pop = RFA.pop;
+      if (!pop) return;
+      const btn = pop.querySelector('.tgtk-rfpolsel.open');
+      const lst = pop.querySelector('.tgtk-rfpollist');
+      if (!btn || !lst) return;
+      const r = btn.getBoundingClientRect();
+      lst.style.left = Math.round(r.left) + 'px';
+      lst.style.top = Math.round(r.bottom + 2) + 'px';
+      lst.style.minWidth = Math.round(r.width) + 'px';
+      const win = (pop.ownerDocument && pop.ownerDocument.defaultView) || window;
+      const vh = win.innerHeight || 800;
+      const lr = lst.getBoundingClientRect();
+      if (lr.bottom > vh - 6) lst.style.top = Math.max(6, Math.round(r.top - lr.height - 2)) + 'px';
+    } catch (e) {}
+  }
+  /** 策略设置视图：7 个等级档 ×（一般情况 / 上次受损）下拉 + 预设 + 按当前策略的期望对比 */
+  function rfRenderPolicy(pop, cur) {
+    // 点面板里其它地方收起打开着的下拉（一次绑定；点「选项 / 下拉按钮」本身不算）
+    if (!pop.__rfPolOff) {
+      pop.__rfPolOff = true;
+      pop.addEventListener('pointerdown', (e) => {
+        if (!RFA.polOpen) return;
+        try {
+          const tg = e.target;
+          if (tg && tg.closest && (tg.closest('.tgtk-rfpollist') || tg.closest('.tgtk-rfpolsel'))) return;
+        } catch (err) {}
+        RFA.polOpen = '';
+        setTimeout(() => { try { rfRenderPop(); } catch (err) {} }, 0);
+      }, true);
+    }
+    const back = h('button', { type: 'button', class: 'tgtk-rfgear', 'data-tgtk': '1', title: '返回一键精炼' }, '‹ 返回');
+    back.addEventListener('click', () => { RFA.policyView = false; rfRenderPop(); });
+    pop.appendChild(h('div', { class: 'tgtk-rfhd' },
+      h('b', null, '策略设置'),
+      h('span', { class: 'tgtk-rfcur' }, '当前 ' + (cur || '?')),
+      back));
+    pop.appendChild(h('div', { class: 'tgtk-rfpolnote' },
+      '每个等级档选一种模式。站点概率按这 7 档变化、费用按 1.2^等级 等比，所以同档内最划算的选择相同，不用逐级填。改动立刻生效，并随常用设置同步。'));
+    const curPol = rfPolGet() || { n: RF_POL_DEF.n.slice(), b: RF_POL_DEF.b.slice() };
+    const grid = h('div', { class: 'tgtk-rfpolgr' });
+    grid.appendChild(h('div', { class: 'tgtk-rfpolhdrow' },
+      h('span', null, '等级档'), h('span', null, '一般情况'), h('span', null, '上次「受损」')));
+    for (let i = 0; i < 7; i++) {
+      const row = h('div', { class: 'tgtk-rfpolrow' });
+      row.appendChild(h('span', { class: 'tgtk-rfpollab' }, RF_POL_NAMES[i]));
+      ['n', 'b'].forEach((kind) => {
+        const cellKey = kind + i;
+        const curVal = curPol[kind][i];
+        const cell = h('div', { class: 'tgtk-rfpolcell' });
+        const btn = h('button', { type: 'button', class: 'tgtk-rfpolsel', 'data-tgtk': '1',
+          title: kind === 'b'
+            ? '+' + RF_POL_NAMES[i] + ' 级、上次结果是「受损」时用哪种模式'
+            : '+' + RF_POL_NAMES[i] + ' 级平时（无上次结果 / 奇迹 / 成功 / 停滞 / 崩坏）用哪种模式' },
+          RF_MODES[curVal] || '?');
+        btn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          RFA.polOpen = RFA.polOpen === cellKey ? '' : cellKey;
+          rfRenderPop();
+        });
+        cell.appendChild(btn);
+        if (RFA.polOpen === cellKey) {
+          btn.classList.add('open');
+          const lst = h('div', { class: 'tgtk-rfpollist' });
+          RF_MODES.forEach((nm, m) => {
+            const it = h('div', { class: 'tgtk-rfpolit' + (m === curVal ? ' on' : '') }, nm);
+            it.addEventListener('mousedown', (e) => e.preventDefault());
+            it.addEventListener('click', (e) => {
+              e.preventDefault(); e.stopPropagation();
+              const np = { n: curPol.n.slice(), b: curPol.b.slice() };
+              np[kind][i] = m;
+              RFA.polOpen = '';
+              rfPolSave(np);
+              rfRenderPop();
+            });
+            lst.appendChild(it);
+          });
+          pop.appendChild(lst);   // 挂在 pop 上（fixed 坐标定位，不被表格 overflow 裁掉）
+        }
+        row.appendChild(cell);
+      });
+      grid.appendChild(row);
+    }
+    pop.appendChild(grid);
+    const presets = [
+      ['期望最优', RF_POL_DEF],
+      ['全程普通', { n: [0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0] }],
+      ['全程稳固', { n: [1, 1, 1, 1, 1, 1, 1], b: [1, 1, 1, 1, 1, 1, 1] }],
+    ];
+    const polEq = (a, b) => {
+      if (!a || !b) return false;
+      for (let i = 0; i < 7; i++) if (a.n[i] !== b.n[i] || a.b[i] !== b.b[i]) return false;
+      return true;
+    };
+    const prow = h('div', { class: 'tgtk-rfpolpresets' }, h('span', { class: 'tgtk-rfpollab' }, '预设'));
+    presets.forEach(([nm, pv]) => {
+      const on = polEq(curPol, pv);
+      const b = h('button', { type: 'button', class: 'tgtk-rfpolbtn' + (on ? ' on' : ''), 'data-tgtk': '1',
+        title: on ? '当前使用的预设' : '点一下套用这个预设' }, nm);
+      b.addEventListener('click', () => { rfPolSave({ n: pv.n.slice(), b: pv.b.slice() }); rfRenderPop(); });
+      prow.appendChild(b);
+    });
+    pop.appendChild(prow);
+    // 按当前策略的期望（与最优对比）
+    try {
+      const tv = parseInt(String(RFA.targetStr || '').trim(), 10);
+      if (tv >= 1 && tv <= 40 && RFA.panel) {
+        const r = rfExpPair(num(RFA.panel.Refine), RFA.panel.Previous, tv);
+        const pv = h('div', { class: 'tgtk-rfpolpv' });
+        if (r.e > 0) {
+          pv.appendChild(h('span', null, '到 +' + tv + ' 的期望：'));
+          pv.appendChild(h('b', null, Math.round(r.e).toLocaleString('en-US') + ' cc'));
+          pv.appendChild(h('span', null, r.pct > 0
+            ? '（最优 ' + Math.round(r.opt).toLocaleString('en-US') + ' cc，这套策略多花 ' + r.pct + '%）'
+            : '（已是最优）'));
+        } else pv.textContent = '已达目标 +' + tv;
+        pop.appendChild(pv);
+      } else {
+        pop.appendChild(h('div', { class: 'tgtk-rfpolnote' }, '回到一键精炼填好目标等级后，这里会显示按当前策略的期望花费（并和最优对比）。'));
+      }
+    } catch (e) {}
+    const btns = h('div', { class: 'tgtk-rfbtns' });
+    const bDef = h('button', { type: 'button' }, '恢复默认（期望最优）');
+    bDef.addEventListener('click', () => { rfPolSave(null); rfRenderPop(); });
+    const bDone = h('button', { type: 'button', class: 'pri' }, '完成');
+    bDone.addEventListener('click', () => { RFA.policyView = false; rfRenderPop(); });
+    btns.appendChild(bDef); btns.appendChild(bDone);
+    pop.appendChild(btns);
+    RFA.popInput = null;
+    try { rfPositionPop(); } catch (e) {}
+    rfPlacePolList();
+  }
   function rfRenderPop() {
     const pop = RFA.pop;
     if (!pop || !pop.isConnected) return;
@@ -19276,23 +19638,38 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     let cur = '';
     try { const g = f && f.root.querySelector('.rf-grade'); cur = g ? String(g.textContent || '').trim() : ''; } catch (e) {}
     pop.textContent = '';
+    if (RFA.policyView) { rfRenderPolicy(pop, cur); return; }
+    const gear = h('button', { type: 'button', class: 'tgtk-rfgear', 'data-tgtk': '1',
+      title: '策略设置：自定义每个等级档用哪种精炼模式（普通 / 稳固 / 极限）' });
+    gear.innerHTML = RF_GEAR_SVG;
+    gear.addEventListener('click', () => { RFA.policyView = true; rfRenderPop(); });
     pop.appendChild(h('div', { class: 'tgtk-rfhd' },
       h('b', null, '一键精炼'),
-      h('span', { class: 'tgtk-rfcur', title: RFA.cid ? '角色 #' + RFA.cid : '' }, '当前 ' + (cur || '?'))));
+      h('span', { class: 'tgtk-rfcur', title: RFA.cid ? '角色 #' + RFA.cid : '' }, '当前 ' + (cur || '?')),
+      gear));
+    /** 期望文字：只显示当前策略的期望；和最优的差距去策略设置里看 */
+    const expSet = () => {
+      try {
+        const sp = pop.querySelector('.tgtk-rfexp');
+        if (!sp) return;
+        const tv = parseInt(String(RFA.targetStr || '').trim(), 10);
+        if (!RFA.panel) { sp.textContent = '期望读取中…'; sp.title = ''; return; }
+        if (!(tv >= 1 && tv <= 40)) { sp.textContent = '期望 —'; sp.title = ''; return; }
+        const r = rfExpPair(num(RFA.panel.Refine), RFA.panel.Previous, tv);
+        if (r.e > 0) {
+          sp.textContent = '期望 ≈ ' + Math.round(r.e).toLocaleString('en-US') + ' cc';
+          sp.title = '按当前策略从当前状态到 +' + tv + ' 的数学期望花费（含崩坏归零重来），不是保底' +
+            (r.pct > 0 ? '；最优策略约 ' + Math.round(r.opt).toLocaleString('en-US') + ' cc（多花 ' + r.pct + '%）' : '');
+        } else { sp.textContent = '已达目标'; sp.title = ''; }
+      } catch (e) {}
+    };
     const inp = h('input', { class: 'tgtk-rfin', type: 'number', min: '1', max: '40', step: '1', placeholder: '目标等级' });
     inp.value = RFA.targetStr || '';
     inp.disabled = !!RFA.running;
-    inp.addEventListener('input', () => { RFA.targetStr = inp.value; try { const v = parseInt(String(inp.value || '').trim(), 10); if (RFA.panel && v >= 1 && v <= 40) { const e = rfExpect(num(RFA.panel.Refine), RFA.panel.Previous, v); const sp = pop.querySelector('.tgtk-rfexp'); if (sp) sp.textContent = e > 0 ? '期望 ≈ ' + Math.round(e).toLocaleString('en-US') + ' cc' : '已达目标'; } } catch (e) {} });
+    inp.addEventListener('input', () => { RFA.targetStr = inp.value; expSet(); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; rfAskStart(); } });
-    let expTxt = '期望 —';
-    try {
-      const tv = parseInt(String(RFA.targetStr || '').trim(), 10);
-      if (tv >= 1 && tv <= 40 && RFA.panel) {
-        const e = rfExpect(num(RFA.panel.Refine), RFA.panel.Previous, tv);
-        expTxt = e > 0 ? '期望 ≈ ' + Math.round(e).toLocaleString('en-US') + ' cc' : '已达目标';
-      } else if (!RFA.panel) expTxt = '期望读取中…';
-    } catch (e) {}
     const rfCapW = (v) => {
+      // 上限换算成「w」（万）：1234567 → 123.4567w；留空 / 0 / 非法 → 不显示
       try {
         const raw = String(v == null ? '' : v).trim();
         if (!raw) return '';
@@ -19312,12 +19689,16 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     capInp.addEventListener('input', () => { RFA.capStr = capInp.value; capW.textContent = rfCapW(capInp.value); });
     const capWrap = h('span', { class: 'tgtk-rfcapwrap' }, capW, capInp);
     capInp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; RFA.capStr = capInp.value; rfAskStart(); } });
+    const expEl = h('span', { class: 'tgtk-rfexp' }, '期望 —');
     pop.appendChild(h('div', { class: 'tgtk-rfrow' },
       h('span', { class: 'tgtk-rfrowlab' }, '目标等级 +'), inp,
       h('span', { class: 'tgtk-rfrowlab' }, '花费上限'), capWrap,
-      h('span', { class: 'tgtk-rfexp', title: '从当前状态按上面策略精炼到目标等级的数学期望花费（含崩坏归零重来），不是保底' }, expTxt)));
+      expEl));
+    expSet();
     const rule = h('div', { class: 'tgtk-rfrule' });
-    rule.appendChild(h('div', null, '策略（期望花费最小）：上次「受损」→ 极限；否则 +0~+2 → 极限，+3~+9 → 普通，+10 及以上 → 稳固。余额/资产不足自动停。'));
+    const polCur = rfPolGet();
+    rule.appendChild(h('div', null,
+      '策略' + (rfPolIsDef(polCur) ? '（期望花费最小）' : '（自定义）') + '：' + rfPolText(polCur) + '。余额/资产不足自动停。'));
     pop.appendChild(rule);
     if (RFA.status) {
       pop.appendChild(h('div', { class: 'tgtk-rfstat' + (RFA.done ? ' ok' : (RFA.stop ? ' warn' : '')) }, RFA.status));
@@ -19416,7 +19797,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         if (num(panel.Assets) < 2500 || num(panel.Sacrifices) < 2500) { RFA.status = '固定资产或献祭量不足 2500 股，已停止'; break; }
         const prevRaw = panel.Previous;
         const prev = (prevRaw === null || prevRaw === undefined) ? null : num(prevRaw);
-        const mode = rfModeFor(lv, prev);
+        const mode = rfPolMode(lv, prev);
         const opts = panel.Options || [];
         let opt = null;
         for (let i = 0; i < opts.length; i++) if (num(opts[i].Mode) === mode) opt = opts[i];
@@ -19463,7 +19844,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         RFA.log.forEach((e) => { if (e.out >= 0 && e.out < 5) cnt[e.out]++; });
         const end = RFA.log[RFA.log.length - 1].to;
         let exp = null;
-        try { exp = rfExpect(RFA.startLv, RFA.startPrev, target); } catch (e) {}
+        try { exp = rfExpPair(RFA.startLv, RFA.startPrev, target).e; } catch (e) {}
         RFA.summary = { n: RFA.log.length, cost: RFA.spent, cnt, end, start: RFA.startLv, target, reached: end >= target, exp, cap };
       }
       rfRenderPop();
