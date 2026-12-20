@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.9.65
+// @version      2.9.68
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.65';
+  const TGTK_VERSION = '2.9.68';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -1922,7 +1922,8 @@
       setFoot();
       render();
     });
-    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, (multi && pickMode) ? selAll : null, done);
+    const footBtns = h('div', { class: 'tgtk-favfootbtns' }, (multi && pickMode) ? selAll : null, done);
+    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, footBtns);
 
     const render = () => {
       list.textContent = '';
@@ -9162,6 +9163,7 @@
     const sdTargetFav = favBtn();
     const sdQuery = input('tgtk-sdquery', S.sdQuery || '', { placeholder: '角色名 / ID，多个用空格隔开' });
     const sdQueryFav = favBtn();
+    const sdQueryClear = clearBtn(sdQuery, '清空燃料输入框（不清空下面的燃料队列）');
     const sdLoad = h('button', { class: 'tgtk-btn', type: 'button' }, '读取持股');
     const sdSort = h(
       'button',
@@ -9248,7 +9250,7 @@
       )
     );
     sdSec.body.appendChild(
-      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdLoad)
+      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdQueryClear, sdLoad)
     );
     sdSec.body.appendChild(
       line('数量', sdAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '股 · 留空 = 全部')), sdRun, sdEst)
@@ -10422,6 +10424,7 @@
       sdAll,
       sdQuery,
       sdQueryFav,
+      sdQueryClear,
       sdLoad,
       sdSort,
       sdClear,
@@ -11468,8 +11471,6 @@
       S.sdTarget = id;
       sdTarget.value = id;
       persist();
-      if (!sdHold.length) await loadFuel();
-      else renderFuel();
       await refreshSdTarget();
     });
     sdQuery.addEventListener('input', () => {
@@ -20163,6 +20164,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 .tgtk-favfoot{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--tg-mute);
   font-size:10px;border-top:1px solid var(--tg-line-soft);padding-top:6px}
 .tgtk-favfoot span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgtk-favfootbtns{flex:none;display:flex;align-items:center;gap:6px;margin-left:auto}
 .tgtk-favfoot .tgtk-btn{flex:none}
 .tgtk-sug{position:fixed;z-index:2147483005;width:236px;max-height:264px;overflow-y:auto;box-sizing:border-box;
   padding:4px;background:var(--tg-bg);color:var(--tg-fg);border:1px solid var(--tg-line);border-radius:8px;

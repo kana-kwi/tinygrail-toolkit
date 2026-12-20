@@ -92,7 +92,7 @@
  *        同样不越过上限：237 固资、500 上限时收尾只补到 499（献 131 股），不会撑成 501；
  *        补到 250 是给「只留 250 固资、避免被虚空道标打中」的玩法准备的；
  *        「预计消耗活股」会先读塔里当前的固资，按真实余量算，不是按上限瞎估
- *      + 星光碎片：填目标塔 ID 后自动列出自己的全部持仓，按持股从多到少排列（一页 100 只）；
+ *      + 星光碎片：点「读取持股」后列出自己的全部持仓，按持股从多到少排列（一页 100 只）；
  *        翻页箭头在「排序」左边、全选在最右，同一行；页码 / 数量只写在统计行里；
  *        「等级」是区间：留空看全部，-1 / -2 / -3 = ST1 / ST2 / ST3，写反了自动换过来；
  *        支持角色名 / ID 一次搜多个（空格分隔）；
@@ -654,7 +654,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.9.65（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.9.68（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -729,7 +729,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.9.65';
+  const TGTK_VERSION = '2.9.68';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
@@ -3019,7 +3019,8 @@
       setFoot();
       render();
     });
-    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, (multi && pickMode) ? selAll : null, done);
+    const footBtns = h('div', { class: 'tgtk-favfootbtns' }, (multi && pickMode) ? selAll : null, done);
+    const foot = h('div', { class: 'tgtk-favfoot' }, footTxt, footBtns);
 
     const render = () => {
       list.textContent = '';
@@ -11900,6 +11901,7 @@
     const sdTargetFav = favBtn();
     const sdQuery = input('tgtk-sdquery', S.sdQuery || '', { placeholder: '角色名 / ID，多个用空格隔开' });
     const sdQueryFav = favBtn();
+    const sdQueryClear = clearBtn(sdQuery, '清空燃料输入框（不清空下面的燃料队列）');
     const sdLoad = h('button', { class: 'tgtk-btn', type: 'button' }, '读取持股');
     // 排序开关：多→少（默认，方便挑大燃料）/ 少→多（清小股）
     const sdSort = h(
@@ -11992,7 +11994,7 @@
       )
     );
     sdSec.body.appendChild(
-      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdLoad)
+      h('div', { class: 'tgtk-line' }, h('span', { class: 'tgtk-label' }, '燃料'), sdQuery, sdQueryFav, sdQueryClear, sdLoad)
     );
     sdSec.body.appendChild(
       line('数量', sdAmount, h('span', { class: 'tgtk-inline' }, h('i', null, '股 · 留空 = 全部')), sdRun, sdEst)
@@ -13281,6 +13283,7 @@
       sdAll,
       sdQuery,
       sdQueryFav,
+      sdQueryClear,
       sdLoad,
       sdSort,
       sdClear,
@@ -14427,9 +14430,7 @@
       S.sdTarget = id;
       sdTarget.value = id;
       persist();
-      // 填了目标就顺手把候选股拉出来
-      if (!sdHold.length) await loadFuel();
-      else renderFuel();
+      // 只刷新目标塔信息；持股要用户点「读取持股」才拉
       await refreshSdTarget();
     });
     sdQuery.addEventListener('input', () => {
@@ -27340,6 +27341,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-favfoot{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--tg-mute);
   font-size:10px;border-top:1px solid var(--tg-line-soft);padding-top:6px}
 .tgtk-favfoot span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgtk-favfootbtns{flex:none;display:flex;align-items:center;gap:6px;margin-left:auto}
 .tgtk-favfoot .tgtk-btn{flex:none}
 /* 角色名候选：挂在 body 上的 fixed 浮层，避免被面板 overflow 裁掉 */
 .tgtk-sug{position:fixed;z-index:2147483005;width:236px;max-height:264px;overflow-y:auto;box-sizing:border-box;
