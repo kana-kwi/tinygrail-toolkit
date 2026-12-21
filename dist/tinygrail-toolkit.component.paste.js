@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.68
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.80
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -20,7 +20,8 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.68';
+  const TAB_ID = HOST_TOKEN;
+  const TGTK_VERSION = '2.9.80';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -28,6 +29,7 @@
   const LS_NOTE = 'tgtk:note:v1';
   const LS_TPIN = 'tgtk:templepin:v1';
   const LS_TUI = 'tgtk:templeui:v1';
+  const LS_HOLDSTATE = 'tgtk:holdstate:v1';
   const PAGE_SIZE = 100;
   let pinApiDepth = 0;
   const VALHALLA_USER = 'tinygrail';
@@ -118,6 +120,8 @@
     minAmount: '',
     maxAmount: '',
     holdTower: '', // '' 全部 / 'built' 已建塔 / 'none' 未建塔
+    holdRecentSrc: '', // 最近获得来源：'' 不限 / 'buy' 买入 / 'auction' 竞拍 / 'ico' ICO / 'item' 道具
+    holdRecentDays: '3', // 最近获得时间窗：3 / 7 / 15 / 30 天
     sortBy: 'levelDesc',
     fchars: '',
     fmode: 'fantasy',
@@ -278,57 +282,218 @@
   };
   const UI_KEY = 'tgtk:ui:v1';
   function readUI() {
-    try {
-      const live = HWIN.__TGTK_UI__;
-      if (live && typeof live === 'object') return live;
-    } catch (e) {}
     let raw = '';
     try { raw = HWIN.localStorage.getItem(UI_KEY) || ''; } catch (e) {}
     if (!raw) { try { raw = localStorage.getItem(UI_KEY) || ''; } catch (e) {} }
-    let saved = {};
-    try { saved = JSON.parse(raw) || {}; } catch (e) { saved = {}; }
+    let saved = null;
+    if (raw) { try { saved = JSON.parse(raw) || null; } catch (e) { saved = null; } }
+    if (!saved || typeof saved !== 'object') {
+      try {
+        const live = HWIN.__TGTK_UI__;
+        saved = live && typeof live === 'object' ? Object.assign({}, live) : {};
+      } catch (e) { saved = {}; }
+    }
     if (!saved || typeof saved !== 'object') saved = {};
     if (saved.open === undefined) saved.open = !!S.panelOpen;
     if (!TABS.includes(saved.tab)) saved.tab = S.tab;
-    try { HWIN.__TGTK_UI__ = saved; } catch (e) {}
+    try { HWIN.__TGTK_UI__ = Object.assign({}, saved); } catch (e) {}
     return saved;
   }
   function writeUI(patch) {
-    const st = Object.assign(readUI(), patch);
+    const old = readUI();
+    const st = Object.assign({}, old, patch);
     try { HWIN.__TGTK_UI__ = st; } catch (e) {}
     const txt = JSON.stringify(st);
     try { HWIN.localStorage.setItem(UI_KEY, txt); } catch (e) {}
     try { localStorage.setItem(UI_KEY, txt); } catch (e) {}
+    if (st.open !== old.open || String(st.owner || '') !== String(old.owner || '') || st.tab !== old.tab) {
+      try { broadcastPanelUI(st); } catch (e) {}
+    }
     return st;
   }
   const UI_SYNC_MSG = 'tgtk:ui:sync';
-  function applyRemoteOpen(open) {
-    const show = !!open;
+  function tabVisible() {
     try {
-      const st = Object.assign(readUI(), { open: show });
-      HWIN.__TGTK_UI__ = st;
+      if (HDOC.visibilityState === 'hidden') return false;
+      if (HDOC !== document && document.visibilityState === 'hidden') return false;
     } catch (e) {}
-    S.panelOpen = show;
+    return true;
+  }
+  function hidePanelLocal() {
+    S.panelOpen = false;
     if (!els || !els.panel) return;
-    if (els.panel.hidden === !show) return;
-    els.panel.hidden = !show;
+    if (!els.panel.hidden) els.panel.hidden = true;
+    try { hideCharaSuggest(); hideFavPop(); hideMovePop(); setNoteMode(false); } catch (e) {}
+    try { hsacSuspend(); } catch (e) {}
+  }
+  function showPanelLocal(opts) {
+    if (!els) buildUI();
+    if (!els || !els.panel) return;
+    els.panel.hidden = false;
+    S.panelOpen = true;
+    applyPos(els.panel, 'panelPos');
+    try {
+      if (HSAC.preview && els.holdSac) els.holdSac.hidden = false;
+      syncHoldPickUI();
+      hsacPositionSide();
+    } catch (e) {}
+    clearFavAddAutofill();
+    setTimeout(clearFavAddAutofill, 160);
+    setTimeout(clearFavAddAutofill, 700);
+    if (!opts || opts.cloud !== false) {
+      if (!cldReady && Date.now() - cldLastTry > 30000) {
+        cldTry = 0;
+        setTimeout(() => { cldPull().catch(() => {}); }, 300);
+      }
+    }
+  }
+  function applyRemoteOpen(openOrSt) {
+    let st = openOrSt;
+    if (typeof st === 'boolean') st = { open: st };
+    if (!st || typeof st !== 'object') return;
+    const open = !!st.open;
+    const hasOwner = st.owner !== undefined;
+    const owner = hasOwner ? String(st.owner || '') : '';
+    const show = open && (!owner || owner === TAB_ID) && tabVisible();
+    try {
+      const base = readUI();
+      const merged = Object.assign({}, base, { open });
+      if (hasOwner) merged.owner = owner;
+      if (st.tab && TABS.includes(st.tab)) merged.tab = st.tab;
+      HWIN.__TGTK_UI__ = merged;
+    } catch (e) {}
+    S.panelOpen = !!show;
+    const master = (() => { try { return HWIN.__TGTK_HOST__ === HOST_TOKEN; } catch (e) { return true; } })();
     if (show) {
-      applyPos(els.panel, 'panelPos');
-      clearFavAddAutofill();
-    } else {
-      hideCharaSuggest();
-      hideFavPop();
-      hideStarPop();
+      if ((els && els.panel) || master) {
+        if (!els || !els.panel || els.panel.hidden) showPanelLocal({ cloud: false });
+      }
+    } else if (els && els.panel && !els.panel.hidden) {
+      hidePanelLocal();
     }
   }
   function broadcastOpen(open) {
-    const msg = { __tgtk_ui: UI_SYNC_MSG, open: !!open, from: HOST_TOKEN };
+    const msg = {
+      __tgtk_ui: UI_SYNC_MSG, open: !!open, owner: open ? TAB_ID : '',
+      tab: S.tab, from: HOST_TOKEN,
+    };
     try { if (window.parent && window.parent !== window) window.parent.postMessage(msg, '*'); } catch (e) {}
     try { if (window.opener && !window.opener.closed) window.opener.postMessage(msg, '*'); } catch (e) {}
     try { for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage(msg, '*'); } catch (e) {}
   }
+  let panelBus = null;
+  function panelBusInit() {
+    if (panelBus || typeof BroadcastChannel !== 'function') return;
+    try {
+      panelBus = new BroadcastChannel('tgtk:panel:v1');
+      panelBus.onmessage = (ev) => { try { onPanelBus(ev && ev.data); } catch (e) {} };
+    } catch (e) { panelBus = null; }
+  }
+  function broadcastPanelUI(st) {
+    if (!st) return;
+    panelBusInit();
+    if (!panelBus) return;
+    try {
+      panelBus.postMessage({
+        type: 'ui', from: TAB_ID, open: !!st.open,
+        owner: String(st.owner || ''), tab: st.tab || '',
+      });
+    } catch (e) {}
+  }
+  function onPanelBus(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'ui') {
+      if (msg.from === TAB_ID) return;
+      applyRemoteOpen({ open: !!msg.open, owner: msg.owner || '', tab: msg.tab || '' });
+    } else if (msg.type === 'state-req') {
+      if (msg.to !== TAB_ID) return;
+      let master = true;
+      try { master = HWIN.__TGTK_HOST__ === HOST_TOKEN; } catch (e) {}
+      if (!master || !holdAll.length) return;
+      try {
+        panelBus.postMessage({ type: 'state-res', from: TAB_ID, to: msg.from, state: makeHoldSnapshot() });
+      } catch (e) {}
+    } else if (msg.type === 'state-res') {
+      if (msg.to !== TAB_ID || !msg.state) return;
+      try { applyHoldSnapshot(msg.state, { fromPeer: true }); } catch (e) {}
+    }
+  }
+  function requestPanelState(ownerTab) {
+    if (!ownerTab || ownerTab === TAB_ID) return;
+    panelBusInit();
+    if (!panelBus) return;
+    try { panelBus.postMessage({ type: 'state-req', from: TAB_ID, to: ownerTab }); } catch (e) {}
+  }
+  let tabVisBound = false;
+  let applyTabView = null;
+  function applyTabFromUI(ui) {
+    if (!ui || !TABS.includes(ui.tab) || ui.tab === S.tab) return false;
+    S.tab = ui.tab;
+    try { persist(); } catch (e) {}
+    try { if (typeof applyTabView === 'function') applyTabView(); } catch (e) {}
+    return true;
+  }
+  function activateTabPanel() {
+    if (!tabVisible()) return;
+    const ui = readUI();
+    if (!ui.open) return;
+    const prev = String(ui.owner || '');
+    applyTabFromUI(ui);
+    if (!(els && els.panel && !els.panel.hidden)) showPanelLocal({ cloud: false });
+    else S.panelOpen = true;
+    if (prev !== TAB_ID) writeUI({ open: true, tab: S.tab, owner: TAB_ID });
+    else S.panelOpen = true;
+    broadcastOpen(true);
+    if (prev && prev !== TAB_ID) {
+      try { restoreHoldStateFromLS(); } catch (e) {}
+      requestPanelState(prev);
+    }
+  }
+  let reconcileAt = 0;
+  function reconcilePanel() {
+    try {
+      const now = Date.now();
+      if (now - reconcileAt < 700) return;
+      reconcileAt = now;
+      const ui = readUI();
+      const open = !!ui.open;
+      const owner = String(ui.owner || '');
+      const shown = !!(els && els.panel && !els.panel.hidden);
+      if (!open || (owner && owner !== TAB_ID) || !tabVisible()) {
+        if (shown) hidePanelLocal();
+        return;
+      }
+      if (owner === TAB_ID && !shown) showPanelLocal({ cloud: false });
+    } catch (e) {}
+  }
+  function bindTabVisibility() {
+    if (tabVisBound) return;
+    tabVisBound = true;
+    try {
+      const onVis = () => {
+        if (tabVisible()) activateTabPanel();
+        else hidePanelLocal();
+      };
+      const onAct = () => {
+        try {
+          if (!tabVisible()) return;
+          const ui = readUI();
+          if (!ui.open) return;
+          if (String(ui.owner || '') === TAB_ID && els && els.panel && !els.panel.hidden) return;
+          activateTabPanel();
+        } catch (e) {}
+      };
+      HDOC.addEventListener('visibilitychange', onVis);
+      if (HDOC !== document) document.addEventListener('visibilitychange', onVis);
+      try { HWIN.addEventListener('focus', onAct); } catch (e) {}
+      try { window.addEventListener('focus', onAct); } catch (e) {}
+      try { HWIN.addEventListener('pageshow', onAct); } catch (e) {}
+      try { DOCS.forEach((d) => d.addEventListener('pointerdown', onAct, true)); } catch (e) {}
+      try { setInterval(reconcilePanel, 1000); } catch (e) {}
+    } catch (e) {}
+  }
   const onUISync = (st) => {
-    if (st && typeof st.open === 'boolean') applyRemoteOpen(st.open);
+    if (st && typeof st.open === 'boolean') applyRemoteOpen(st);
   };
   try {
     window.addEventListener('storage', (e) => {
@@ -351,6 +516,24 @@
   const HOLD_VH_MAX = 60;
   const HOLD_PAGE_SIZE = 300; // 持股页一页多少行（3700 行 DOM 一次画完会卡）
   let holdPage = 1; // 持股页当前页（只存在内存里，切页面回来从头开始）
+  const holdSel = new Set(); // 持股页勾选的角色 ID（切页/筛选保留，重新扫描清空）
+  let holdResultIds = []; // 当前筛选结果的全部角色 ID（「全选 / 反选」用，跨页）
+  const HOLD_ACQ_SRCS = ['buy', 'auction', 'ico', 'item'];
+  const HOLD_ACQ_LABEL = { buy: '买入', auction: '竞拍', ico: 'ICO', item: '道具' };
+  const HOLD_ACQ_DAYS = [3, 7, 15, 30];
+  const HOLDACQ = {
+    map: null, coveredFrom: 0, at: 0, tryAt: 0, loading: false,
+    error: '', truncated: false, pages: 0, user: '',
+  };
+  const HSAC = {
+    picking: false, preview: false, built: false,
+    mode: '500', customStr: '', skipBuilt: false,
+    confirm: false, running: false, stop: false,
+    plan: null, res: null, rowEls: Object.create(null),
+    elList: null, elSum: null, elStatus: null, elRun: null, elStop: null,
+    elCustom: null, elSkip: null, elX: null, elClear: null, elSelTxt: null, elClose: null,
+    modeBtns: [],
+  };
   let fantasyRows = [];
   let favRows = [];
   let favRowsAt = 0;
@@ -2114,7 +2297,8 @@
   }
   async function api(path, opt = {}) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), Math.max(5000, num(opt.timeout) || 20000));
+    const waitMs = Math.max(5000, num(opt.timeout) || 20000);
+    const timer = setTimeout(() => ctl.abort(), waitMs);
     try {
       let pending;
       pinApiDepth++;
@@ -2149,6 +2333,12 @@
       if (data.State !== 0) throw new Error(data.Message || '接口返回 State=' + data.State);
       return data.Value;
     } catch (err) {
+      if (ctl.signal.aborted) {
+        const te = new Error('请求超时（' + Math.round(waitMs / 1000) + ' 秒无响应，可能站点繁忙或网络中断）');
+        te.timeout = true;
+        warnApiOnce(path, te);
+        throw te;
+      }
       warnApiOnce(path, err);
       throw err;
     } finally {
@@ -3417,22 +3607,35 @@
     if (holdAll.length) renderHoldings();
     if (sdHold.length) renderFuel();
   }
+  let holdTplWaiters = [];
   async function loadHoldTemples() {
-    if (holdTplBusy || holdTplMap) return;
+    if (holdTplMap) return true;
+    if (holdTplBusy) {
+      await new Promise((r) => holdTplWaiters.push(r));
+      return !!holdTplMap;
+    }
     holdTplBusy = true;
     try {
       const all = await pinAllLoad();
-      if (!all) return;
+      if (!all) return false;
       const m = new Map();
       for (let i = 0; i < all.length; i++) {
         const t = all[i];
         if (t && t.CharacterId != null) m.set(String(t.CharacterId), t);
       }
       holdTplMap = m;
-      if (holdAll.length) renderHoldings();
+      if (holdAll.length) {
+        renderHoldings();
+        saveHoldStateSoon(false);
+      }
+      return true;
     } catch (e) {
+      return false;
     } finally {
       holdTplBusy = false;
+      const w = holdTplWaiters;
+      holdTplWaiters = [];
+      w.forEach((r) => { try { r(); } catch (e) {} });
     }
   }
   const upPct = (x) => levelInfo(x.Level, totalCache[x.CharacterId] || num(x.Total) || 0).pct;
@@ -3486,6 +3689,9 @@
   }
   async function scanHoldings() {
     if (busy) return;
+    try { hsacResetUi(true); } catch (e) {}
+    holdSel.clear();
+    holdResultIds = [];
     if (holdAll.length && nowMs() - holdAt < 60000) {
       renderHoldings();
       if (els) els.holdStat.textContent += ' · 沿用 1 分钟内的扫描（要重读请稍等再点）';
@@ -3494,6 +3700,9 @@
     busy = true;
     setButtonsDisabled(true);
     holdAll = [];
+    HOLDACQ.at = 0;
+    HOLDACQ.error = '';
+    HOLDACQ.tryAt = 0;
     els.holdList.textContent = '';
     try {
       const me = guessedUsername();
@@ -3524,6 +3733,7 @@
       sugCache.clear();
       sugIdCache.clear();
       renderHoldings();
+      saveHoldStateSoon(true);
       loadHoldTemples();
       fillHoldZero();
       if (r.complete === false) {
@@ -3576,6 +3786,248 @@
     if (lo <= 0 && hi >= 0 && Math.floor(num(level)) <= 0) return true;
     return false;
   }
+  function holdRecentSrc() {
+    const v = String(S.holdRecentSrc || '');
+    return HOLD_ACQ_SRCS.includes(v) ? v : '';
+  }
+  function holdRecentDays() {
+    const v = Math.floor(num(S.holdRecentDays));
+    return HOLD_ACQ_DAYS.includes(v) ? v : 3;
+  }
+  function holdAcqCutoff(days) {
+    return dayStartMs((days || holdRecentDays()) - 1);
+  }
+  function holdAcqReady(cutoff) {
+    return !!(HOLDACQ.map && (HOLDACQ.coveredFrom <= cutoff || HOLDACQ.truncated) && nowMs() - HOLDACQ.at < 60000);
+  }
+  let holdAcqSeq = 0;
+  function holdAcqEnsure(force) {
+    const src = holdRecentSrc();
+    if (!src) return;
+    const days = holdRecentDays();
+    const cutoff = holdAcqCutoff(days);
+    if (!force && holdAcqReady(cutoff)) return;
+    if (HOLDACQ.loading) return;
+    if (!force && HOLDACQ.error && nowMs() - HOLDACQ.tryAt < 12000) return;
+    HOLDACQ.loading = true;
+    HOLDACQ.tryAt = nowMs();
+    HOLDACQ.error = '';
+    const seq = ++holdAcqSeq;
+    (async () => {
+      const map = Object.create(null);
+      let reached = false, truncated = false, partial = false, pages = 0, oldest = 0;
+      const maxPages = 150;
+      const take = (items) => {
+        for (let i = 0; i < items.length; i++) {
+          const x = items[i];
+          const ts = logTs(x.LogTime);
+          if (ts) {
+            if (!oldest || ts < oldest) oldest = ts;
+            if (ts < cutoff) { reached = true; return true; }
+          }
+          const ds = String(x.Description || '');
+          if (/固定资产|星之力/.test(ds)) continue;
+          if (/取消|失败|退回|返还|解冻|撤回/.test(ds)) continue;
+          const raw = x.Amount === undefined || x.Amount === null ? descAmount(ds) : num(x.Amount);
+          const amt = num(raw);
+          if (!(amt > 0)) continue;
+          const cid = logCharaId(x);
+          if (!cid) continue;
+          const kind = classifyKind(ds, amt, num(x.Change), x.Type);
+          if (!HOLD_ACQ_SRCS.includes(kind)) continue;
+          const key = String(cid);
+          let rec = map[key];
+          if (!rec) rec = map[key] = Object.create(null);
+          if (!rec[kind] || ts > rec[kind]) rec[kind] = ts;
+        }
+        return false;
+      };
+      try {
+        const first = await api(`chara/user/balance/1/${LOG_PAGE}`);
+        pages = num(first && first.TotalPages) || 1;
+        if (!take((first && first.Items) || [])) {
+          let next = 2;
+          const lastPage = Math.min(pages, maxPages);
+          while (!reached && next <= lastPage) {
+            const ps = [];
+            for (let p = next; p < next + 5 && p <= lastPage; p++) ps.push(p);
+            const got = new Array(ps.length);
+            await mapLimit(ps, 5, async (p, idx) => {
+              try { got[idx] = await api(`chara/user/balance/${p}/${LOG_PAGE}`); }
+              catch (e) { got[idx] = null; }
+            });
+            for (let bi = 0; bi < got.length && !reached; bi++) {
+              if (!got[bi]) { partial = true; continue; }
+              take(got[bi].Items || []);
+            }
+            next += ps.length;
+            if (next <= lastPage) await sleep(80);
+          }
+          if (!reached && lastPage < pages) truncated = true;
+          if (!reached && next > pages) reached = true;
+        }
+        if (seq !== holdAcqSeq) return;
+        HOLDACQ.map = map;
+        HOLDACQ.coveredFrom = reached ? cutoff : (oldest || cutoff);
+        HOLDACQ.at = nowMs();
+        HOLDACQ.truncated = truncated || partial;
+        HOLDACQ.pages = pages;
+        HOLDACQ.error = '';
+        saveHoldStateSoon(false);
+      } catch (e) {
+        if (seq !== holdAcqSeq) return;
+        HOLDACQ.error = (e && e.message) || String(e);
+        HOLDACQ.at = 0;
+      } finally {
+        if (seq === holdAcqSeq) {
+          HOLDACQ.loading = false;
+          try { if (els) { updateHoldNote(); if (holdAll.length) renderHoldings(); } } catch (e) {}
+        }
+      }
+    })();
+    setTimeout(() => { try { if (els && holdAll.length) renderHoldings(); } catch (e) {} }, 0);
+  }
+  const HOLD_STATE_TTL = 30 * 60 * 1000; // 本机快照最多沿用到 30 分钟前（实时跨标签还可走 BroadcastChannel）
+  let holdSnapTimer = 0;
+  function makeHoldSnapshot() {
+    const hold = [];
+    const keep = new Set();
+    for (let i = 0; i < holdAll.length; i++) {
+      const x = holdAll[i];
+      if (!x || x.CharacterId == null) continue;
+      const id = String(x.CharacterId);
+      keep.add(id);
+      hold.push([x.CharacterId, x.Name || '', num(x.Level), num(x.UserAmount), num(x.Current), num(x.Total)]);
+    }
+    let tpl = null;
+    if (holdTplMap) {
+      tpl = [];
+      holdTplMap.forEach((t, cid) => {
+        if (!t || !keep.has(String(cid))) return;
+        tpl.push([t.CharacterId != null ? t.CharacterId : cid, t.Name || '', num(t.Assets), num(t.Sacrifices), num(t.Level)]);
+      });
+    }
+    let acq = null;
+    if (HOLDACQ.map) {
+      const m = Object.create(null);
+      for (const cid in HOLDACQ.map) {
+        if (!keep.has(cid)) continue;
+        const rec = HOLDACQ.map[cid];
+        if (rec && typeof rec === 'object') {
+          const r = Object.create(null);
+          HOLD_ACQ_SRCS.forEach((k) => { if (rec[k]) r[k] = rec[k]; });
+          if (Object.keys(r).length) m[cid] = r;
+        }
+      }
+      acq = { map: m, coveredFrom: HOLDACQ.coveredFrom, at: HOLDACQ.at, truncated: HOLDACQ.truncated, pages: HOLDACQ.pages };
+    }
+    const zero = Object.create(null);
+    keep.forEach((cid) => { if (holdZero[cid] !== undefined) zero[cid] = holdZero[cid]; });
+    const total = Object.create(null);
+    keep.forEach((cid) => { const v = totalCache[cid]; if (v !== undefined) total[cid] = v; });
+    return {
+      v: 1, at: nowMs(), holdAt, user: guessedUsername() || '', page: holdPage,
+      hold, tpl, acq, zero, total,
+    };
+  }
+  function applyHoldSnapshot(st, opts) {
+    if (!st || typeof st !== 'object' || !Array.isArray(st.hold)) return false;
+    if (busy || HSAC.running) return false;
+    const incomingAt = num(st.holdAt) || 0;
+    if (holdAll.length && holdAt && incomingAt && incomingAt < holdAt) return false;
+    if (!st.hold.length && holdAll.length) return false;
+    const arr = st.hold;
+    const next = [];
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      if (!a) continue;
+      if (Array.isArray(a)) {
+        if (a[0] == null) continue;
+        next.push({
+          CharacterId: a[0], Name: String(a[1] || ''), Level: num(a[2]),
+          UserAmount: num(a[3]), Current: num(a[4]), Total: num(a[5]),
+        });
+      } else if (a && a.CharacterId != null) {
+        next.push(a);
+      }
+    }
+    if (!next.length && holdAll.length) return false;
+    holdAll = next;
+    holdAt = incomingAt;
+    if (Array.isArray(st.tpl)) {
+      const m = new Map();
+      for (let i = 0; i < st.tpl.length; i++) {
+        const t = st.tpl[i];
+        if (!t) continue;
+        if (Array.isArray(t)) {
+          if (t[0] == null) continue;
+          m.set(String(t[0]), {
+            CharacterId: t[0], Name: String(t[1] || ''), Assets: num(t[2]), Sacrifices: num(t[3]), Level: num(t[4]),
+          });
+        } else if (t.CharacterId != null) m.set(String(t.CharacterId), t);
+      }
+      holdTplMap = m;
+    }
+    if (st.acq && typeof st.acq === 'object' && st.acq.map && typeof st.acq.map === 'object') {
+      HOLDACQ.map = st.acq.map;
+      HOLDACQ.coveredFrom = num(st.acq.coveredFrom);
+      HOLDACQ.at = num(st.acq.at);
+      HOLDACQ.truncated = !!st.acq.truncated;
+      HOLDACQ.pages = num(st.acq.pages);
+      HOLDACQ.error = '';
+    }
+    if (st.zero && typeof st.zero === 'object') {
+      Object.keys(holdZero).forEach((k) => { delete holdZero[k]; });
+      Object.assign(holdZero, st.zero);
+    }
+    if (st.total && typeof st.total === 'object') {
+      Object.keys(totalCache).forEach((k) => { delete totalCache[k]; });
+      Object.assign(totalCache, st.total);
+    }
+    if (num(st.page) > 0) holdPage = Math.floor(num(st.page));
+    if (holdSel.size) {
+      const ids = new Set(holdAll.map((x) => String(x.CharacterId)));
+      Array.from(holdSel).forEach((id) => { if (!ids.has(id)) holdSel.delete(id); });
+    }
+    if (els && els.panel) {
+      try { updateHoldNote(); renderHoldings(); } catch (e) {}
+    }
+    if (holdAll.length) {
+      if (!holdTplMap) { try { loadHoldTemples(); } catch (e) {} }
+      setTimeout(() => { try { fillHoldZero(); } catch (e) {} }, 0);
+    }
+    if (opts && opts.fromPeer) saveHoldStateSoon(true);
+    return true;
+  }
+  function saveHoldStateSoon(immediate) {
+    if (!holdAll.length) return;
+    const run = () => {
+      holdSnapTimer = 0;
+      if (!holdAll.length) return;
+      try {
+        const snap = makeHoldSnapshot();
+        if (!snap.hold.length) return;
+        localStorage.setItem(LS_HOLDSTATE, JSON.stringify(snap));
+      } catch (e) {}
+    };
+    if (immediate) {
+      if (holdSnapTimer) { clearTimeout(holdSnapTimer); holdSnapTimer = 0; }
+      run();
+    } else if (!holdSnapTimer) {
+      holdSnapTimer = setTimeout(run, 1200);
+    }
+  }
+  function restoreHoldStateFromLS() {
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(LS_HOLDSTATE) || 'null'); } catch (e) {}
+    if (!snap || typeof snap !== 'object' || !Array.isArray(snap.hold) || !snap.hold.length) return false;
+    const age = nowMs() - (num(snap.at) || 0);
+    if (!(age >= 0 && age < HOLD_STATE_TTL)) return false;
+    const u = guessedUsername();
+    if (u && snap.user && String(snap.user) !== u) return false;
+    if (holdAll.length && holdAt && (num(snap.holdAt) || 0) < holdAt) return false;
+    return applyHoldSnapshot(snap, { fromCache: true });
+  }
   function holdRows() {
     const [lo, hi] = lvRange(S.lvMin, S.lvMax);
     const minAmt = S.minAmount === '' ? -Infinity : num(S.minAmount);
@@ -3584,12 +4036,22 @@
     const toks = queryTokens(S.holdQuery);
     const towerFilter = S.holdTower === 'built' || S.holdTower === 'none' ? S.holdTower : '';
     const tplOn = !!towerFilter && !!holdTplMap;
+    const recentSrc = holdRecentSrc();
+    const recentCutoff = recentSrc ? holdAcqCutoff() : 0;
+    const recentReady = !!recentSrc && holdAcqReady(recentCutoff);
     return holdAll
       .filter((x) => {
+        const cid = String(x.CharacterId);
+        const tpl = holdTplMap ? holdTplMap.get(cid) : null;
+        const built = !!(tpl && templeBuilt(tpl));
         if (tplOn) {
-          const has = holdTplMap.has(String(x.CharacterId));
-          if (towerFilter === 'built' ? !has : has) return false;
+          if (towerFilter === 'built' ? !built : built) return false;
         }
+        if (recentReady) {
+          const rec = HOLDACQ.map[cid];
+          if (!(rec && rec[recentSrc] >= recentCutoff)) return false;
+        }
+        if (HSAC.picking && !hsacShowInBatch(tpl, num(x.UserAmount))) return false;
         if (toks.length) {
           if (!toks.some((t) => charQueryHit(x, t))) return false;
           return true;
@@ -3600,15 +4062,63 @@
       })
       .sort(sort);
   }
+  function updateHoldNote() {
+    if (!els || !els.holdNote) return;
+    const parts = [];
+    const q = String(S.holdQuery || '').trim();
+    if (q) parts.push(`角色 ${q}`);
+    const blank = (v) => v === '' || v === null || v === undefined;
+    if (!blank(S.lvMin) || !blank(S.lvMax)) {
+      const [lo, hi] = lvRange(S.lvMin, S.lvMax);
+      parts.push(`等级 ${lo === -Infinity ? '不限' : fmt(Math.floor(lo))} ~ ${hi === Infinity ? '不限' : fmt(Math.floor(hi))}`);
+    }
+    if (!blank(S.minAmount) || !blank(S.maxAmount)) {
+      parts.push(`数量 ${blank(S.minAmount) ? '不限' : fmt(Math.floor(num(S.minAmount)))} ~ ${blank(S.maxAmount) ? '不限' : fmt(Math.floor(num(S.maxAmount)))}`);
+    }
+    const sortLabels = {
+      levelDesc: '等级从高到低', levelAsc: '等级从低到高',
+      amountDesc: '持股从多到少', amountAsc: '持股从少到多',
+      upDesc: '升级从多到少', upAsc: '升级从少到多',
+    };
+    const rsrc = holdRecentSrc();
+    const rdays = holdRecentDays();
+    const rready = !!rsrc && holdAcqReady(holdAcqCutoff(rdays));
+    if (rsrc) {
+      parts.push(`最近${HOLD_ACQ_LABEL[rsrc]}获得（近${rdays}天${rready ? '' : (HOLDACQ.loading ? ' · 读取日志中' : (HOLDACQ.error ? ' · 读取失败' : ' · 待读取'))}）`);
+    }
+    parts.push(`排序 ${sortLabels[S.sortBy] || sortLabels.levelDesc}`);
+    const tw = S.holdTower === 'built' || S.holdTower === 'none' ? S.holdTower : '';
+    parts.push(`圣殿 ${tw === 'built' ? '已建塔' : tw === 'none' ? '未建塔' : '全部'}`);
+    els.holdNote.textContent = `当前筛选：${parts.join(' · ')}`;
+    els.holdNote.title = '实时显示当前持股筛选条件；修改上方条件即生效';
+  }
+  function renderHoldPager(total) {
+    if (!els || !els.holdPager) return;
+    els.holdPager.textContent = '';
+    if (HSAC.picking) {
+      if (els.hSelAll) els.holdPager.appendChild(els.hSelAll);
+      if (els.hSelInv) els.holdPager.appendChild(els.hSelInv);
+    }
+    const pg = pagerBar(holdPage, HOLD_PAGE_SIZE, total, (p) => {
+      holdPage = p;
+      renderHoldings();
+    }, { info: true });
+    if (pg) els.holdPager.appendChild(pg);
+  }
   function renderHoldings() {
     const list = els.holdList;
+    holdResultIds = [];
     list.textContent = '';
-    if (els.holdPager) els.holdPager.textContent = '';
+    if (holdRecentSrc()) holdAcqEnsure(false);
+    updateHoldNote();
     if (!holdAll.length) {
       setHoldStatus('该用户没有持仓');
+      renderHoldPager(0);
+      syncHoldPickUI();
       return;
     }
     const rows = holdRows();
+    holdResultIds = rows.map((x) => String(x.CharacterId));
     const searching = queryTokens(S.holdQuery).length > 0;
     const pages = Math.max(1, Math.ceil(rows.length / HOLD_PAGE_SIZE));
     holdPage = Math.min(pages, Math.max(1, holdPage));
@@ -3616,25 +4126,26 @@
     const shown = rows.slice(from, from + HOLD_PAGE_SIZE);
     const towerFilter = S.holdTower === 'built' || S.holdTower === 'none';
     if (towerFilter && !holdTplMap) loadHoldTemples();
+    const rsrc = holdRecentSrc();
+    const rready = !rsrc || holdAcqReady(holdAcqCutoff());
+    const acqNote = !rsrc || rready
+      ? ''
+      : (HOLDACQ.loading ? ' · 正在读取最近获得日志（完成后自动筛选）'
+        : (HOLDACQ.error ? ' · 最近获得日志读取失败，重选来源/时间可重试' : ''));
     els.holdStat.textContent =
-      `持仓 ${fmt(holdAll.length)} 只 · 符合条件 ${fmt(rows.length)} 只` +
-      (pages > 1 ? ` · 第 ${holdPage} / ${pages} 页` : '') +
+      `符合条件 ${fmt(rows.length)} 只` + acqNote +
       (towerFilter && !holdTplMap ? ' · 塔数据没读到，建塔筛选暂不生效' : '');
-    els.holdStat.title =
+    els.holdStat.title = (HOLDACQ.error ? '最近获得日志读取失败：' + HOLDACQ.error + '\n' : '') +
       '每行的「流通」= 站点流通量（每周日结算才更新，和「距 LvN 还差」同源）；' +
       `「英灵殿」= tinygrail 账号持股，只在用角色名 / ID 搜出来的结果里显示` +
       `（每只一次请求，结果 ≤${HOLD_VH_MAX} 只）`;
     if (!rows.length) {
       list.appendChild(h('div', { class: 'tgtk-empty' }, '没有符合条件的持股'));
+      renderHoldPager(0);
+      syncHoldPickUI();
       return;
     }
-    if (els.holdPager) {
-      const pg = pagerBar(holdPage, HOLD_PAGE_SIZE, rows.length, (p) => {
-        holdPage = p;
-        renderHoldings();
-      });
-      if (pg) els.holdPager.appendChild(pg);
-    }
+    renderHoldPager(rows.length);
     const frag = HDOC.createDocumentFragment();
     shown.forEach((x) => {
       const value = num(x.UserAmount) * num(x.Current);
@@ -3672,10 +4183,26 @@
           )
         );
       }
+      const picked = HSAC.picking && holdSel.has(cid);
+      let pick = null;
+      if (HSAC.picking) {
+        pick = h('input', {
+          type: 'checkbox', class: 'tgtk-hpick', 'data-hcid': cid,
+          title: '勾选这个角色（用于「批量献祭」）',
+        });
+        pick.checked = picked;
+        pick.addEventListener('change', () => {
+          if (pick.checked) holdSel.add(cid);
+          else holdSel.delete(cid);
+          syncHoldPickUI();
+          if (HSAC.preview && HSAC.built) hsacRenderPlan();
+        });
+      }
       frag.appendChild(
         h(
           'div',
-          { class: 'tgtk-row' },
+          { class: 'tgtk-row' + (HSAC.picking ? ' tgtk-hrow' : '') + (picked ? ' tgtk-hsel' : '') },
+          pick,
           h('div', { class: 'tgtk-main' }, kid),
           h(
             'div',
@@ -3686,13 +4213,17 @@
               {
                 class: 'tgtk-vsub',
                 title: tpl
-                  ? `固定资产 ${fmt(tpl.Assets)} / 上限 ${fmt(tpl.Sacrifices)}`
+                  ? (templeBuilt(tpl)
+                    ? `固定资产 ${fmt(tpl.Assets)} / 上限 ${fmt(tpl.Sacrifices)}`
+                    : `未建成 0 级塔：固定资产 ${fmt(tpl.Assets)} / 上限 ${fmt(tpl.Sacrifices)}（< ${TEMPLE_MIN_CAP}）`)
                   : holdTplMap
                     ? '这个角色你没有建塔'
                     : '固定资产：塔数据还没读到',
               },
               tpl
-                ? `固定资产 ${fmt(tpl.Assets)} / ${fmt(tpl.Sacrifices)}`
+                ? (templeBuilt(tpl)
+                  ? `固定资产 ${fmt(tpl.Assets)} / ${fmt(tpl.Sacrifices)}`
+                  : `未建成 ${fmt(tpl.Assets)} / ${fmt(tpl.Sacrifices)}`)
                 : holdTplMap
                   ? '未建塔'
                   : '塔数据未读到'
@@ -3702,6 +4233,7 @@
       );
     });
     list.appendChild(frag);
+    syncHoldPickUI();
     if (searching && shown.length && shown.length <= HOLD_VH_MAX) fillValhalla(shown);
   }
   function holdSubText(x, total, vh, withVh) {
@@ -3725,6 +4257,592 @@
       if (!el) return;
       el.textContent = holdSubText(x, totalCache[cid] || num(x.Total) || 0, valhallaCache[cid], true);
     });
+  }
+  function hsacNeed() {
+    if (HSAC.mode === 'custom') {
+      const raw = String(HSAC.customStr || '').trim();
+      if (!/^\d+$/.test(raw)) return 0;
+      const v = Number(raw);
+      return v >= 500 ? v : 0;
+    }
+    const v = Math.floor(num(HSAC.mode));
+    return v > 0 ? v : 500;
+  }
+  function hsacNeedShares(tpl, targetCap) {
+    const cap = tpl ? Math.floor(num(tpl.Sacrifices)) : 0;
+    const assets = tpl ? Math.floor(num(tpl.Assets)) : 0;
+    if (!tpl || !(cap > 0)) return { ok: targetCap >= 500, need: targetCap, fill: 0, delta: targetCap, cap: 0 };
+    if (cap >= TEMPLE_MIN_CAP) return { ok: false, already: true, need: 0, fill: 0, delta: 0, cap };
+    const delta = targetCap - cap;
+    if (delta <= 0) return { ok: false, need: 0, fill: 0, delta: 0, cap };
+    const fill = Math.max(0, Math.floor((cap - assets) / 2));
+    return { ok: true, need: fill + delta, fill, delta, cap };
+  }
+  function hsacCalc(tpl, targetCap, hold) {
+    if (!(targetCap >= 500)) return { ok: false, reason: '目标股数需为 ≥500 的整数' };
+    if (tpl && Math.floor(num(tpl.Sacrifices)) >= TEMPLE_MIN_CAP) return { ok: false, reason: '已建塔' };
+    const n = hsacNeedShares(tpl, targetCap);
+    if (!n.ok) return { ok: false, reason: n.already ? '已建塔' : '已有塔的献祭值已达目标' };
+    if (hold < n.need) {
+      return {
+        ok: false,
+        reason: n.fill > 0
+          ? `持股不足（需 ${fmt(n.need)} 股 = 补固资 ${fmt(n.fill)} + 升上限 ${fmt(n.delta)}，持 ${fmt(hold)}）`
+          : `持股不足（${fmt(hold)} < ${fmt(n.need)}）`,
+      };
+    }
+    return { ok: true, shares: n.need, base: n.cap, fill: n.fill, delta: n.delta };
+  }
+  function hsacShowInBatch(tpl, hold) {
+    if (hold >= 500) return true;
+    if (!tpl) return false;
+    const cap = Math.floor(num(tpl.Sacrifices));
+    if (!(cap > 0 && cap < TEMPLE_MIN_CAP)) return false;
+    const n = hsacNeedShares(tpl, TEMPLE_MIN_CAP);
+    return n.ok && hold >= n.need;
+  }
+  function syncHoldPickUI() {
+    if (!els) return;
+    const picking = !!HSAC.picking;
+    const n = holdSel.size;
+    if (els.hBatch) {
+      els.hBatch.textContent = picking && n ? `批量献祭 (${n})` : '批量献祭';
+      els.hBatch.disabled = !!HSAC.running;
+      els.hBatch.classList.toggle('tgtk-on', picking);
+      els.hBatch.title = picking ? '再点一次退出批量献祭选择（会清空已选）' : '点击开启批量献祭选择';
+    }
+    if (els.hPreview) {
+      els.hPreview.hidden = !picking;
+      els.hPreview.disabled = !!HSAC.running;
+      els.hPreview.classList.toggle('tgtk-on', !!HSAC.preview);
+      els.hPreview.title = HSAC.preview ? '收起批量献祭预览' : '查看当前勾选的批量献祭预览';
+    }
+    if (els.hSelAll) {
+      els.hSelAll.hidden = !picking;
+      els.hSelAll.disabled = !picking || !!HSAC.running || !holdResultIds.length;
+    }
+    if (els.hSelInv) {
+      els.hSelInv.hidden = !picking;
+      els.hSelInv.disabled = !picking || !!HSAC.running || !holdResultIds.length;
+    }
+    if (els.holdList) {
+      const list = els.holdList.querySelectorAll('input.tgtk-hpick');
+      for (let i = 0; i < list.length; i++) {
+        const chk = list[i];
+        const on = holdSel.has(String(chk.getAttribute('data-hcid') || ''));
+        if (chk.checked !== on) chk.checked = on;
+        const row = chk.closest ? chk.closest('.tgtk-row') : null;
+        if (row) row.classList.toggle('tgtk-hsel', on);
+      }
+    }
+    hsacUpdateSelText();
+  }
+  function hsacPlan() {
+    const target = hsacNeed();
+    const rows = [];
+    let ok = 0, skip = 0, total = 0;
+    const seen = new Set();
+    for (let i = 0; i < holdAll.length; i++) {
+      const x = holdAll[i];
+      const cid = String((x && x.CharacterId) || '');
+      if (!cid || !holdSel.has(cid) || seen.has(cid)) continue;
+      seen.add(cid);
+      const name = x.Name || charaName(cid);
+      const hold = Math.floor(num(x.UserAmount));
+      const tpl = holdTplMap ? holdTplMap.get(cid) : null;
+      if (HSAC.skipBuilt && holdTplMap && tpl && templeBuilt(tpl)) continue;
+      let reason = '', shares = 0;
+      let calc = null;
+      if (!holdTplMap) reason = '塔数据未读取';
+      else {
+        calc = hsacCalc(tpl || null, target, hold);
+        if (!calc.ok) reason = calc.reason;
+      }
+      if (reason) {
+        skip++;
+        rows.push({ cid, name, hold, target, need: target, shares: 0, reason, ok: false });
+      } else {
+        ok++;
+        shares = calc.shares;
+        total += shares;
+        rows.push({ cid, name, hold, target, need: target, shares, reason: '', ok: true });
+      }
+    }
+    return { rows, ok, skip, total, need: target };
+  }
+  function hsacSetStatus(text, cls) {
+    const el = HSAC.elStatus;
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'tgtk-sacstatus' + (cls ? ' ' + cls : '');
+  }
+  function hsacSetRow(cid, text, cls) {
+    const r = HSAC.rowEls && HSAC.rowEls[cid];
+    if (!r) return;
+    r.li.className = 'tgtk-sacli' + (cls ? ' ' + cls : '');
+    r.stat.textContent = text;
+    r.li.title = r.tip ? r.tip + ' · ' + text : text;
+  }
+  function hsacUpdateSelText() {
+    if (HSAC.elSelTxt) HSAC.elSelTxt.textContent = `已选 ${fmt(holdSel.size)} 只`;
+  }
+  function hsacUpdateButtons() {
+    if (!HSAC.built) return;
+    const plan = HSAC.plan;
+    const n = plan && plan.ok ? plan.ok : 0;
+    const running = !!HSAC.running;
+    if (HSAC.elRun) {
+      HSAC.elRun.hidden = running;
+      HSAC.elRun.disabled = !n || !holdTplMap || !(hsacNeed() >= 500);
+      if (!running) {
+        HSAC.elRun.textContent = HSAC.confirm
+          ? `确认献祭 ${fmt(n)} 只 · 共 ${fmt(plan.total)} 股`
+          : '开始批量献祭';
+      }
+    }
+    if (HSAC.elStop) {
+      HSAC.elStop.hidden = !running;
+      HSAC.elStop.disabled = !running || !!HSAC.stop;
+      HSAC.elStop.textContent = HSAC.stop ? '停止中…' : '停止';
+    }
+    if (HSAC.elClear) HSAC.elClear.disabled = running || !holdSel.size;
+    if (HSAC.elX) HSAC.elX.disabled = running;
+    if (HSAC.elClose) HSAC.elClose.disabled = running;
+    if (HSAC.elCustom) HSAC.elCustom.disabled = running;
+    if (HSAC.elSkip) HSAC.elSkip.disabled = running;
+    (HSAC.modeBtns || []).forEach((b) => { b.disabled = running; });
+    Object.keys(HSAC.rowEls || {}).forEach((k) => {
+      const d = HSAC.rowEls[k] && HSAC.rowEls[k].del;
+      if (d) d.disabled = running;
+    });
+    hsacUpdateSelText();
+  }
+  function hsacRenderPlan(keepConfirm) {
+    if (!HSAC.preview || !HSAC.built) return;
+    (HSAC.modeBtns || []).forEach((b) => {
+      b.classList.toggle('on', (b.getAttribute('data-sacmode') || '') === HSAC.mode);
+    });
+    const plan = hsacPlan();
+    HSAC.plan = plan;
+    if (!keepConfirm) HSAC.confirm = false;
+    const need = plan.need;
+    if (HSAC.elCustom && HSAC.elCustom.value !== HSAC.customStr) HSAC.elCustom.value = HSAC.customStr || '';
+    const list = HSAC.elList;
+    if (list) {
+      list.textContent = '';
+      HSAC.rowEls = Object.create(null);
+      if (!plan.rows.length) {
+        list.appendChild(h('div', { class: 'tgtk-sacempty' },
+          holdSel.size ? '勾选的角色已不在当前持仓列表里' : '先在列表里勾选要建塔的角色（可点上方「全选 / 反选」）'));
+      } else {
+        plan.rows.forEach((r) => {
+          const stat = h('span', { class: 'tgtk-sacstat' },
+            r.ok ? `持 ${fmt(r.hold)} → 献 ${fmt(r.shares)}` : '跳过 · ' + r.reason);
+          const tip = `#${r.cid}「${r.name}」持股 ${fmt(r.hold)} 股`;
+          const del = h('button', { type: 'button', class: 'tgtk-sacdel', title: `从批量献祭里移除「${r.name}」` }, '×');
+          del.addEventListener('click', () => {
+            if (HSAC.running) return;
+            holdSel.delete(r.cid);
+            syncHoldPickUI();
+            hsacRenderPlan();
+          });
+          const li = h('div', { class: 'tgtk-sacli' + (r.ok ? '' : ' skip') },
+            h('span', { class: 'tgtk-sacname' }, r.name),
+            stat,
+            del);
+          li.title = tip;
+          list.appendChild(li);
+          HSAC.rowEls[r.cid] = { li, stat, del, tip };
+        });
+      }
+    }
+    if (HSAC.elSum) {
+      let txt;
+      if (!holdTplMap) txt = '正在读取我的圣殿列表，稍候…';
+      else if (!(need >= 500)) txt = HSAC.mode === 'custom' ? '自定义股数需为不少于 500 的整数' : '目标股数无效';
+      else if (!holdSel.size) txt = '还没有勾选角色';
+      else txt = `可建 ${fmt(plan.ok)} 只 · 跳过 ${fmt(plan.skip)} 只` + (plan.ok ? ` · 合计献祭 ${fmt(plan.total)} 股` : '');
+      HSAC.elSum.textContent = txt;
+      HSAC.elSum.className = 'tgtk-sacsum' +
+        (!holdTplMap || !(need >= 500) || (holdSel.size && !plan.ok) ? ' warn' : '');
+    }
+    if (!HSAC.running) {
+      hsacSetStatus(
+        !holdTplMap ? '读不到「我的圣殿」列表，无法判断哪些角色还没建塔；请稍后再试' :
+        (!holdSel.size ? '先在列表里勾选角色（可点翻页箭头左边的「全选 / 反选」）' :
+        !plan.ok ? '当前勾选里没有可建塔的角色（看一下每行的跳过原因）' :
+        HSAC.confirm ? '再点一次下方按钮确认执行（献祭不可撤销，请核对名单）' : ''),
+        HSAC.confirm ? 'warn' : ''
+      );
+    }
+    hsacUpdateButtons();
+  }
+  function hsacHidePreview() {
+    if (HSAC.running) return;
+    HSAC.preview = false;
+    HSAC.confirm = false;
+    HSAC.built = false;
+    const box = els && els.holdSac;
+    if (box) {
+      box.hidden = true;
+      box.textContent = '';
+    }
+    HSAC.elList = HSAC.elSum = HSAC.elStatus = HSAC.elRun = HSAC.elStop = null;
+    HSAC.elCustom = HSAC.elSkip = HSAC.elX = HSAC.elClear = HSAC.elSelTxt = HSAC.elClose = null;
+    HSAC.modeBtns = [];
+    HSAC.rowEls = Object.create(null);
+    HSAC.plan = null;
+    syncHoldPickUI();
+  }
+  function hsacResetUi(keepPick) {
+    if (HSAC.running) HSAC.stop = true;
+    HSAC.preview = false;
+    HSAC.confirm = false;
+    HSAC.built = false;
+    HSAC.plan = null;
+    if (!keepPick) { HSAC.picking = false; HSAC.skipBuilt = false; }
+    const box = els && els.holdSac;
+    if (box) {
+      box.hidden = true;
+      box.textContent = '';
+    }
+    HSAC.elList = HSAC.elSum = HSAC.elStatus = HSAC.elRun = HSAC.elStop = null;
+    HSAC.elCustom = HSAC.elSkip = HSAC.elX = HSAC.elClear = HSAC.elSelTxt = HSAC.elClose = null;
+    HSAC.modeBtns = [];
+    HSAC.rowEls = Object.create(null);
+  }
+  function hsacForceClose() {
+    hsacResetUi(false);
+    holdSel.clear();
+    holdResultIds = [];
+  }
+  function hsacSuspend() {
+    if (HSAC.running) {
+      if (els && els.holdSac) els.holdSac.hidden = true;
+      return;
+    }
+    HSAC.preview = false;
+    HSAC.confirm = false;
+    HSAC.built = false;
+    HSAC.plan = null;
+    const box = els && els.holdSac;
+    if (box) {
+      box.hidden = true;
+      box.textContent = '';
+    }
+    HSAC.elList = HSAC.elSum = HSAC.elStatus = HSAC.elRun = HSAC.elStop = null;
+    HSAC.elCustom = HSAC.elSkip = HSAC.elX = HSAC.elClear = HSAC.elSelTxt = HSAC.elClose = null;
+    HSAC.modeBtns = [];
+    HSAC.rowEls = Object.create(null);
+    try { syncHoldPickUI(); } catch (e) {}
+  }
+  function hsacTogglePick() {
+    if (!els || HSAC.running) return;
+    HSAC.picking = !HSAC.picking;
+    HSAC.confirm = false;
+    holdPage = 1;
+    if (!HSAC.picking) {
+      hsacHidePreview();
+      holdSel.clear();
+      HSAC.skipBuilt = false;
+    } else {
+      HSAC.skipBuilt = false; // 默认不勾选「跳过已建塔」
+      if (!holdTplMap) { try { loadHoldTemples(); } catch (e) {} }
+    }
+    try { if (holdAll.length) renderHoldings(); else syncHoldPickUI(); } catch (e) { syncHoldPickUI(); }
+  }
+  function hsacBuildPanel() {
+    const box = els && els.holdSac;
+    if (!box) return;
+    box.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
+    box.textContent = '';
+    HSAC.rowEls = Object.create(null);
+    HSAC.modeBtns = [];
+    const selTxt = h('span', { class: 'tgtk-sacsel' }, `已选 ${fmt(holdSel.size)} 只`);
+    HSAC.elSelTxt = selTxt;
+    const x = h('button', { type: 'button', class: 'tgtk-sacx', title: '收起预览' }, '×');
+    x.addEventListener('click', () => hsacHidePreview());
+    HSAC.elX = x;
+    box.appendChild(h('div', { class: 'tgtk-sachd' }, h('b', null, '批量献祭建塔'), selTxt, x));
+    const modes = [
+      { m: '500', t: '1 级 · 500' },
+      { m: '2500', t: '2 级 · 2500' },
+      { m: '12500', t: '3 级 · 12500' },
+      { m: 'custom', t: '自定义' },
+    ];
+    const mrow = h('div', { class: 'tgtk-sacrow' });
+    modes.forEach(({ m, t }) => {
+      const b = h('button', { type: 'button', class: 'tgtk-sacmode', 'data-sacmode': m }, t);
+      b.addEventListener('click', () => {
+        if (HSAC.running) return;
+        HSAC.mode = m;
+        if (m === 'custom') { try { HSAC.elCustom.focus(); } catch (e) {} }
+        hsacRenderPlan();
+      });
+      HSAC.modeBtns.push(b);
+      mrow.appendChild(b);
+    });
+    box.appendChild(mrow);
+    const custom = h('input', {
+      type: 'number', class: 'tgtk-saccustom', min: '500', step: '1',
+      placeholder: '自定义股数（≥500 股）', autocomplete: 'off',
+    });
+    custom.value = HSAC.customStr || '';
+    custom.addEventListener('input', () => {
+      HSAC.customStr = custom.value;
+      HSAC.mode = 'custom';
+      hsacRenderPlan();
+    });
+    HSAC.elCustom = custom;
+    const skip = h('input', {
+      type: 'checkbox', class: 'tgtk-sacskipchk', id: 'tgtk-sacskipbuilt',
+      title: '勾选后，预览面板里不显示已建塔（固定资产上限 ≥500）的角色',
+    });
+    skip.checked = !!HSAC.skipBuilt;
+    skip.addEventListener('change', () => {
+      HSAC.skipBuilt = skip.checked;
+      hsacRenderPlan();
+    });
+    HSAC.elSkip = skip;
+    const skipLab = h('label', { class: 'tgtk-sacskiplab', for: 'tgtk-sacskipbuilt', title: '勾选后，预览面板里不显示已建塔（固定资产上限 ≥500）的角色' }, skip, '跳过已建塔');
+    box.appendChild(h('div', { class: 'tgtk-sacrow tgtk-saccustomrow' },
+      h('span', { class: 'tgtk-sacdef' }, '自定义'), custom, h('span', { class: 'tgtk-sacdef' }, '股 / 每只'),
+      h('span', { class: 'tgtk-sacsp' }), skipLab));
+    HSAC.elSum = h('div', { class: 'tgtk-sacsum' }, '');
+    box.appendChild(HSAC.elSum);
+    HSAC.elList = h('div', { class: 'tgtk-saclist' });
+    box.appendChild(HSAC.elList);
+    HSAC.elStatus = h('div', { class: 'tgtk-sacstatus' }, '');
+    box.appendChild(HSAC.elStatus);
+    const clear = h('button', { type: 'button', class: 'tgtk-sacclear', title: '取消全部勾选' }, '清空选择');
+    clear.addEventListener('click', () => {
+      if (HSAC.running) return;
+      holdSel.clear();
+      syncHoldPickUI();
+      hsacRenderPlan();
+    });
+    HSAC.elClear = clear;
+    const run = h('button', { type: 'button', class: 'tgtk-sacrun pri' }, '开始批量献祭');
+    run.addEventListener('click', () => {
+      if (HSAC.running) return;
+      if (!hsacCanRun()) return;
+      if (!HSAC.confirm) {
+        HSAC.confirm = true;
+        hsacRenderPlan(true);
+        return;
+      }
+      hsacRun();
+    });
+    HSAC.elRun = run;
+    const stop = h('button', { type: 'button', class: 'tgtk-sacstop dan', hidden: 'hidden' }, '停止');
+    stop.addEventListener('click', () => {
+      if (!HSAC.running) return;
+      HSAC.stop = true;
+      hsacUpdateButtons();
+      hsacSetStatus('正在停止…（当前这只请求完成后停下）', 'warn');
+    });
+    HSAC.elStop = stop;
+    const closeBtn = h('button', { type: 'button', class: 'tgtk-sacclose' }, '收起');
+    closeBtn.addEventListener('click', () => hsacHidePreview());
+    HSAC.elClose = closeBtn;
+    box.appendChild(h('div', { class: 'tgtk-sacbtns' }, clear, run, stop, closeBtn));
+    HSAC.built = true;
+  }
+  function hsacShowPreview() {
+    if (!els || !els.holdSac || !HSAC.picking || HSAC.running) return;
+    HSAC.preview = true;
+    if (!HSAC.built) hsacBuildPanel();
+    els.holdSac.hidden = false;
+    els.holdSac.dataset.theme = S.theme === 'light' ? 'light' : 'dark';
+    hsacRenderPlan();
+    syncHoldPickUI();
+    hsacPositionSide();
+    if (!holdTplMap) {
+      loadHoldTemples().then((ok) => {
+        if (!HSAC.preview || !HSAC.built || !els || !els.holdSac) return;
+        hsacRenderPlan();
+        hsacPositionSide();
+        if (!ok) {
+          if (HSAC.elSum) {
+            HSAC.elSum.textContent = '读不到「我的圣殿」列表，无法预览（收起后重试）';
+            HSAC.elSum.className = 'tgtk-sacsum warn';
+          }
+          hsacSetStatus('读不到「我的圣殿」列表，无法判断哪些角色还没建塔；请稍后再试', 'warn');
+        }
+      }).catch(() => { if (HSAC.preview && HSAC.built) hsacRenderPlan(); });
+    }
+  }
+  function hsacTogglePreview() {
+    if (HSAC.running) return;
+    if (HSAC.preview) hsacHidePreview();
+    else hsacShowPreview();
+  }
+  function hsacPositionSide() {
+    const side = els && els.holdSac;
+    const panel = els && els.panel;
+    if (!side || side.hidden || !panel) return;
+    const pr = panel.getBoundingClientRect();
+    if (!pr.width) return;
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const w = side.offsetWidth || 430;
+    const hh = side.offsetHeight || 400;
+    let left = pr.left - w - 10;
+    if (left < 8) left = 8;
+    let anchorTop = pr.top;
+    try {
+      const tb = panel.querySelector('.tgtk-tabbar');
+      if (tb) {
+        const tr = tb.getBoundingClientRect();
+        if (tr.height) anchorTop = tr.bottom;
+      }
+    } catch (e) {}
+    let top = Math.max(8, Math.min(anchorTop, vh - hh - 8));
+    side.style.left = Math.round(left) + 'px';
+    side.style.top = Math.round(top) + 'px';
+  }
+  function hsacCanRun() {
+    return !HSAC.running && !!holdTplMap && hsacNeed() >= 500 && !!(HSAC.plan && HSAC.plan.ok > 0);
+  }
+  async function hsacRun() {
+    if (!hsacCanRun()) return;
+    const need = hsacNeed();
+    const targets = HSAC.plan.rows.filter((r) => r.ok).map((r) => ({ cid: r.cid, name: r.name }));
+    if (!targets.length) return;
+    const res = { ok: 0, skip: 0, fail: 0, unknown: 0, spent: 0, stopped: false, stopReason: '' };
+    HSAC.running = true;
+    HSAC.stop = false;
+    HSAC.confirm = false;
+    HSAC.res = res;
+    const wasBusy = busy;
+    busy = true;
+    const totalN = targets.length;
+    hsacUpdateButtons();
+    syncHoldPickUI();
+    try {
+      let readErrStreak = 0;
+      for (let i = 0; i < totalN; i++) {
+        if (HSAC.stop) { res.stopped = true; break; }
+        const t = targets[i];
+        hsacSetStatus(`执行中 ${i + 1} / ${totalN}：${t.name}（#${t.cid}）`, '');
+        hsacSetRow(t.cid, `执行中…（${i + 1}/${totalN}）`, 'run');
+        let hold = 0;
+        try {
+          hold = Math.floor(num(await myShares(t.cid)));
+        } catch (e) {
+          readErrStreak++;
+          const msg = (e && e.message) || String(e);
+          res.fail++;
+          hsacSetRow(t.cid, '读不到可用活股，已跳过：' + msg, 'fail');
+          if (e && e.needLogin) { res.stopReason = '未登录或会话过期'; HSAC.stop = true; break; }
+          if (readErrStreak >= 3) { res.stopReason = '连续读取失败，已停止'; HSAC.stop = true; break; }
+          continue;
+        }
+        readErrStreak = 0;
+        let curTpl = null;
+        try {
+          curTpl = await myTemple(t.cid);
+        } catch (e) {
+          readErrStreak++;
+          res.fail++;
+          hsacSetRow(t.cid, '无法确认塔状态，已跳过：' + ((e && e.message) || e), 'fail');
+          if (readErrStreak >= 3) { res.stopReason = '连续读取失败，已停止'; HSAC.stop = true; break; }
+          continue;
+        }
+        const calc = hsacCalc(curTpl, need, hold);
+        if (!calc.ok) {
+          if (curTpl) {
+            const cap0 = Math.floor(num(curTpl.Sacrifices));
+            if (cap0 >= TEMPLE_MIN_CAP) {
+              if (holdTplMap) holdTplMap.set(t.cid, curTpl);
+              holdSel.delete(t.cid);
+            }
+          }
+          res.skip++;
+          hsacSetRow(t.cid, '跳过 · ' + calc.reason, 'skip');
+          continue;
+        }
+        const shares = calc.shares;
+        try {
+          await postTrade(`chara/sacrifice/${t.cid}/${shares}/false`);
+          res.ok++;
+          res.spent += shares;
+          const it = holdAll.find((x) => String(x.CharacterId) === t.cid);
+          if (it) it.UserAmount = Math.max(0, Math.floor(num(it.UserAmount)) - shares);
+          let freshT = null;
+          await sleep(500);
+          try { freshT = await myTemple(t.cid); } catch (e) {}
+          if (holdTplMap) {
+            let capNew, assetsNew;
+            if (curTpl && Math.floor(num(curTpl.Sacrifices)) > 0) {
+              const c0 = Math.floor(num(curTpl.Sacrifices));
+              const a0 = Math.floor(num(curTpl.Assets));
+              const fill = calc.fill || 0;
+              const up = Math.max(0, shares - fill);
+              capNew = c0 + up;
+              assetsNew = Math.min(capNew, a0 + fill * 2 + up);
+            } else {
+              capNew = shares;
+              assetsNew = shares;
+            }
+            holdTplMap.set(t.cid, freshT || {
+              CharacterId: num(t.cid) || t.cid, Name: t.name, Assets: assetsNew, Sacrifices: capNew,
+            });
+          }
+          holdSel.delete(t.cid);
+          hsacSetRow(t.cid, `✓ 已献祭 ${fmt(shares)} 股`, 'ok');
+        } catch (err) {
+          const msg = String((err && err.message) || err);
+          const rate = /HTTP\s*429|Too Many Requests|请求过于频繁|操作太频繁/i.test(msg);
+          const globalStop = /周六|未登录|登录|会话|过频繁|频繁|次数|系统繁忙|维护/i.test(msg);
+          const netLike = !/^HTTP\s*\d+/.test(msg) && !/State=|接口返回|请求失败/.test(msg) && !rate;
+          if (netLike) {
+            res.unknown++;
+            res.fail++;
+            hsacSetRow(t.cid, `结果未知（可能已生效，勿重复点）：${msg}`, 'warn');
+            res.stopReason = `「${t.name}」请求异常，结果未知，已停止整批（请刷新核对后再继续）`;
+            HSAC.stop = true;
+          } else if (rate) {
+            res.fail++;
+            hsacSetRow(t.cid, '被限流已停止（未执行）：' + msg, 'fail');
+            res.stopReason = '被站点限流，已停止整批，稍后再试';
+            HSAC.stop = true;
+          } else if (globalStop) {
+            res.fail++;
+            hsacSetRow(t.cid, '献祭失败：' + msg, 'fail');
+            res.stopReason = '站点提示：' + msg + '，已停止整批';
+            HSAC.stop = true;
+          } else {
+            res.fail++;
+            hsacSetRow(t.cid, '献祭失败：' + msg, 'fail');
+          }
+        }
+        if (i < totalN - 1 && !HSAC.stop) await sleep(1800 + Math.floor(Math.random() * 600));
+      }
+      if (HSAC.stop) res.stopped = true;
+    } finally {
+      HSAC.running = false;
+      HSAC.stop = false;
+      busy = wasBusy;
+      try { if (els) renderHoldings(); } catch (e) {}
+      syncHoldPickUI();
+      try { saveHoldStateSoon(true); } catch (e) {}
+      if (HSAC.preview && HSAC.built) {
+        hsacUpdateButtons();
+        const parts = [`成功 ${fmt(res.ok)} 只（共献祭 ${fmt(res.spent)} 股）`];
+        if (res.skip) parts.push(`跳过 ${fmt(res.skip)} 只`);
+        if (res.fail) parts.push(`失败 ${fmt(res.fail)} 只` + (res.unknown ? `（其中 ${fmt(res.unknown)} 只结果未知）` : ''));
+        const head = res.stopped ? '已停止：' : '完成：';
+        const tip = res.stopReason ? ` · ${res.stopReason}` : '';
+        hsacSetStatus(head + parts.join(' · ') + tip, res.stopped || res.fail ? 'warn' : 'ok');
+        if (HSAC.elRun) {
+          HSAC.elRun.hidden = false;
+          HSAC.elRun.disabled = true;
+          HSAC.elRun.textContent = res.stopped ? '已停止' : '已完成';
+        }
+        hsacUpdateSelText();
+      }
+    }
   }
   async function queryFantasy() {
     if (busy) return;
@@ -5913,15 +7031,15 @@
   function isQuotaMagicError(msg) {
     return /次数|上限|限制/.test(String(msg || ''));
   }
-  async function postNonIdempotent(path, baseDelay, attempt, body) {
+  async function postNonIdempotent(path, baseDelay, attempt, body, opt) {
     try {
-      return await api(path, { method: 'POST', body: body === undefined ? '{}' : body });
+      return await api(path, Object.assign({ method: 'POST', body: body === undefined ? '{}' : body }, opt || {}));
     } catch (err) {
       const msg = String((err && err.message) || err);
       const rateLimited = /HTTP\s*429|Too Many Requests|请求过于频繁|操作太频繁/i.test(msg);
       if (rateLimited && (attempt || 0) < 2) {
         await sleep((num(baseDelay) || 2000) + 1500 * (attempt || 0));
-        return postNonIdempotent(path, baseDelay, (attempt || 0) + 1, body);
+        return postNonIdempotent(path, baseDelay, (attempt || 0) + 1, body, opt);
       }
       throw err;
     }
@@ -6342,7 +7460,7 @@
     return v;
   }
   async function duelPost(path, body) {
-    return duelVal(await postNonIdempotent('duel/' + path, 2000, 0, JSON.stringify(body || {})));
+    return duelVal(await postNonIdempotent('duel/' + path, 2000, 0, JSON.stringify(body || {}), { timeout: 60000 }));
   }
   async function duelLobby() {
     return duelVal(await api('duel/lobby'));
@@ -6588,6 +7706,7 @@
       if (sdHold.length) {
         holdAll = sdHold.slice();
         holdAt = r.complete === false ? 0 : nowMs();
+        saveHoldStateSoon(true);
       }
       if (!sdHold.length) {
         setSdStatus('没有读到持股，检查是否登录小圣杯');
@@ -8568,6 +9687,10 @@
     );
   }
   function buildUI() {
+    try { hsacResetUi(false); } catch (e) {}
+    try { HDOC.querySelectorAll('#tgtk-holdsac').forEach((el) => el.remove()); } catch (e) {}
+    holdSel.clear();
+    holdResultIds = [];
     const fab = HDOC.getElementById('tgtk-fab');
     const tabDefs = [
       ['temple', '筛塔'],
@@ -8807,10 +9930,48 @@
         ? S.sortBy
         : 'levelDesc'
     );
+    const recentSrcSel = select(
+      'tgtk-holdrecentsrc',
+      [
+        ['', '不限'],
+        ['buy', '买入'],
+        ['auction', '竞拍'],
+        ['ico', 'ICO'],
+        ['item', '道具'],
+      ],
+      holdRecentSrc()
+    );
+    const recentDaysSel = select(
+      'tgtk-holdrecentdays',
+      [
+        ['3', '近3天'],
+        ['7', '近7天'],
+        ['15', '近15天'],
+        ['30', '近30天'],
+      ],
+      String(holdRecentDays())
+    );
     const hRun = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '扫描');
     const hCopy = h('button', {
       class: 'tgtk-btn', type: 'button', title: '复制当前筛出的全部角色 ID（空格分隔）',
     }, '复制');
+    const hBatch = h('button', {
+      class: 'tgtk-btn', type: 'button', id: 'tgtk-holdbatch',
+      title: '点击开启批量献祭选择',
+    }, '批量献祭');
+    const hPreview = h('button', {
+      class: 'tgtk-btn', type: 'button', id: 'tgtk-holdpreview', hidden: 'hidden',
+      title: '查看当前勾选的批量献祭预览',
+    }, '献祭预览');
+    const hSelAll = h('button', {
+      class: 'tgtk-btn tgtk-mini', type: 'button', id: 'tgtk-holdselall', hidden: 'hidden',
+      title: '选中当前筛选结果的全部角色（含其它页）',
+    }, '全选');
+    const hSelInv = h('button', {
+      class: 'tgtk-btn tgtk-mini', type: 'button', id: 'tgtk-holdselinv', hidden: 'hidden',
+      title: '当前筛选结果里已选的取消、未选的选中（含其它页）',
+    }, '反选');
+    const holdNote = h('div', { class: 'tgtk-note' }, '');
     const holdStat = h('div', { class: 'tgtk-stat' }, '读取自己的全部持仓，可按角色名 / ID、等级区间筛选');
     const holdPager = h('div', { class: 'tgtk-holdpager' });
     const holdBar = h('div', { class: 'tgtk-resultbar' }, holdStat, holdPager);
@@ -8821,25 +9982,27 @@
       line('角色', hSearch, hSearchFav, clearBtn(hSearch)),
       h(
         'div',
-        { class: 'tgtk-line' },
-        h('span', { class: 'tgtk-label' }, '等级'),
-        lvMin,
-        h('span', { class: 'tgtk-dash' }, '—'),
-        lvMax,
-        h('span', { class: 'tgtk-label' }, '数量'),
-        minAmt,
-        h('span', { class: 'tgtk-dash' }, '—'),
-        maxAmt
+        { class: 'tgtk-line tgtk-holdfilter' },
+        h('div', { class: 'tgtk-holdgroup' },
+          h('span', { class: 'tgtk-label' }, '等级'), lvMin,
+          h('span', { class: 'tgtk-dash' }, '—'), lvMax),
+        h('div', { class: 'tgtk-holdgroup tgtk-holdamt' },
+          h('span', { class: 'tgtk-label' }, '数量'), minAmt,
+          h('span', { class: 'tgtk-dash' }, '—'), maxAmt)
       ),
       h(
         'div',
-        { class: 'tgtk-line' },
-        h('span', { class: 'tgtk-label' }, '排序'),
-        sortSel,
-        h('span', { class: 'tgtk-label' }, '圣殿'),
-        towerSel
+        { class: 'tgtk-line tgtk-holdrecentrow' },
+        h('div', { class: 'tgtk-holdgroup' },
+          h('span', { class: 'tgtk-label' }, '排序'), sortSel),
+        h('div', { class: 'tgtk-holdgroup' },
+          h('span', { class: 'tgtk-label' }, '圣殿'), towerSel),
+        h('div', { class: 'tgtk-holdgroup' },
+          h('span', { class: 'tgtk-label', title: '按资金日志里最近获得该角色股份的来源筛选（只筛当前持仓）' }, '来源'),
+          recentSrcSel, recentDaysSel)
       ),
-      h('div', { class: 'tgtk-line tgtk-actions' }, hRun, hCopy),
+      h('div', { class: 'tgtk-line tgtk-actions' }, hRun, hCopy, hBatch, hPreview),
+      holdNote,
       holdBar,
       holdList
     );
@@ -10473,15 +11636,27 @@
       noteView
     );
     HDOC.body.appendChild(panel);
+    const holdSac = h('div', {
+      id: 'tgtk-holdsac', class: 'tgtk-sacside', hidden: 'hidden',
+      'data-theme': S.theme === 'light' ? 'light' : 'dark',
+    });
+    HDOC.body.appendChild(holdSac);
     const resetPanelPos = makeDraggable(panel, panel.querySelector('.tgtk-head'), {
       key: 'panelPos',
       ignore: 'button',
       onMove: () => {
         hideCharaSuggest();
         hideFavPop();
+        try { hsacPositionSide(); } catch (e) {}
+      },
+      onEnd: () => {
+        try { hsacPositionSide(); } catch (e) {}
       },
     });
     posBtn.addEventListener('click', resetPanelPos);
+    HWIN.addEventListener('resize', () => {
+      try { hsacPositionSide(); } catch (e) {}
+    });
     els = {
       fab,
       panel,
@@ -10519,9 +11694,18 @@
       lvMax,
       minAmt,
       maxAmt,
+      towerSel,
       sortSel,
+      recentSrcSel,
+      recentDaysSel,
       hRun,
       hCopy,
+      hBatch,
+      hPreview,
+      hSelAll,
+      hSelInv,
+      holdNote,
+      holdSac,
       holdStat,
       holdPager,
       holdList,
@@ -10642,15 +11826,18 @@
       logList,
     };
     updateTempleNote();
+    updateHoldNote();
     const syncTab = () => {
-      hideCharaSuggest();
-      hideFavPop();
+      hideCharaSuggest();      hideFavPop();
       tabBtns.forEach((b) => b.classList.toggle('tgtk-on', b.dataset.tab === S.tab));
       const tabIdx = Math.max(0, tabDefs.findIndex(([k]) => k === S.tab));
       renderTabPage(Math.floor(tabIdx / TAB_PER_PAGE));
       Object.keys(els.views).forEach((k) => {
         els.views[k].hidden = dailyOpen || k !== S.tab;
       });
+      if (S.tab !== 'hold' && HSAC.preview) {
+        try { hsacHidePreview(); } catch (e) {}
+      }
       if (els.dailyView) els.dailyView.hidden = !dailyOpen;
       if (S.tab === 'temple') {
         ensureTempleUser();
@@ -10674,6 +11861,7 @@
       if (S.tab === 'ico' && !icoLoaded) loadIco();
       if (S.tab === 'trade' && !tradeRows.length && !tradeBusy) loadTrades();
     };
+    applyTabView = () => { if (els) syncTab(); };
     const syncSource = () => {
       hideCharaSuggest();
       hideFavPop();
@@ -10799,6 +11987,7 @@
       S.holdQuery = hSearch.value;
       holdPage = 1;
       persist();
+      updateHoldNote();
       if (holdAll.length) renderHoldings();
     });
     [lvMin, lvMax, minAmt, maxAmt].forEach((el, i) => {
@@ -10806,6 +11995,7 @@
         S[['lvMin', 'lvMax', 'minAmount', 'maxAmount'][i]] = el.value;
         holdPage = 1;
         persist();
+        updateHoldNote();
         if (holdAll.length) renderHoldings();
       });
     });
@@ -10813,15 +12003,32 @@
       S.sortBy = sortSel.value;
       holdPage = 1;
       persist();
+      updateHoldNote();
       if (holdAll.length) renderHoldings();
     });
     towerSel.addEventListener('change', () => {
       S.holdTower = towerSel.value;
       holdPage = 1;
       persist();
+      updateHoldNote();
       if (S.holdTower && !holdTplMap) loadHoldTemples();
       if (holdAll.length) renderHoldings();
     });
+    const onHoldRecentChange = () => {
+      const ns = recentSrcSel.value;
+      S.holdRecentSrc = HOLD_ACQ_SRCS.includes(ns) ? ns : '';
+      const nd = Math.floor(num(recentDaysSel.value));
+      S.holdRecentDays = String(HOLD_ACQ_DAYS.includes(nd) ? nd : 3);
+      holdPage = 1;
+      HOLDACQ.error = '';
+      HOLDACQ.tryAt = 0;
+      persist();
+      updateHoldNote();
+      if (S.holdRecentSrc) holdAcqEnsure(false);
+      if (holdAll.length) renderHoldings();
+    };
+    recentSrcSel.addEventListener('change', onHoldRecentChange);
+    recentDaysSel.addEventListener('change', onHoldRecentChange);
     fInput.addEventListener('input', () => {
       S.fchars = fInput.value;
       persist();
@@ -10830,6 +12037,25 @@
     tCopy.addEventListener('click', () => copyTemple());
     hRun.addEventListener('click', scanHoldings);
     hCopy.addEventListener('click', () => copyHolding());
+    hBatch.addEventListener('click', hsacTogglePick);
+    hPreview.addEventListener('click', hsacTogglePreview);
+    const holdPickSync = () => {
+      syncHoldPickUI();
+      if (HSAC.preview && HSAC.built) hsacRenderPlan();
+    };
+    hSelAll.addEventListener('click', () => {
+      if (HSAC.running || !HSAC.picking) return;
+      holdResultIds.forEach((id) => holdSel.add(id));
+      holdPickSync();
+    });
+    hSelInv.addEventListener('click', () => {
+      if (HSAC.running || !HSAC.picking) return;
+      holdResultIds.forEach((id) => {
+        if (holdSel.has(id)) holdSel.delete(id);
+        else holdSel.add(id);
+      });
+      holdPickSync();
+    });
     const syncFMode = () => {
       const mode = S.fmode === 'live' ? 'live' : S.fmode === 'valhalla' ? 'valhalla' : 'fantasy';
       fModes.forEach((b) => b.classList.toggle('tgtk-on', b.dataset.fmode === mode));
@@ -11975,6 +13201,7 @@
       if (favPop) favPop.dataset.theme = S.theme;
       if (starPop) starPop.dataset.theme = S.theme;
       if (starBadge) starBadge.dataset.theme = S.theme;
+      if (holdSac) holdSac.dataset.theme = S.theme;
       themeBtn.textContent = S.theme === 'light' ? '☾' : '☀';
       persist();
     });
@@ -22523,26 +23750,13 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (els && els.panel && !els.panel.isConnected) els = null;
     if (!els) buildUI();
     const show = force === undefined ? els.panel.hidden : force;
-    els.panel.hidden = !show;
+    if (show) showPanelLocal({ cloud: true });
+    else hidePanelLocal();
     S.panelOpen = !!show;
     persist();
-    writeUI({ open: !!show, tab: S.tab });
+    if (show) writeUI({ open: true, tab: S.tab, owner: TAB_ID });
+    else writeUI({ open: false, tab: S.tab, owner: '' });
     broadcastOpen(!!show);
-    if (show) {
-      applyPos(els.panel, 'panelPos');
-      clearFavAddAutofill();
-      setTimeout(clearFavAddAutofill, 160);
-      setTimeout(clearFavAddAutofill, 700);
-      if (!cldReady && Date.now() - cldLastTry > 30000) {
-        cldTry = 0;
-        setTimeout(() => { cldPull().catch(() => {}); }, 300);
-      }
-    } else {
-      hideCharaSuggest();
-      hideFavPop();
-      hideMovePop();
-      setNoteMode(false);
-    }
   }
   function copyText(text, statusFn) {
     const done = () => statusFn('已复制');
@@ -22602,7 +23816,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     copyText(ids.join(' '), (m) => setFavStatus(`${m} ${fmt(ids.length)} 个角色 ID（${where}）`));
   }
   const CSS = `
-#tgtk-panel,#tgtk-fab,.tgtk-sug,.tgtk-favpop,#tgtk-star,.tgtk-starpop,.tgtk-histpop,.tgtk-movepop,.tgtk-pintoast{
+#tgtk-panel,#tgtk-fab,.tgtk-sug,.tgtk-favpop,.tgtk-sacside,#tgtk-star,.tgtk-starpop,.tgtk-histpop,.tgtk-movepop,.tgtk-pintoast{
   --tg-bg:#20242e; --tg-sunken:#181b22; --tg-sunken2:#1b1f27;
   --tg-surface:#262b36; --tg-surface2:#2a2f3b; --tg-surface3:#333947;
   --tg-line:#3b4150; --tg-line-soft:rgba(255,255,255,.07); --tg-bar:rgba(255,255,255,.14);
@@ -22612,7 +23826,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   --tg-hit:#2d2739; --tg-okbg:#1e2a23; --tg-badbg:#2b1f24;
   --tg-bad:#ff9aa8; --tg-warn:#ffd08a;
 }
-#tgtk-panel[data-theme="light"],.tgtk-sug[data-theme="light"],.tgtk-favpop[data-theme="light"],#tgtk-star[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-histpop[data-theme="light"],.tgtk-movepop[data-theme="light"],.tgtk-pintoast[data-theme="light"]{
+#tgtk-panel[data-theme="light"],.tgtk-sug[data-theme="light"],.tgtk-favpop[data-theme="light"],.tgtk-sacside[data-theme="light"],#tgtk-star[data-theme="light"],.tgtk-starpop[data-theme="light"],.tgtk-histpop[data-theme="light"],.tgtk-movepop[data-theme="light"],.tgtk-pintoast[data-theme="light"]{
   --tg-bg:#fcfafb; --tg-sunken:#f4eff3; --tg-sunken2:#f8f3f6;
   --tg-surface:#f4eef2; --tg-surface2:#ece4ea; --tg-surface3:#e2d7df;
   --tg-line:#d9cbd4; --tg-line-soft:rgba(96,64,84,.12); --tg-bar:rgba(96,64,84,.16);
@@ -22755,7 +23969,29 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   box-shadow:0 0 0 1000px var(--tg-sunken) inset;-webkit-text-fill-color:var(--tg-fg);
   animation:tgtk-autofill-guard .001s linear}
 @keyframes tgtk-autofill-guard{from{outline-color:transparent}to{outline-color:transparent}}
-#tgtk-lvmin,#tgtk-lvmax,#tgtk-minamt{width:64px!important}
+#tgtk-lvmin,#tgtk-lvmax,#tgtk-minamt,#tgtk-maxamt{width:64px!important}
+#tgtk-panel .tgtk-holdfilter{flex-wrap:nowrap;gap:6px!important;justify-content:space-between}
+#tgtk-panel .tgtk-holdrecentrow{flex-wrap:nowrap;gap:6px!important;justify-content:space-between}
+#tgtk-panel .tgtk-holdgroup{display:flex;align-items:center;gap:4px;min-width:0;flex:none}
+#tgtk-panel .tgtk-holdfilter > .tgtk-holdgroup:first-child > .tgtk-label,
+#tgtk-panel .tgtk-holdrecentrow > .tgtk-holdgroup:first-child > .tgtk-label{margin-right:4px}
+#tgtk-panel .tgtk-holdfilter .tgtk-label,
+#tgtk-panel .tgtk-holdrecentrow .tgtk-label{flex:none;font-size:12px}
+#tgtk-panel .tgtk-holdfilter .tgtk-dash{flex:none;font-size:12px}
+#tgtk-panel .tgtk-holdfilter input[type=number]{flex:none;width:64px!important;min-width:0;text-align:center}
+#tgtk-panel .tgtk-holdfilter input[type=number]::-webkit-inner-spin-button,
+#tgtk-panel .tgtk-holdfilter input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+#tgtk-panel .tgtk-holdfilter #tgtk-minamt,
+#tgtk-panel .tgtk-holdfilter #tgtk-maxamt{width:74px!important;flex:0 0 74px;padding:5px 6px!important}
+#tgtk-panel .tgtk-holdrecentrow select{
+  -webkit-appearance:none;-moz-appearance:none;appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='5' viewBox='0 0 7 5'%3E%3Cpath d='M1 1l2.5 2.5L6 1' fill='none' stroke='%238a7883' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 4px center;background-size:7px 5px;
+  padding:5px 13px 5px 4px!important;min-width:0;max-width:none;text-overflow:clip}
+#tgtk-panel #tgtk-sort{flex:0 0 auto;width:auto}
+#tgtk-panel #tgtk-holdrecentsrc{flex:0 0 54px;width:54px!important}
+#tgtk-panel #tgtk-holdrecentdays{flex:0 0 62px;width:62px!important}
+#tgtk-panel #tgtk-holdtower{flex:0 0 70px;width:70px!important}
 #tgtk-tpllvmin,#tgtk-tpllvmax{width:75px!important;max-width:75px!important;text-align:center;padding-left:4px!important;padding-right:4px!important}
 #tgtk-chars{width:100%;resize:vertical}
 #tgtk-panel select{max-width:150px}
@@ -22807,6 +24043,62 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-resultbar .tgtk-stat{flex:1 1 auto;min-width:0}
 .tgtk-holdpager{flex:none}
 .tgtk-holdpager .tgtk-pager{padding:0}
+.tgtk-hrow{justify-content:flex-start}
+.tgtk-hrow .tgtk-main{flex:0 1 auto;min-width:0;margin-right:auto}
+.tgtk-hrow .tgtk-val{flex:none}
+.tgtk-hpick{flex:none;width:14px!important;height:14px!important;margin:0!important;padding:0!important;accent-color:var(--tg-accent);cursor:pointer}
+.tgtk-row.tgtk-hsel{background:var(--tg-hit);outline:1px solid rgba(212,86,142,.32)}
+#tgtk-panel .tgtk-btn.tgtk-on{background:var(--tg-accent);border-color:var(--tg-accent);color:#fff;font-weight:600}
+.tgtk-holdpager{flex:none;display:flex;align-items:center;gap:4px}
+.tgtk-holdpager .tgtk-btn.tgtk-mini{height:24px;padding:0 8px;font-size:11px}
+.tgtk-holdpager .tgtk-pager{padding:0;gap:4px}
+.tgtk-holdpager .tgtk-pginfo{font-size:10px}
+#tgtk-holdsac.tgtk-sacside{position:fixed;z-index:2147483000;width:430px;max-width:calc(100vw - 24px);max-height:76vh;display:flex;flex-direction:column;gap:6px;overflow-y:auto;box-sizing:border-box;padding:12px 14px;border-radius:12px;background:var(--tg-bg);color:var(--tg-fg);border:1px solid var(--tg-accent);box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left}
+#tgtk-holdsac.tgtk-sacside[hidden]{display:none!important}
+.tgtk-sachd{flex:none;display:flex;align-items:center;gap:8px}
+.tgtk-sachd b{font-size:13px;font-weight:600;color:var(--tg-fg)}
+.tgtk-sacsel{color:var(--tg-accent-fg);font-size:11px;font-weight:600}
+.tgtk-sacx{margin-left:auto;flex:none;border:0;background:transparent;color:var(--tg-mute);font-size:17px;line-height:1;cursor:pointer;padding:0 3px;font-family:inherit}
+.tgtk-sacx:hover{color:var(--tg-fg)}
+.tgtk-sacx:disabled{opacity:.35;cursor:default}
+.tgtk-sacrow{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tgtk-sacmode{flex:1 1 0;min-width:0;height:26px;padding:0 4px;border:1px solid rgba(212,86,142,.5);border-radius:6px;background:transparent;color:var(--tg-accent-fg);font:600 11px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
+.tgtk-sacmode:hover{background:var(--tg-hit)}
+.tgtk-sacmode.on{background:var(--tg-accent);border-color:var(--tg-accent);color:#fff}
+.tgtk-sacmode:disabled{opacity:.5;cursor:default}
+.tgtk-sacdef{flex:none;color:var(--tg-dim);font-size:11px;white-space:nowrap}
+.tgtk-saccustom{flex:0 0 78px;width:78px;min-width:0;height:26px;box-sizing:border-box;padding:0 6px;border:1px solid var(--tg-line);border-radius:6px;background:var(--tg-sunken);color:var(--tg-fg);font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center}
+.tgtk-sacsp{flex:1 1 auto;min-width:0}
+.tgtk-sacskiplab{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--tg-fg2);font-size:11px;line-height:1.2;white-space:nowrap;cursor:pointer;user-select:none}
+.tgtk-sacskipchk{flex:none;width:14px!important;height:14px!important;margin:0!important;padding:0!important;accent-color:var(--tg-accent);cursor:pointer}
+.tgtk-saccustom:focus{border-color:var(--tg-accent);outline:none}
+.tgtk-saccustom::-webkit-inner-spin-button,.tgtk-saccustom::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.tgtk-sacsum{font-size:12px;font-weight:600;color:var(--tg-fg)}
+.tgtk-sacsum.warn{color:var(--tg-warn)}
+.tgtk-saclist{flex:1 1 auto;max-height:32vh;overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:4px;border:1px solid var(--tg-line-soft);border-radius:6px;background:var(--tg-sunken);min-height:40px}
+.tgtk-sacli{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:4px;font-size:12px;line-height:1.5;background:var(--tg-surface)}
+.tgtk-sacli.skip{background:transparent;color:var(--tg-mute)}
+.tgtk-sacname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgtk-sacstat{flex:none;max-width:58%;color:var(--tg-dim);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tgtk-sacli.skip .tgtk-sacstat{color:var(--tg-warn)}
+.tgtk-sacli.run .tgtk-sacstat{color:var(--tg-accent-fg);font-weight:600}
+.tgtk-sacli.ok .tgtk-sacstat{color:var(--tg-up);font-weight:600}
+.tgtk-sacli.fail .tgtk-sacstat,.tgtk-sacli.warn .tgtk-sacstat{color:var(--tg-bad);font-weight:600}
+.tgtk-sacdel{flex:none;width:18px;height:18px;padding:0;margin:0;border:0;border-radius:4px;background:transparent;color:var(--tg-mute);font:14px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.tgtk-sacdel:hover:not(:disabled){background:var(--tg-hit);color:var(--tg-bad)}
+.tgtk-sacdel:disabled{opacity:.35;cursor:default}
+.tgtk-sacempty{padding:12px 6px;text-align:center;color:var(--tg-mute);font-size:11px;line-height:1.6}
+.tgtk-sacstatus{flex:none;min-height:16px;font-size:11px;line-height:1.5;color:var(--tg-dim);word-break:break-word}
+.tgtk-sacstatus.warn{color:var(--tg-warn)}
+.tgtk-sacstatus.ok{color:var(--tg-up)}
+.tgtk-sacbtns{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-top:7px;border-top:1px solid var(--tg-line-soft)}
+.tgtk-sacbtns button{flex:none;height:28px;padding:0 12px;border-radius:6px;border:1px solid var(--tg-line);background:var(--tg-surface2);color:var(--tg-fg2);font:12px/1 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;white-space:nowrap}
+.tgtk-sacbtns button:hover:not(:disabled){border-color:var(--tg-accent);color:var(--tg-accent-fg)}
+.tgtk-sacbtns button.pri{background:var(--tg-accent);border-color:var(--tg-accent);color:#fff;font-weight:600}
+.tgtk-sacbtns button.dan{background:#7a2d3a;border-color:#9c3a4a;color:#ffd7df}
+.tgtk-sacbtns button:disabled{opacity:.45;cursor:default}
+.tgtk-sacbtns .tgtk-sacclear{margin-right:auto;background:transparent;color:var(--tg-mute);font-size:11px;padding:0 4px;height:22px;border-color:transparent}
+.tgtk-sacbtns .tgtk-sacclear:hover:not(:disabled){color:var(--tg-fg);background:var(--tg-hit);border-color:var(--tg-line)}
 .tgtk-stat .tgtk-loginlink{color:var(--tg-link);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
 .tgtk-pager{display:flex;align-items:center;gap:6px;justify-content:flex-end;padding:4px 0 6px}
 .tgtk-pagerleft{justify-content:flex-start}
@@ -23338,6 +24630,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       }
     } catch (e) {}
     els = null;
+    applyTabView = null;
     favPop = null;
     favPopBtn = null;
     sugBox = null;
@@ -23459,7 +24752,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     if (HDOC.getElementById('tgtk-fab')) cleanupHostUI(); // 残留的僵尸 UI
     try { lastSettingsSig = syncSettingsSig(); } catch (e) {} // 基线：启动前已有的设置不算「刚改」
     claimHost();
+    try { panelBusInit(); restoreHoldStateFromLS(); } catch (e) {}
     bindDismissHandlers();
+    bindTabVisibility();
     if (!beatStarted) { beatStarted = true; startBeat(); }
     const style = HDOC.createElement('style');
     style.id = 'tgtk-style';
@@ -23516,12 +24811,15 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         Number.isFinite(Number(ui.left)) && Number.isFinite(Number(ui.top))) {
       S.panelPos = { left: Number(ui.left), top: Number(ui.top) };
     }
-    if (ui.open) {
+    if (ui.open && tabVisible()) {
+      const prevOwner = ui.owner || '';
       if (!els) buildUI();
-      els.panel.hidden = false;
-      S.panelOpen = true;
-      applyPos(els.panel, 'panelPos');
-      writeUI({ open: true, tab: S.tab });
+      showPanelLocal({ cloud: false });
+      writeUI({ open: true, tab: S.tab, owner: TAB_ID });
+      broadcastOpen(true);
+      if (prevOwner && prevOwner !== TAB_ID) requestPanelState(prevOwner);
+    } else if (!ui.open) {
+      S.panelOpen = false;
     }
     window.addEventListener('pagehide', releaseHost, { once: true });
     if (S.syncAuto && cloudConfigured()) cloudPull(false).catch(() => {});
