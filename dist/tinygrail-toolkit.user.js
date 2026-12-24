@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.9.81
+// @version      2.9.97
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.9.81';
+  const TGTK_VERSION = '2.9.97';
   const API = 'https://tinygrail.com/api/';
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
@@ -37,7 +37,7 @@
   const LV_BASE = 7500;
   const LV_RATE = 1.3;
   const LOG_TYPE = {
-    1: 'scratch',
+    1: 'duel',
     2: 'ico',
     3: 'ico',
     4: 'buy',
@@ -55,10 +55,11 @@
     16: 'packet',
     17: 'packet',
     18: 'item',
+    20: 'refine',
   };
   const FLOW_RULES = [
     { key: 'aucbonus', label: '竞拍分红', kw: ['竞拍分红', '竞拍分成', '拍卖分红'] },
-    { key: 'scratch', label: '刮刮乐', kw: ['刮刮乐', '抽奖', '转盘'] },
+    { key: 'duel', label: '圣殿对战', kw: ['圣殿对战', '刮刮乐', '彩票', '抽奖', '转盘'] },
     {
       key: 'item',
       label: '道具',
@@ -77,9 +78,10 @@
   FLOW_RULES.forEach((r) => (FLOW_LABEL[r.key] = r.label));
   FLOW_LABEL.other = '其他';
   FLOW_LABEL.tax = '股息税';
-  const FUND_IN_KINDS = ['sell', 'dividend', 'bonus', 'aucbonus', 'sacrifice', 'ico', 'packet', 'other'];
-  const FUND_OUT_KINDS = ['buy', 'auction', 'ico', 'packet', 'scratch', 'other'];
-  const STOCK_IN_KINDS = ['buy', 'auction', 'ico', 'item', 'scratch', 'other'];
+  FLOW_LABEL.refine = '精炼';
+  const FUND_IN_KINDS = ['sell', 'dividend', 'bonus', 'aucbonus', 'sacrifice', 'ico', 'packet', 'refine', 'other'];
+  const FUND_OUT_KINDS = ['buy', 'auction', 'ico', 'packet', 'refine', 'other'];
+  const STOCK_IN_KINDS = ['buy', 'auction', 'ico', 'item', 'other'];
   const STOCK_OUT_KINDS = ['sell', 'sacrifice', 'item', 'other'];
   const FIXED_RULES = [
     {
@@ -2382,6 +2384,46 @@
       String(d.getDate()).padStart(2, '0')
     );
   };
+  /* ------------------------------ 账本资产卡：站点「我的资产」快照 ------------------------------
+   * 站点首页「我的资产」面板用的就是 GET chara/wealth?sort=assets&mineOnly=true（每小时 :30 更新）：
+   *   Value.Mine = { Balance 可用余额, Frozen 冻结资金, Stocks 股票持仓, Temples 圣殿资产,
+   *                  Assets 总资产（四项之和）, Share 每周股息, ... }，Value.Updated = 快照时间。
+   * 账本以前「持仓市值 / 合计」只靠 holdAll（得先在持股页扫过才有，30 分钟后还失效），
+   * 没扫过就一直是「—」。现在进账本页先问一次这个接口，拿到就显示；失败退回本地持仓估算。 */
+  let ledgerWealth = null; // { user, at, updated, mine, err }
+  let ledgerWealthBusy = false;
+  let ledgerWealthTryAt = 0;
+  const LEDGER_WEALTH_TTL = 5 * 60 * 1000; // 成功拿到后 5 分钟内不重复请求（站点每小时 :30 才更新）
+  const LEDGER_WEALTH_RETRY = 60 * 1000; // 失败后 1 分钟内不自动重试，免得每次重绘都打接口
+  const ledgerWealthUser = () => {
+    try { return String((typeof selfKeyCache !== 'undefined' && selfKeyCache) || guessedUsername() || '').toLowerCase(); } catch (e) { return ''; }
+  };
+  function loadLedgerWealth(force) {
+    const me = ledgerWealthUser();
+    const now = Date.now();
+    if (!force && ledgerWealth && ledgerWealth.mine && now - ledgerWealth.at < LEDGER_WEALTH_TTL && (!me || ledgerWealth.user === me)) {
+      return Promise.resolve(ledgerWealth);
+    }
+    if (!force && now - ledgerWealthTryAt < LEDGER_WEALTH_RETRY) return Promise.resolve(ledgerWealth);
+    if (ledgerWealthBusy) return Promise.resolve(ledgerWealth);
+    ledgerWealthBusy = true;
+    ledgerWealthTryAt = now;
+    return api('chara/wealth?sort=assets&mineOnly=true', { timeout: 15000 })
+      .then((v) => {
+        const mine = v && v.Mine ? v.Mine : null;
+        ledgerWealth = { user: me, at: mine ? now : 0, updated: (v && v.Updated) || '', mine, err: mine ? '' : '接口没有返回我的资产' };
+        return ledgerWealth;
+      })
+      .catch((e) => {
+        const msg = (e && e.message) || String(e);
+        // 失败保留上次成功的数据，只记错误（从来没成功过才留空壳）
+        if (!ledgerWealth || !ledgerWealth.mine) ledgerWealth = { user: me, at: 0, updated: '', mine: null, err: msg };
+        else ledgerWealth.err = msg;
+        return ledgerWealth;
+      })
+      .then((r) => { ledgerWealthBusy = false; return r; });
+  }
+
   function recordSnapshot(cc, mv) {
     const d = todayKey();
     const c = num(cc);
@@ -8375,7 +8417,8 @@
     if (TAX_RE.test(s)) return 'tax';
     if (/竞拍|拍卖/.test(s) && /分红|分成/.test(s)) return 'aucbonus';
     if (/股息/.test(s)) return 'dividend';
-    if (/刮刮乐|彩票/.test(s)) return 'scratch';
+    if (/圣殿对战|刮刮乐|彩票/.test(s) || num(type) === 1) return 'duel';
+    if (/精炼/.test(s) || num(type) === 20) return 'refine';
     const t = LOG_TYPE[num(type)];
     if (t && t !== 'other') return t;
     if (!s) return 'other';
@@ -8430,7 +8473,6 @@
     const hitMap = new Map();
     const auctionBack = { sum: 0, n: 0 }; // 竞拍失败返还，最后从「竞拍」支出里扣
     const buyBack = { sum: 0, n: 0 }; // 取消买入 / 冰山撤回的返还，最后从「买入」支出里扣
-    let scratchBuys = 0; // 刮刮乐「购买」次数（每次 -1000 cc 一条），用来当次数，别用奖励行数
     const add = (map, key, label, val, desc) => {
       let r = map.get(key);
       if (!r) {
@@ -8450,7 +8492,6 @@
       const rawAmt = x.Amount === undefined || x.Amount === null ? descAmount(desc) : x.Amount;
       const amt = num(rawAmt);
       const kind = classifyKind(desc, amt, ch, x.Type);
-      if (kind === 'scratch' && ch < 0) scratchBuys++;
       const put = (map, allowed, val) => {
         const k = allowed.includes(kind) ? kind : 'other';
         add(map, k, FLOW_LABEL[k] || '其他', val, desc);
@@ -8511,13 +8552,6 @@
         ccTs = ts;
       }
     });
-    if (scratchBuys > 0) {
-      const scRow = buckets.stockIn.get('scratch');
-      if (scRow) {
-        scRow.n = scratchBuys;
-        scRow.countBy = 'buy';
-      }
-    }
     const div = buckets.fundIn.get('dividend');
     if (tax.sum > 0 && div) {
       div.gross = div.sum;
@@ -8650,7 +8684,7 @@
       ['auction', '竞拍'],
       ['chaos', '混沌魔方'],
       ['guidepost', '虚空道标'],
-      ['scratch', '刮刮乐'],
+      ['duel', '圣殿对战'],
       ['ico', 'ICO'],
       ['buy', '买入'],
     ],
@@ -8761,16 +8795,51 @@
       const winFrom = range.from;
       const winTo = range.to;
       logWindow = range;
+      // 刷新页面后先接上 IndexedDB 里上次的存档（日志只增不改，之后只补头部新日志）
+      if (!logCache) {
+        try {
+          const curU = String(((typeof selfKeyCache !== 'undefined' && selfKeyCache) || guessedUsername() || '')).toLowerCase();
+          // 原生「资金日志」面板和账本共用一份存档：原生读过全量这里也直接复用
+          const c = await tlogArchiveGet(curU);
+          if (c && Array.isArray(c.items) && c.items.length && (c.full || num(c.coveredFrom) > 0)) {
+            if (!curU || !c.user || String(c.user).toLowerCase() === curU) {
+              logCache = {
+                items: c.items,
+                coveredFrom: c.full && !c.truncated ? 0 : num(c.coveredFrom),
+                truncated: !!c.truncated,
+                full: !!c.full,
+                pages: num(c.pages) || 0,
+                at: num(c.at) || Date.now(),
+              };
+            }
+          }
+        } catch (e) {}
+      }
+      // 有存档先按存档画出上次结果（秒开），随后再拉头部增量更新
+      if (logCache && !logAll.length) {
+        try {
+          logAll = logCache.items.filter((x) => {
+            const ts = logTs(x.LogTime);
+            if (ts && ts < winFrom) return false;
+            if (ts && winTo && ts >= winTo) return false;
+            return true;
+          });
+          renderLedger();
+          setLogStatus('已读取存档 ' + logAll.length + ' 条，正在补新日志…');
+        } catch (e) {}
+      }
       const cache = logCache;
       const canReuse = !!(
         cache &&
         cache.items &&
         cache.items.length &&
-        (cache.truncated || (cache.coveredFrom && cache.coveredFrom <= winFrom))
+        (cache.full || cache.truncated || (cache.coveredFrom && cache.coveredFrom <= winFrom))
       );
       let list = canReuse ? cache.items.slice() : [];
       const seen = new Set(list.map(logKey));
       let pages = canReuse ? num(cache.pages) || 0 : 0;
+      let missed = 0; // 有页读失败：不把带缺口的列表当「读全了」写进共用存档
+      let stopByEnd = false; // 一直读到了服务端最后一页（不是只读到窗口下界）
       let reached = canReuse; // 复用 = 这段范围本来就已读全
       let truncated = canReuse ? !!cache.truncated : false;
       let coveredFrom = canReuse ? num(cache.coveredFrom) || winFrom : winFrom;
@@ -8836,22 +8905,43 @@
           });
           for (let bi = 0; bi < got.length && !reached; bi++) {
             if (got[bi]) reached = take(got[bi].Items || []);
+            else missed++;
           }
           nextPage += block.length;
           setLogStatus(`读取 ${list.length} 条…（第 ${Math.min(nextPage - 1, lastPage)} / ${lastPage} 页）`);
           if (nextPage <= lastPage) await sleep(100);
         }
-        if (!reached && nextPage > pages) reached = true;
+        // 两种停法分开记：读到窗口下界（只是这段齐）vs 读到服务端最后一页（全部历史齐）
+        stopByEnd = false;
+        if (!reached && nextPage > pages) { reached = true; stopByEnd = true; }
         truncated = !reached && nextPage > LOG_MAX_PAGE && LOG_MAX_PAGE < pages;
+        if (missed) truncated = false;
       }
       const lowestTs = list.length ? logTs(list[list.length - 1].LogTime) : 0;
+      // full = 从第 1 页连续读到了末尾或 150 页上限（原生资金日志面板可直接拿去用）
+      const fullRead = !missed && (stopByEnd || truncated);
+      const full = canReuse ? !!cache.full : fullRead;
       logCache = {
         items: list,
-        coveredFrom: reached ? coveredFrom : lowestTs || winFrom,
+        full,
+        // 有页失败时给一个不可能满足的下界，下次别拿带缺口的缓存复用
+        coveredFrom: missed ? Number.POSITIVE_INFINITY : (full && !truncated ? 0 : (reached ? coveredFrom : lowestTs || winFrom)),
         truncated,
         pages,
         at: nowMs(),
       };
+      if ((!canReuse || headN > 0) && !missed) {
+        try {
+          const curU = String(((typeof selfKeyCache !== 'undefined' && selfKeyCache) || guessedUsername() || '')).toLowerCase();
+          tlogArchiveSave(curU, logCache.items, {
+            full: !!logCache.full,
+            truncated: !!logCache.truncated,
+            coveredFrom: logCache.full && !logCache.truncated ? 0 : (num(logCache.coveredFrom) || 0),
+            pages: logCache.pages || 0,
+            at: logCache.at,
+          }).catch(() => {});
+        } catch (e) {}
+      }
       logAll = list.filter((x) => {
         const ts = logTs(x.LogTime);
         if (ts && ts < winFrom) return false;
@@ -8866,7 +8956,8 @@
       await loadNames([...new Set(nameIds)]);
       const st = ledgerStats();
       if (st.cc > 0) {
-        const mv = holdAll.reduce((s, x) => s + num(x.UserAmount) * num(x.Current), 0);
+        const mv = (ledgerWealth && ledgerWealth.mine) ? num(ledgerWealth.mine.Stocks)
+          : holdAll.reduce((s, x) => s + num(x.UserAmount) * num(x.Current), 0);
         recordSnapshot(st.cc, mv);
       }
       renderLedger();
@@ -8955,7 +9046,12 @@
       S.ledgerView === 'stock' || S.ledgerView === 'fixed' || S.ledgerView === 'star' ? S.ledgerView : 'fund';
     const isFund = view === 'fund';
     const isFixed = view === 'fixed';
-    const mv = holdAll.reduce((s, x) => s + num(x.UserAmount) * num(x.Current), 0);
+    // 持仓市值 / 合计：优先用站点「我的资产」快照（chara/wealth 的 Mine.Stocks / Mine.Assets），
+    // 接口还没回来或失败时退回本地持仓估算（holdAll 现价相乘）。
+    const wMine = ledgerWealth && ledgerWealth.mine ? ledgerWealth.mine : null;
+    const mvHold = holdAll.reduce((s, x) => s + num(x.UserAmount) * num(x.Current), 0);
+    const mv = wMine ? num(wMine.Stocks) : mvHold;
+    const totalAsset = wMine ? num(wMine.Assets) : (mv > 0 ? (st.cc || 0) + mv : 0);
     const cc = st.cc || (snaps.length ? snaps[snaps.length - 1].cc : 0);
     const win = logWindow;
     const span = win
@@ -8976,17 +9072,28 @@
       h(
         'div',
         { class: 'tgtk-assettop' },
-        h('div', { class: 'tgtk-assetcell' }, h('i', null, '账户余额'), h('b', null, cc > 0 ? '₵' + fmtCc(cc) : '—')),
-        h('div', { class: 'tgtk-assetcell' }, h('i', null, '持仓市值'), h('b', null, mv > 0 ? '₵' + fmtCc(mv) : '—')),
+        h('div', { class: 'tgtk-assetcell', title: wMine ? ('可用余额 ₵' + fmtCc(wMine.Balance) + ' · 冻结资金 ₵' + fmtCc(wMine.Frozen)) : null },
+          h('i', null, '账户余额'),
+          h('b', null, wMine ? '₵' + fmtCc(wMine.Balance) : (cc > 0 ? '₵' + fmtCc(cc) : '—'))),
+        h('div', { class: 'tgtk-assetcell', title: wMine ? ('股票持仓（站点「我的资产」快照' + (ledgerWealth.updated ? '，更新于 ' + ledgerWealth.updated : '') + '）') : null },
+          h('i', null, '持仓市值'),
+          h('b', null, mv > 0 ? '₵' + fmtCc(mv) : '—')),
         h(
           'div',
-          { class: 'tgtk-assetcell' },
+          { class: 'tgtk-assetcell', title: wMine ? ('总资产 = 可用余额 + 冻结资金 + 股票持仓 + 圣殿资产\n冻结资金 ₵' + fmtCc(wMine.Frozen) + ' · 圣殿资产 ₵' + fmtCc(wMine.Temples)) : null },
           h('i', null, '合计'),
-          h('b', null, mv > 0 ? '₵' + fmtCc(cc + mv) : '—')
+          h('b', null, totalAsset > 0 ? '₵' + fmtCc(totalAsset) : '—')
         )
       )
     );
     els.assetBox.appendChild(sparkline(pts, diff >= 0 ? 'var(--tg-up)' : 'var(--tg-down)'));
+    // 站点「我的资产」快照还没拿到 / 过期了：顺手拉一次，回来且数据有变化再重绘本卡
+    if (!ledgerWealthBusy && (!ledgerWealth || !ledgerWealth.mine || Date.now() - ledgerWealth.at >= LEDGER_WEALTH_TTL)) {
+      const beforeW = ledgerWealth;
+      loadLedgerWealth(false).then((r) => {
+        if (r && r.mine && r !== beforeW && els && S.tab === 'log') renderLedger();
+      });
+    }
     if (pts.length >= 2) {
       els.assetBox.appendChild(
         h(
@@ -11451,6 +11558,9 @@
       }
       if (S.tab === 'ico' && !icoLoaded) loadIco();
       if (S.tab === 'trade' && !tradeRows.length && !tradeBusy) loadTrades();
+      // 账本页同样：第一次进去自动读一次（先用持久存档秒出，再补头部新日志）
+      if (S.tab === 'log' && !logAll.length && !busy) scanLogs();
+      if (S.tab === 'log') { try { loadLedgerWealth(false); } catch (e) {} }
     };
     const syncSource = () => {
       hideCharaSuggest();
@@ -13794,7 +13904,10 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       }
     });
   }
+  /* ---- 角色页内嵌的「圣殿尺寸」开关（工具箱「增强」页已删） ---- */
   let gxSizeEl = null;
+  const gxSizeInst = () => { try { return String(HOST_TOKEN || ''); } catch (e) { return ''; } };
+
   function gxSizeControl() {
     if (gxSizeEl) return gxSizeEl;
     const sel = h(
@@ -13814,59 +13927,175 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       S.gxTempleSize = sel.value;
       persist();
       try {
+        gxTempleSize(gxBox());
+      } catch (e) {}
+      try {
         gxTempleSizeFast(false);
       } catch (e) {}
     });
+    // 标题行 / 表头常挂 jQuery 点击委托，别让点下拉顺带触发它们
     ['click', 'mousedown', 'mouseup'].forEach((ev) =>
       sel.addEventListener(ev, (e) => e.stopPropagation())
     );
     gxSizeEl = sel;
     return sel;
   }
+
+  /** 同一文档里若有多份开关（同源 iframe + 顶层各跑一份脚本），只留实例号最小的一份，
+   *  避免并排出现两个「小 / 中 / 大」。大小比较是确定的：两份脚本算出的赢家一致，不会来回抢。 */
+  function gxSizeDedupe(doc) {
+    try {
+      const all = Array.from(doc.querySelectorAll('.tgtk-gxsize-inline'));
+      if (all.length <= 1) return;
+      let win = null;
+      all.forEach((x) => {
+        const ins = String(x.getAttribute('data-tgtk-inst') || '');
+        if (!ins) { try { x.remove(); } catch (e) {} return; }
+        if (!win || ins < win.ins) win = { ins, el: x };
+      });
+      if (!win) return;
+      all.forEach((x) => {
+        if (x === win.el || !x.isConnected) return;
+        try { x.remove(); } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
   function gxPlaceSize(parent, before, mode) {
     const sel = gxSizeControl();
+    try { sel.setAttribute('data-tgtk-inst', gxSizeInst()); } catch (e) {}
     if (sel.getAttribute('data-tgtk-mode') !== mode) {
-      sel.classList.remove('tgtk-gxsize-new');
+      sel.classList.remove('tgtk-gxsize-new', 'tgtk-gxsize-old');
       sel.classList.add('tgtk-gxsize-' + mode);
       sel.setAttribute('data-tgtk-mode', mode);
     }
+    // 多实例竞争：同文档里已有别的实例挂的开关 → 实例号小的胜出，输家把自己的摘掉、不再插
+    try {
+      const doc = parent.ownerDocument || parent;
+      const others = Array.from(doc.querySelectorAll('.tgtk-gxsize-inline')).filter((x) => x !== sel);
+      if (others.length) {
+        const myInst = gxSizeInst();
+        let winner = null;
+        for (const x of others) {
+          const ins = String(x.getAttribute('data-tgtk-inst') || '');
+          if (!ins) { try { x.remove(); } catch (e) {} continue; }
+          if (!winner || ins < winner.ins) winner = { ins, el: x };
+        }
+        if (winner && winner.ins < myInst) {
+          if (sel.parentElement) { try { sel.remove(); } catch (e) {} }
+          return;
+        }
+        others.forEach((x) => { if (x.isConnected) { try { x.remove(); } catch (e) {} } });
+      }
+    } catch (e) {}
+    // 同一父节点就别反复搬动，否则用户展开下拉时会被移走
     if (sel.isConnected && sel.parentElement === parent) return;
     try {
       parent.insertBefore(sel, before || null);
     } catch (e) {}
   }
+
+  /** 在表头里找「筛选」控件：直接子元素优先；包在更深一层就找文案是「筛选」的节点再往上爬一层 */
+  function gxNewFilterIn(header) {
+    let best = null;
+    try {
+      for (const el of Array.from(header.children || [])) {
+        if (el.classList && el.classList.contains('tgtk-gxsize-inline')) continue;
+        const t = String(el.textContent || '').replace(/\s+/g, '');
+        // 整行都装在唯一 wrapper 里时文字会很长（含 固定资产），别把整行当成筛选框
+        if (el.tagName === 'SELECT' && t.length <= 60) { best = el; break; }
+        if (t.length <= 30 && /筛选|隐藏重复|显示重复/.test(t)) { best = el; break; }
+      }
+    } catch (e) {}
+    if (best) return best;
+    try {
+      for (const el of Array.from(header.querySelectorAll('button,select,label,span,div,summary'))) {
+        if (el.closest && el.closest('.tgtk-gxsize-inline')) continue;
+        const t = String(el.textContent || '').replace(/\s+/g, '').replace(/[∨⌄▾▼▽]/g, '');
+        if (!t || t.length > 12) continue;
+        if (t !== '筛选' && t !== '隐藏重复' && t !== '显示重复' && el.tagName !== 'SELECT') continue;
+        let top = el;
+        while (top.parentElement && top.parentElement !== header) top = top.parentElement;
+        if (top.parentElement === header) { best = top; break; }
+        best = el;
+        break;
+      }
+    } catch (e) {}
+    return best;
+  }
+
+  /** 新版角色页 / 角色浮窗里「固定资产 N … 筛选」那一行：先按已知 id，找不到再按文案认 */
+  function gxNewSizeRow(doc) {
+    let header = null;
+    try {
+      header = doc.getElementById('tg-trade-box-temple-header') ||
+        doc.querySelector('[id^="tg-trade-box-temple"][id*="header" i]');
+    } catch (e) {}
+    if (header && header.isConnected) {
+      const filter = gxNewFilterIn(header);
+      if (filter) return { parent: header, before: filter };
+    }
+    // 表头 id 变了 / 浮窗里换了容器：在 tg-* 区域里找文案是「筛选」的控件，插到它左边
+    try {
+      const cands = doc.querySelectorAll('[id^="tg-trade-box-temple"] button,[id^="tg-trade-box-temple"] select,[id^="tg-"] button,[id^="tg-"] select');
+      for (const el of Array.from(cands)) {
+        // 我们自己的面板 / 收藏夹浮层 / 搜索联想里的控件别当成「筛选」（收藏夹的选收藏夹下拉曾被误认）
+        if (el.closest && el.closest('#tgtk-bidpanel,#tgtk-panel,#tgtk-fab,#tgtk-aufavpop,#tgtk-aucsug,[id^="tgtk-"],.tgtk-bidpanel,.tgtk-aufavpop,.tgtk-aucsug,.tgtk-sug,.tgtk-favpop,.tgtk-gxsize-inline')) continue;
+        const t = String(el.textContent || '').replace(/\s+/g, '');
+        if (el.tagName === 'SELECT') {
+          if (t.length > 60) continue;
+          // 只认圣殿表头 / 筛选那一行附近的下拉
+          let p = el, ok = false;
+          for (let k = 0; k < 4 && p; k++, p = p.parentElement) {
+            const pt = String(p.textContent || '');
+            if (pt.length > 260) break;
+            if (/固定资产|隐藏重复|显示重复/.test(pt) || (p.id && /^tg-trade-box-temple/.test(p.id))) { ok = true; break; }
+          }
+          if (!ok) continue;
+        } else if (!/^(筛选|隐藏重复|显示重复)$/.test(t)) continue;
+        return { parent: el.parentElement, before: el };
+      }
+    } catch (e) {}
+    if (header && header.isConnected) return { parent: header, before: null };
+    return null;
+  }
+
   let gxSizeAt = 0;
   const gxSizeMiss = new WeakMap(); // doc → 这之前别再全量扫
-  function gxMountSize(force) {
+  function gxMountSize(force, newOnly) {
     const __now = Date.now();
-    if (!force && __now - gxSizeAt < 500) return;
+    if (!force && __now - gxSizeAt < 150) return;
     gxSizeAt = __now;
     let placed = false;
     for (const d of allDocs()) {
-      if (!force && (gxSizeMiss.get(d) || 0) > __now) continue;
+      let hasNewAnchor = false;
       try {
-        let header = d.getElementById && d.getElementById('tg-trade-box-temple-header');
-        if (!header) header = d.querySelector && d.querySelector('[id^="tg-trade-box-temple"][id*="header" i]');
-        if (header && header.isConnected) {
-          let filter = null;
-          for (const el of Array.from(header.children)) {
-            if (el.id === 'tgtk-gxsize-inline') continue;
-            const t = String(el.textContent || '').replace(/\s+/g, '');
-            if (/筛选|隐藏重复|显示重复/.test(t) || el.tagName === 'SELECT') {
-              filter = el;
-              break;
-            }
-          }
-          gxPlaceSize(header, filter, 'new');
-          placed = true;
-          break;
+        hasNewAnchor = !!(d.getElementById('tg-trade-box-temple-header') ||
+          d.querySelector('[id^="tg-trade-box-temple"], [id^="tg-"]'));
+      } catch (e) {}
+      // 表头/浮窗一出现就立刻绕过冷缓存重试（原来页面上还没有角色弹窗时先记了 miss，
+      // 弹窗打开后要等 miss 过期才显示，所以「经常不显示或要等很久」）
+      if (!force && !hasNewAnchor && (gxSizeMiss.get(d) || 0) > __now) continue;
+      let doneNew = false;
+      try {
+        const row = gxNewSizeRow(d);
+        if (row && row.parent) {
+          gxPlaceSize(row.parent, row.before, 'new');
+          doneNew = true;
         }
       } catch (e) {}
-      if (placed) break;
-      gxSizeMiss.set(d, __now + 30000); // 本页没有可挂的地方，30 秒内别再翻
+      if (doneNew) {
+        placed = true;
+        gxSizeMiss.delete(d);
+        gxSizeDedupe(d);
+        break;
+      }
+      gxSizeMiss.set(d, __now + 5000); // 本页没有可挂的地方，5 秒内别再翻
     }
+    // 不在角色页就把下拉摘下来，别留在别的页面上
     if (!placed && gxSizeEl && gxSizeEl.parentElement) gxSizeEl.remove();
   }
+
   let gxNewHeadCache = { at: 0, doc: null, box: null, cid: '' };
   function gxNewClimb(from) {
     let up = from;
@@ -14488,6 +14717,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     gxReapplyAt = __now;
     if (__rapid) {
       gxReapplyBusy = true;
+      try { gxMountSize(false, true); } catch (e) {} // 快速路径也补新版尺寸开关（只查表头，很便宜）
       try { gxTempleSizeFast(!templeDirty); } catch (e) {}
       gxReapplyBusy = false;
       return;
@@ -17906,18 +18136,49 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     } catch (e) {}
   }
   function pinRewriteValue(value, info, ordered) {
-    if (!info || !value || !Array.isArray(value.Items) || !ordered || !ordered.length) return false;
+    if (!info || !value || !Array.isArray(value.Items)) return false;
     const size = Math.max(1, info.size || value.Items.length || 24);
     const start = (Math.max(1, info.page) - 1) * size;
-    let pageItems = ordered.slice(start, start + size);
-    /* 全量队列（含落盘缓存）里的塔对象可能已经是几分钟前的：刚改过塔图，里面的 Cover 还是旧图。
-       拿它当这一页的数据，个人圣殿卡就显示旧图（角色详情页走的是另一个接口，是新图）。
-       顺序照置顶队列，但同一角色的对象优先用本次响应里的新数据；只有跨页挪进来的才用缓存对象。 */
+    /* 本次响应里的新对象（Cover / 固资 / 名字可能刚变）与原全量队列合并：
+       · 已在队列里的角色：用响应里的新对象覆盖（修「换塔图后个人圣殿卡仍是旧图」）
+       · 队列里没有的角色：刚献祭建成的新塔（或缓存是旧快照漏掉的）→ 先并入队列最前，
+         并且这一页**不按旧队列改写**，原样交给站点渲染（新塔立刻显示），后台强制重拉队列
+         （旧逻辑按旧 ordered 切片，会把新塔直接切掉 → 个人圣殿页一直看不到它）。 */
     const fresh = Object.create(null);
     for (let i = 0; i < value.Items.length; i++) {
       const it = value.Items[i];
       if (it && it.CharacterId != null) fresh[String(it.CharacterId)] = it;
     }
+    const cached = pinAll && Array.isArray(pinAll.items) ? pinAll.items : null;
+    if (cached && cached.length) {
+      const idx = Object.create(null);
+      for (let i = 0; i < cached.length; i++) {
+        const it = cached[i];
+        if (it && it.CharacterId != null) idx[String(it.CharacterId)] = i;
+      }
+      const extras = [];
+      let touched = false;
+      for (const cid in fresh) {
+        const it = fresh[cid];
+        if (idx[cid] !== undefined) {
+          if (cached[idx[cid]] !== it) { cached[idx[cid]] = it; touched = true; }
+        } else {
+          extras.push(it);
+        }
+      }
+      if (extras.length) {
+        pinAll.items = extras.concat(cached);
+        pinAll.at = Date.now();
+        try { pinAllPersist(); } catch (e) {}
+        try { pinAllLoad(true); } catch (e) {}
+        return false; // 本页按站点原响应显示，不拿缺塔的旧队列切片覆盖
+      }
+      if (touched) ordered = pinOrdered(cached);
+    }
+    if (!ordered || !ordered.length) return false;
+    let pageItems = ordered.slice(start, start + size);
+    /* 顺序照置顶队列，但同一角色的对象优先用本次响应里的新数据；只有跨页挪进来的才用缓存对象
+       （缓存对象已在上面被新响应刷新过，兜底更稳）。 */
     pageItems = pageItems.map((x) => {
       if (!x || x.CharacterId == null) return x;
       return fresh[String(x.CharacterId)] || x;
@@ -17941,6 +18202,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     value.TotalPages = Math.max(1, Math.ceil(ordered.length / size));
     return true;
   }
+
   function pinRewriteObj(obj, url) {
     try {
       const info = pinParseUrl(url);
@@ -20965,6 +21227,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         safeTick(pinInstallAll);
         safeTick(pinDecorTick);
         safeTick(pinRefreshSnaps);
+        safeTick(tgaTick);
         gxTopWeek().catch(() => {});
       } catch (e) {}
     };
@@ -22217,6 +22480,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
           cached: logCache ? logCache.items.length : 0,
           coveredFrom: logCache ? logCache.coveredFrom : 0,
           truncated: logCache ? !!logCache.truncated : false,
+          full: logCache ? !!logCache.full : false,
           pages: logCache ? logCache.pages : 0,
         }),
         logSetRange: (from, to, days) => {
@@ -22224,7 +22488,11 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
           if (from !== undefined) S.logFrom = from;
           if (to !== undefined) S.logTo = to;
         },
-        logClearCache: () => { logCache = null; logAll = []; },
+        logClearCache: () => {
+          logCache = null;
+          logAll = [];
+          try { tlogArchiveDel(String(((typeof selfKeyCache !== 'undefined' && selfKeyCache) || guessedUsername() || '')).toLowerCase()); } catch (e) {}
+        },
         logStatus: () => (els ? els.logStat.textContent : ''),
         magicRun: runMagic,
         magicSetTimes: (mode, n) => {
@@ -22258,14 +22526,4199 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       document.body.appendChild(box);
     } catch (_) {}
   }
-  /* ==== 首页个人功能面板（与独立组件「小圣杯首页助手 v1.0.1」同一实现；油猴版单文件内置） ==== */
+  /* ============================== 原生「资产记录」增强：我的买单 / 我的卖单 ============================== */
+  const TGA_PAGE_SIZE = 50;
+  const TGA_LEVEL_COLOR = { 1: '#45d216', 2: '#70bbff', 3: '#ffdc51', 4: '#FF9800', 5: '#d965ff', 6: '#ff5555', 7: '#e9ea54', 8: '#4293e4', 9: '#ffb851' };
+  /** 本页脚本实例唯一 ID：同源 iframe + 顶层可能各跑一份脚本，共用同一个 dialog DOM，
+   *  用宿主元素上的 data-tga-owner 认领，只让一个实例建面板，避免出现两套面板/工具栏。 */
+  const TGA_INST = 'tga-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const TGA_SIDES = {
+    bid: {
+      key: 'bid', label: '买单', tabMatch: /我的买单|^买单$/, nativeTab: 'tg-my-bids-tab',
+      list: 'chara/bids/0/', detailKey: 'bids', cancel: 'chara/bid/cancel/',
+      empty: '暂无买单', noneToCancel: '没有可撤的买单。',
+    },
+    ask: {
+      key: 'ask', label: '卖单', tabMatch: /我的卖单|^卖单$/, nativeTab: 'tg-my-asks-tab',
+      list: 'chara/asks/0/', detailKey: 'asks', cancel: 'chara/ask/cancel/',
+      empty: '暂无卖单', noneToCancel: '没有可撤的卖单。',
+    },
+    auction: {
+      key: 'auction', label: '拍卖', tabMatch: /我的拍卖|^拍卖$/, nativeTab: 'tg-my-auctions-tab',
+      list: 'chara/user/auction/', detailKey: '', cancel: 'chara/auction/cancel/',
+      empty: '暂无竞拍', noneToCancel: '没有可取消的竞拍。',
+    },
+    log: {
+      key: 'log', label: '资金日志', tabMatch: /资金日志/, nativeTab: 'tg-balance-log-tab',
+      list: '', detailKey: '', cancel: '',
+      empty: '暂无资金日志', noneToCancel: '',
+    },
+  };
+  const TGA_CSS = `
+#tgtk-bidpanel{display:flex;flex-direction:column;gap:0;width:100%;box-sizing:border-box;padding:8px 6px 12px;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1f2130;font-size:13px;line-height:1.4;text-align:left;background:var(--tga-bg,#fff);--tga-accent:#D9558F;--tga-accent-soft:rgba(217,85,143,.10);--tga-accent-line:rgba(217,85,143,.26);--tga-ink:#191b26}
+#tgtk-bidpanel[data-side="ask"]{--tga-accent:#2F8FD8;--tga-accent-soft:rgba(47,143,216,.10);--tga-accent-line:rgba(47,143,216,.26)}
+#tgtk-bidpanel[data-side="log"]{--tga-accent:#3C7A5A;--tga-accent-soft:rgba(60,122,90,.10);--tga-accent-line:rgba(60,122,90,.26)}
+#tgtk-bidpanel *{box-sizing:border-box}
+#tg-my-bids-tab[data-tgtk-hide="1"],#tg-my-asks-tab[data-tgtk-hide="1"]{display:none!important}
+#tg-user-assets-log[data-tgtk-orders="1"] #tg-tabs-content{display:none!important}
+#tg-tabs[data-tgtk-orders="1"]>#tg-tabs-content{display:none!important}
+#tg-user-assets-log[data-tgtk-orders="1"] > div:not(#tgtk-bidpanel){display:contents}
+#tg-user-assets-log[data-tgtk-orders="1"] #tg-tabs{display:contents}
+#tgtk-bidbar{position:sticky;top:var(--tga-top,0px);z-index:4;background:var(--tga-bg,#fff);display:flex;flex-direction:column;gap:6px;padding:2px 2px 8px;border-bottom:1px solid rgba(17,24,39,.07)}
+#tgtk-bidpanel .tgtk-bidbar-r1{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#tgtk-bidpanel .tgtk-bidbar-r2{display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:rgba(168,72,122,.06)}
+#tgtk-bidpanel.tgtk-batch .tgtk-bidbar-r2{display:flex}
+#tgtk-bidpanel.tgtk-batch #tgtk-bidbatchbtn{display:none!important}
+#tgtk-bidpanel .tgtk-bidsearch{flex:1 1 140px;min-width:120px;height:28px;padding:0 9px;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#1f2130;font-family:inherit;font-size:12px;line-height:1;outline:none}
+#tgtk-bidpanel .tgtk-bidsearch:focus{border-color:rgba(168,72,122,.55);box-shadow:0 0 0 2px rgba(168,72,122,.10)}
+#tgtk-bidpanel .tgtk-bidcount{font-size:11px;color:#8a8fa3;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidsp{flex:1 1 0;min-width:0}
+#tgtk-bidpanel .tgtk-bidsortwrap{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#6b7085;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidsort{height:28px;padding:0 4px 0 6px;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#1f2130;font-family:inherit;font-size:12px;line-height:1;outline:none;cursor:pointer}
+#tgtk-bidpanel .tgtk-bidbtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;min-height:0;padding:0 9px;margin:0;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#3c4058;font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;box-shadow:none;text-shadow:none;transition:background .12s,border-color .12s,color .12s}
+#tgtk-bidpanel .tgtk-bidbtn:hover:not(:disabled){background:#f6f4fa;border-color:rgba(108,97,175,.28)}
+#tgtk-bidpanel .tgtk-bidbtn:disabled{opacity:.5;cursor:default}
+#tgtk-bidpanel .tgtk-bidbtn.tpri{border-color:rgba(168,72,122,.30);background:rgba(168,72,122,.08);color:#A8487A}
+#tgtk-bidpanel .tgtk-bidbtn.tpri:hover:not(:disabled){background:rgba(168,72,122,.14);border-color:rgba(168,72,122,.45)}
+#tgtk-bidpanel .tgtk-bidbtn.tdanger{border-color:rgba(196,56,66,.36);background:#c43842;color:#fff}
+#tgtk-bidpanel .tgtk-bidbtn.tdanger:hover:not(:disabled){background:#a92c35;border-color:#a92c35}
+#tgtk-bidpanel .tgtk-bidbtn.tarm{border-color:#c43842;background:#fff0f1;color:#c43842}
+#tgtk-bidpanel .tgtk-bidbtn.ton{border-color:var(--tga-accent-line);background:var(--tga-accent-soft);color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-bidbtn.ton:hover:not(:disabled){background:var(--tga-accent-soft);border-color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-biddir{width:28px;padding:0;font-size:13px}
+#tgtk-bidpanel .tgtk-bidseg{display:inline-flex;align-items:center;gap:0;padding:2px;border-radius:8px;background:rgba(17,24,39,.06)}
+#tgtk-bidpanel .tgtk-bidseg button{height:24px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#6b7085;font-family:inherit;font-size:11px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidseg button.on{background:#fff;color:#A8487A;box-shadow:0 1px 2px rgba(17,24,39,.10)}
+#tgtk-bidpanel .tgtk-bidtip{font-size:11px;color:#6b7085;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidselinfo{font-size:11px;color:#A8487A;font-weight:600;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidnote{display:none;margin:0 2px;padding:5px 8px;border-radius:7px;background:#eef4fb;color:#2f5f8f;font-size:11.5px;line-height:1.5;word-break:break-word}
+#tgtk-bidpanel .tgtk-bidnote.show{display:block}
+#tgtk-bidpanel .tgtk-bidnote.err{background:#fdeeee;color:#b33b42}
+#tgtk-bidpanel .tgtk-bidsum{display:none;margin:0 2px;padding:6px 9px;border-radius:8px;background:rgba(17,24,39,.035);border:1px solid rgba(17,24,39,.06);font-size:11.5px;line-height:1.45;color:#3c4058;word-break:break-word}
+#tgtk-bidpanel .tgtk-bidsum.show{display:block}
+#tgtk-bidpanel .tgtk-bidsum b{font-weight:700;color:var(--tga-accent);font-variant-numeric:tabular-nums}
+#tgtk-bidpanel .tgtk-bidsum.err{background:#fdeeee;color:#b33b42}
+#tgtk-bidpanel .tgtk-bidlist{list-style:none!important;margin:0!important;padding:0!important}
+#tgtk-bidpanel .tgtk-bidrow{display:flex!important;align-items:center;gap:9px;margin:0!important;padding:8px 6px 8px 2px!important;border-bottom:1px solid rgba(17,24,39,.06);list-style:none!important;background:transparent;transition:background .1s}
+#tgtk-bidpanel .tgtk-bidrow:last-child{border-bottom:0}
+#tgtk-bidpanel .tgtk-bidrow:hover{background:rgba(17,24,39,.03)}
+#tgtk-bidpanel .tgtk-bidrow.gstart{border-top:1px solid rgba(108,97,175,.14)}
+#tgtk-bidpanel .tgtk-bidrow.sel{background:rgba(168,72,122,.07)}
+#tgtk-bidpanel .tgtk-bidrow.sel:hover{background:rgba(168,72,122,.10)}
+#tgtk-bidpanel.tgtk-batch .tgtk-bidrow{cursor:pointer}
+#tgtk-bidpanel .tgtk-bidck{width:16px;height:16px;flex:none;margin:0 2px 0 4px;accent-color:#A8487A;cursor:pointer}
+#tgtk-bidpanel .tgtk-bidav{width:40px;height:40px;border-radius:50%;flex:none;border:2px solid #e2e4ee;background:#f1f0f7;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#7b748f}
+#tgtk-bidpanel .tgtk-bidav img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-bidmain{flex:1 1 auto;min-width:0}
+#tgtk-bidpanel .tgtk-bidline1{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidlv{display:inline-flex;align-items:center;justify-content:center;height:16px;padding:0 5px;border-radius:4px;color:#fff;font-size:10px;font-weight:600;line-height:16px;flex:none}
+#tgtk-bidpanel .tgtk-bidname{font-size:14px;font-weight:700;color:#191b26;overflow:hidden;text-overflow:ellipsis;min-width:0;text-decoration:none!important}
+#tgtk-bidpanel .tgtk-bidav.link,#tgtk-bidpanel .tgtk-bidname.link{cursor:pointer;text-decoration:none!important}
+#tgtk-bidpanel .tgtk-bidav.link:hover{border-color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-bidname.link:hover{color:var(--tga-accent);text-decoration:none!important}
+#tgtk-bidpanel .tgtk-bidice{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:4px;background:var(--tga-accent-soft);color:var(--tga-accent);font-size:9.5px;font-weight:700;line-height:16px;border:1px solid var(--tga-accent-line)}
+#tgtk-bidpanel .tgtk-bidline2{display:flex;align-items:baseline;gap:12px;margin-top:3px;font-size:11.5px;line-height:1.35;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+#tgtk-bidpanel .tgtk-bidf{display:inline-flex;align-items:baseline;gap:4px;flex:none}
+#tgtk-bidpanel .tgtk-bidflabel{flex:none;width:26px;font-size:11.5px;font-weight:700;letter-spacing:.005em;color:var(--tga-ink);text-decoration:none!important}
+#tgtk-bidpanel .tgtk-bidflabel.price{color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-bidfval{display:inline-block;flex:none;text-align:left;font-weight:700;color:var(--tga-ink);letter-spacing:.005em}
+#tgtk-bidpanel .tgtk-bidfval.price{width:64px;color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-bidfval.qty{width:52px;color:var(--tga-ink)}
+#tgtk-bidpanel .tgtk-bidfval.subw{width:64px;color:#4a4e63;font-weight:600}
+#tgtk-bidpanel .tgtk-bidflabel.w3{width:36px}
+#tgtk-bidpanel .tgtk-bidline3{display:flex;align-items:baseline;gap:12px;margin-top:2px;font-size:11.5px;line-height:1.35;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;color:#6b7085}
+#tgtk-bidpanel .tgtk-bidline3 .tgtk-bidflabel{color:#7d8197}
+#tgtk-bidpanel .tgtk-bidline3 .tgtk-bidfval{color:#4a4e63;font-weight:600}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidline3 .tgtk-bidflabel{color:#9aa0b5}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidline3 .tgtk-bidfval{color:#c3c8d8}
+#tgtk-bidpanel .tgtk-bidpill{flex:none;display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:4px;color:#fff;font-size:11.5px;font-weight:700;line-height:1.45;white-space:nowrap}
+#tgtk-bidpanel .tgtk-bidempty{padding:34px 10px;text-align:center;color:#8a8fa3;font-size:12px}
+#tgtk-bidpanel .tgtk-bidempty.err{color:#b33b42}
+#tgtk-bidpanel .tgtk-bidretry{margin-left:6px;height:24px;padding:0 8px;border-radius:7px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#3c4058;font-family:inherit;font-size:11px;cursor:pointer}
+#tgtk-bidpanel .tgtk-bidpager{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 0 2px}
+#tgtk-bidpanel .tgtk-bidpg{height:26px;min-width:26px;padding:0 8px;border-radius:7px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#3c4058;font-family:inherit;font-size:12px;line-height:1;cursor:pointer}
+#tgtk-bidpanel .tgtk-bidpg:disabled{opacity:.4;cursor:default}
+#tgtk-bidpanel .tgtk-bidpginfo{font-size:12px;color:#7d8197}
+html[data-theme="dark"] #tgtk-bidpanel{color:#e6e8f0;--tga-accent:#F08BB5;--tga-accent-soft:rgba(240,139,181,.14);--tga-accent-line:rgba(240,139,181,.30);--tga-ink:#f1f2f8}
+html[data-theme="dark"] #tgtk-bidpanel[data-side="ask"]{--tga-accent:#7CB9EE;--tga-accent-soft:rgba(124,185,238,.14);--tga-accent-line:rgba(124,185,238,.30)}
+html[data-theme="dark"] #tgtk-bidpanel[data-side="log"]{--tga-accent:#7BD3A6;--tga-accent-soft:rgba(123,211,166,.14);--tga-accent-line:rgba(123,211,166,.30)}
+html[data-theme="dark"] #tgtk-bidbar{border-bottom-color:rgba(255,255,255,.10)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsearch,
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsort,
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidbtn,
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidpg,
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidretry{background:#2a2f3b;border-color:rgba(255,255,255,.14);color:#e6e8f0}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidbtn:hover:not(:disabled){background:#333949}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidbtn.ton{background:var(--tga-accent-soft);border-color:var(--tga-accent-line);color:var(--tga-accent)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidname{color:#f1f2f8}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidrow:hover{background:rgba(255,255,255,.04)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidrow.sel{background:rgba(214,120,164,.12)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidav{border-color:#4a4f60;background:#2a2f3b}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidbar-r2{background:rgba(214,120,164,.12)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidseg{background:rgba(255,255,255,.08)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidseg button{color:#b4b9cc}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidseg button.on{background:#3a3f50;color:#f0b7cc}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidnote{background:#20303f;color:#9fc6ea}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidnote.err{background:#3a2222;color:#f0a3a3}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsum{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.10);color:#d5d9e6}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsum.err{background:#3a2222;color:#f0a3a3}
+#tgtk-bidpanel[data-side="auction"]{--tga-accent:#7C5CE0;--tga-accent-soft:rgba(124,92,224,.10);--tga-accent-line:rgba(124,92,224,.26)}
+#tgtk-bidpanel .tgtk-aucbar{display:flex;flex-direction:column;gap:6px}
+#tgtk-bidpanel .tgtk-aucbar .tgtk-bidsearch{flex:0 1 200px;width:200px;min-width:120px}
+#tgtk-bidpanel .tgtk-aucbar .tgtk-bidseg{flex:none}
+#tgtk-bidpanel .tgtk-aucviews{align-self:flex-start}
+#tgtk-bidpanel.tgtk-batch #tgtk-aucbatchbtn{display:none!important}
+#tgtk-bidpanel .tgtk-aucmeta{display:flex;align-items:center;flex-wrap:wrap;gap:1px 4px;margin-top:2px;font-size:11px;line-height:1.4;color:#8a8fa3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tgtk-bidpanel .tgtk-aucsep{color:#c0c3d1}
+#tgtk-bidpanel .tgtk-aucsumrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#tgtk-bidpanel .tgtk-aucsumrow .tgtk-bidsum{flex:1 1 200px;margin:0}
+#tgtk-bidpanel .tgtk-aucsumsel{flex:none;height:26px}
+#tgtk-bidpanel .tgtk-aucweek{width:136px;min-width:0;max-width:136px;height:26px;padding-right:0}
+#tgtk-bidpanel .tgtk-aucvrow{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-height:28px}
+#tgtk-bidpanel .tgtk-aucvrow .tgtk-aucviews{align-self:center}
+#tgtk-bidpanel .tgtk-auchistctrl{display:flex;align-items:center;gap:4px;flex:none}
+#tgtk-bidpanel .tgtk-auchistctrl .tgtk-bidseg button{padding:0 7px}
+#tgtk-bidpanel .tgtk-aucstar{width:28px;padding:0;font-size:13px;line-height:1}
+#tgtk-bidpanel .tgtk-aucstar.on{border-color:var(--tga-accent-line);background:var(--tga-accent-soft);color:var(--tga-accent)}
+#tgtk-bidpanel.tgtk-wbatch #tgtk-aucwatch-batchbtn{display:none!important}
+#tgtk-bidpanel.tgtk-wbatch #tgtk-aucwatch-add,#tgtk-bidpanel.tgtk-wbatch #tgtk-aucwatch-fav{display:none!important}
+#tgtk-bidpanel .tgtk-aucwbar-r2{display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:rgba(124,92,224,.07)}
+#tgtk-bidpanel.tgtk-wbatch .tgtk-aucwbar-r2{display:flex}
+.tgtk-aufavpop{box-sizing:border-box;position:fixed;z-index:80;display:flex;flex-direction:column;gap:6px;margin:0;padding:8px;border:1px solid rgba(17,24,39,.12);border-radius:10px;background:#fff;box-shadow:0 10px 28px rgba(17,24,39,.16);max-height:460px;overflow:hidden;--tga-accent:#7C5CE0;--tga-accent-soft:rgba(124,92,224,.10);--tga-accent-line:rgba(124,92,224,.26);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1f2130;font-size:13px;line-height:1.4;text-align:left}
+.tgtk-aufavpop *{box-sizing:border-box}
+#tgtk-aufavpop .tgtk-bidbtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;min-height:0;padding:0 9px;margin:0;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#3c4058;font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;box-shadow:none;text-shadow:none}
+#tgtk-aufavpop .tgtk-bidbtn:hover:not(:disabled){background:#f6f4fa;border-color:rgba(108,97,175,.28)}
+#tgtk-aufavpop .tgtk-bidbtn:disabled{opacity:.5;cursor:default}
+#tgtk-aufavpop .tgtk-bidbtn.tpri{border-color:rgba(124,92,224,.30);background:rgba(124,92,224,.08);color:#6C50D8}
+#tgtk-aufavpop .tgtk-bidbtn.tpri:hover:not(:disabled){background:rgba(124,92,224,.14);border-color:rgba(124,92,224,.45)}
+.tgtk-aufavhead{display:flex;align-items:center;gap:6px;padding:0 2px;font-size:12.5px;font-weight:700;color:var(--tga-accent);line-height:1.4}
+.tgtk-aufavhead .tgtk-aufttl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tgtk-aufavpop .tgtk-aufavx{flex:none;width:24px;height:24px;min-height:0;padding:0;font-size:14px;line-height:1;border-radius:7px}
+.tgtk-aufavfolder{box-sizing:border-box;width:100%;height:32px;margin:0;padding:0 8px;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#1f2130;font-family:inherit;font-size:12.5px;line-height:1;outline:none;cursor:pointer}
+.tgtk-aufavfolder:focus{border-color:var(--tga-accent);box-shadow:0 0 0 2px var(--tga-accent-soft)}
+.tgtk-aufavsearch{box-sizing:border-box;width:100%;height:32px;margin:2px 0 0;padding:0 9px;border-radius:8px;border:1px solid rgba(17,24,39,.14);background:#fff;color:#1f2130;font-family:inherit;font-size:12.5px;line-height:1;outline:none}
+.tgtk-aufavsearch::placeholder{color:#9aa0b5}
+.tgtk-aufavsearch:focus{border-color:rgba(124,92,224,.55);box-shadow:0 0 0 2px var(--tga-accent-soft)}
+.tgtk-aufavlist{display:flex;flex-direction:column;gap:5px;max-height:280px;overflow-y:auto;padding:1px 2px}
+.tgtk-aufavrow{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 8px;margin:0;border:1px solid transparent;border-radius:7px;background:rgba(17,24,39,.028);font-family:inherit;font-size:13px;line-height:1.35;color:#1f2130;text-align:left;cursor:pointer}
+.tgtk-aufavrow:hover:not(:disabled){background:var(--tga-accent-soft);border-color:var(--tga-accent-line)}
+.tgtk-aufavrow.on{background:var(--tga-accent-soft);border-color:var(--tga-accent-line)}
+.tgtk-aufavrow:disabled{opacity:.62;cursor:default}
+.tgtk-aufavck{flex:none;width:15px;height:15px;border-radius:4px;border:1px solid rgba(17,24,39,.24);display:inline-flex;align-items:center;justify-content:center;font-size:10px;line-height:1;color:#fff;background:#fff}
+.tgtk-aufavrow.on .tgtk-aufavck{background:var(--tga-accent);border-color:var(--tga-accent)}
+.tgtk-aufavname{flex:1 1 auto;min-width:0;font-size:13px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgtk-aufavid{flex:none;font-size:11px;color:#8a8fa3;white-space:nowrap}
+.tgtk-aufavtag{flex:none;font-size:10.5px;font-weight:600;color:var(--tga-accent);background:var(--tga-accent-soft);padding:1px 5px;border-radius:4px;line-height:1.4;white-space:nowrap}
+.tgtk-aufavempty{padding:16px 8px;font-size:11.5px;color:#8a8fa3;text-align:center;line-height:1.6}
+.tgtk-aufavfoot{display:flex;align-items:center;gap:6px;padding:6px 0 0;border-top:1px solid rgba(17,24,39,.07)}
+.tgtk-aufavfoot .tgtk-aufinfo{flex:1 1 auto;min-width:0;font-size:11.5px;color:#6b7085;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tgtk-aufavfoot .tgtk-bidbtn{flex:none}
+html[data-theme="dark"] .tgtk-aufavfolder,html[data-theme="dark"] .tgtk-aufavsearch{background:#2a2f3b;border-color:rgba(255,255,255,.14);color:#e6e8f0}
+html[data-theme="dark"] .tgtk-aufavrow{background:rgba(255,255,255,.035)}
+html[data-theme="dark"] .tgtk-aufavrow:hover:not(:disabled){background:var(--tga-accent-soft)}
+html[data-theme="dark"] .tgtk-aufavfoot{border-top-color:rgba(255,255,255,.10)}
+.tgtk-aucsug{box-sizing:border-box;position:fixed;z-index:75;display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid rgba(17,24,39,.12);border-radius:9px;background:#fff;box-shadow:0 8px 24px rgba(17,24,39,.14);max-height:260px;overflow-y:auto;--tga-accent:#7C5CE0;--tga-accent-soft:rgba(124,92,224,.10);--tga-accent-line:rgba(124,92,224,.26);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1f2130;font-size:13px;line-height:1.4;text-align:left}
+.tgtk-aucsug *{box-sizing:border-box}
+.tgtk-aucsugtip{font-size:11px;color:#8a8fa3;padding:5px 7px;line-height:1.4}
+.tgtk-aucsugitem{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:6px;background:transparent;font-family:inherit;font-size:12px;line-height:1.35;color:#1f2130;text-align:left;cursor:pointer}
+.tgtk-aucsugitem:hover:not(:disabled){background:var(--tga-accent-soft)}
+.tgtk-aucsugitem:disabled{opacity:.55;cursor:default}
+.tgtk-aucsugname{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tgtk-aucsugid{flex:none;font-size:10.5px;color:#8a8fa3}
+.tgtk-aucsugadd{flex:none;margin-left:auto;font-size:10.5px;font-weight:700;color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-aucwlink{text-decoration:none!important;cursor:pointer}
+#tgtk-bidpanel .tgtk-aucwlink:hover{color:var(--tga-accent);text-decoration:none!important}
+#tgtk-bidpanel .tgtk-auwdel{flex:none;height:24px;min-height:0;padding:0 7px;font-size:13px;line-height:1;border-radius:7px}
+#tgtk-bidpanel .tgtk-auwvh{flex:none;display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 9px;border-radius:999px;background:var(--tga-accent-soft);border:1px solid var(--tga-accent-line);color:var(--tga-accent);font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tgtk-bidpanel .tgtk-auwvh.dim{background:rgba(17,24,39,.04);border-color:rgba(17,24,39,.10);color:#8a8fa3}
+#tgtk-bidpanel .tgtk-aucwatchrow .tgtk-bidflabel{width:42px}
+#tgtk-bidpanel .tgtk-aucwatchrow .tgtk-bidfval.price{width:64px}
+#tgtk-bidpanel .tgtk-aucwatchrow .tgtk-bidfval.qty{width:52px}
+html[data-theme="dark"] #tgtk-bidpanel[data-side="auction"]{--tga-accent:#B9A6FF;--tga-accent-soft:rgba(185,166,255,.14);--tga-accent-line:rgba(185,166,255,.30)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucmeta{color:#9aa0b5}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucsep{color:#5b6178}
+html[data-theme="dark"] .tgtk-aucsug{border-color:rgba(255,255,255,.12);background:#232735;--tga-accent:#B9A6FF;--tga-accent-soft:rgba(185,166,255,.14);--tga-accent-line:rgba(185,166,255,.30)}
+html[data-theme="dark"] .tgtk-aucsugitem{color:#e6e8f0}
+html[data-theme="dark"] .tgtk-aucsugid{color:#9aa0b5}
+html[data-theme="dark"] .tgtk-aufavpop{background:#232735;border-color:rgba(255,255,255,.12);--tga-accent:#B9A6FF;--tga-accent-soft:rgba(185,166,255,.14);--tga-accent-line:rgba(185,166,255,.30)}
+html[data-theme="dark"] #tgtk-aufavpop .tgtk-bidbtn{background:#2a2f3b;border-color:rgba(255,255,255,.14);color:#e6e8f0}
+html[data-theme="dark"] #tgtk-aufavpop .tgtk-bidbtn:hover:not(:disabled){background:#333949}
+html[data-theme="dark"] #tgtk-aufavpop .tgtk-bidbtn.tpri{background:rgba(185,166,255,.14);border-color:rgba(185,166,255,.30);color:#B9A6FF}
+html[data-theme="dark"] .tgtk-aufavhead,html[data-theme="dark"] .tgtk-aufavfoot{background:#232735;border-color:rgba(255,255,255,.10);color:#e6e8f0}
+html[data-theme="dark"] .tgtk-aufavgrp{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.06)}
+html[data-theme="dark"] .tgtk-aufavgrp:hover{background:rgba(255,255,255,.07)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-auwvh.dim{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:#9aa0b5}
+html[data-theme="dark"] .tgtk-aufavfname,html[data-theme="dark"] .tgtk-aufavrow{color:#e6e8f0}
+html[data-theme="dark"] .tgtk-aufavck{background:#2a2f3b;border-color:rgba(255,255,255,.24)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucwbar-r2{background:rgba(185,166,255,.10)}
+#tgtk-bidpanel .tgtk-logcats{align-self:flex-start;flex-wrap:wrap;max-width:100%}
+#tgtk-bidpanel .tgtk-logcats button{padding:0 9px}
+#tgtk-bidpanel .tgtk-logrow{align-items:center;gap:10px}
+#tgtk-bidpanel .tgtk-logav{flex:none;width:32px;height:32px;border-radius:50%;overflow:hidden;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08);display:inline-flex;align-items:center;justify-content:center}
+#tgtk-bidpanel .tgtk-logav.link{cursor:pointer}
+#tgtk-bidpanel .tgtk-logav.link:hover{border-color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-logav img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logav.noimg::after{content:'';width:10px;height:10px;border-radius:50%;background:rgba(17,24,39,.16)}
+#tgtk-bidpanel .tgtk-logmain{flex:1 1 auto;min-width:0}
+#tgtk-bidpanel .tgtk-logline1{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35;white-space:nowrap;overflow:hidden}
+#tgtk-bidpanel .tgtk-logbal{font-weight:700;color:#191b26;font-variant-numeric:tabular-nums}
+#tgtk-bidpanel .tgtk-logtime{font-size:11px;color:#8a8fa3;overflow:hidden;text-overflow:ellipsis}
+#tgtk-bidpanel .tgtk-logdesc{margin-top:3px;font-size:12px;line-height:1.45;color:#4a4e63;word-break:break-word;white-space:normal}
+#tgtk-bidpanel .tgtk-logchara{color:var(--tga-accent);cursor:pointer;font-weight:600}
+#tgtk-bidpanel .tgtk-logchara:hover{text-decoration:underline}
+#tgtk-bidpanel .tgtk-logname{color:var(--tga-accent);cursor:pointer}
+#tgtk-bidpanel .tgtk-logname:hover{text-decoration:underline}
+#tgtk-bidpanel .tgtk-logmini{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;overflow:hidden;vertical-align:-5px;margin:0 1px 0 2px;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08)}
+#tgtk-bidpanel .tgtk-logmini.link{cursor:pointer}
+#tgtk-bidpanel .tgtk-logmini.link:hover{border-color:var(--tga-accent)}
+#tgtk-bidpanel .tgtk-logmini img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logmini.noimg::after{content:'';width:8px;height:8px;border-radius:50%;background:rgba(17,24,39,.16)}
+#tgtk-bidpanel .tgtk-logpills{flex:none;display:flex;align-items:center;gap:6px}
+#tgtk-bidpanel .tgtk-logpill{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 7px;border-radius:5px;color:#fff;font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logbal{color:#f1f2f8}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logdesc{color:#b4b9cc}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logav{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logav.noimg::after{background:rgba(255,255,255,.24)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12)}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgba(255,255,255,.24)}
+`;
+
+  const TGA = {
+    doc: null,
+    dlg: null,
+    host: null,
+    side: '',
+    panel: null,
+    ui: null,
+    mo: null,
+    moTarget: null,
+    moTimer: 0,
+    page: 1,
+    totalPages: 1,
+    totalItems: 0,
+    rows: [],
+    loading: false,
+    busy: false,
+    error: '',
+    loadSeq: 0,
+    detailCache: new Map(),
+    query: '',
+    sortKey: 'time',
+    sortDir: -1,
+    batch: false,
+    selMode: 'order',
+    selOrders: new Set(),
+    selChars: new Set(),
+    armed: false,
+    armTimer: 0,
+    note: '',
+    noteErr: false,
+    sumOpen: false,
+    sumLoading: false,
+    sumErr: '',
+    sum: null,
+  };
+
+  function tgaEl(doc, tag, cls, text) {
+    const el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+  function tgaAvatarUrl(icon) {
+    const a = String(icon || '').trim();
+    if (!a) return '';
+    const host = 'tinygrail.oss-cn-hangzhou.aliyuncs.com';
+    const i = a.indexOf(host);
+    if (i >= 0 && i <= 8) return 'https://tinygrail.mange.cn/' + a.slice(i + host.length) + '!w120';
+    if (a.indexOf('/avatar') === 0) return 'https://tinygrail.mange.cn' + a + '!w120';
+    return a.startsWith('http://') ? ('//' + a.slice(7)) : a;
+  }
+  function tgaMoney(v) {
+    const n = Math.round(num(v) * 100) / 100;
+    return '₵' + n.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  }
+  function tgaMs(v) {
+    if (v === null || v === undefined || v === '') return 0;
+    if (typeof v === 'number') return v < 1e12 ? v * 1000 : v;
+    const s = String(v).trim();
+    if (/^\d+$/.test(s)) {
+      const n = Number(s);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    let p = s.replace(' ', 'T');
+    if (!/([zZ]|[+-]\d\d:?\d\d)$/.test(p)) p += '+08:00';
+    let ms = Date.parse(p);
+    if (!isFinite(ms)) ms = Date.parse(s);
+    return isFinite(ms) ? ms : 0;
+  }
+  function tgaAgo(v) {
+    const ms = tgaMs(v);
+    if (!ms) return '';
+    const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (sec < 60) return '刚刚';
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + 'm ago';
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return hr + 'h ago';
+    const dt = new Date(ms);
+    return (dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'));
+  }
+  function tgaTimeText(v) {
+    const ms = tgaMs(v);
+    if (!ms) return '';
+    const d = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function tgaLevelColor(lv) {
+    lv = Math.floor(num(lv));
+    if (lv <= 0) return '#d2d2d2';
+    if (lv >= 9) return '#ffc107';
+    return TGA_LEVEL_COLOR[lv] || '#d2d2d2';
+  }
+
+  function tgaStyle(doc) {
+    try {
+      if (!doc || !doc.getElementById('tgtk-bid-style')) {
+        const st = doc.createElement('style');
+        st.id = 'tgtk-bid-style';
+        st.textContent = TGA_CSS;
+        (doc.head || doc.documentElement).appendChild(st);
+      }
+      if (HDOC !== doc && !HDOC.getElementById('tgtk-bid-style')) {
+        const st2 = HDOC.createElement('style');
+        st2.id = 'tgtk-bid-style';
+        st2.textContent = TGA_CSS;
+        (HDOC.head || HDOC.documentElement).appendChild(st2);
+      }
+    } catch (e) {}
+  }
+
+  /** 找当前打开的原生「资产记录」弹窗，并认出激活的是哪个分页 */
+  function tgaAssetDialog(doc) {
+    try {
+      const dlgs = doc.querySelectorAll('dialog[open]');
+      for (let i = dlgs.length - 1; i >= 0; i--) {
+        const dlg = dlgs[i];
+        const nav = dlg.querySelector('#tg-tabs-nav');
+        if (!nav) continue;
+        const btns = Array.from(nav.querySelectorAll('button'));
+        const labels = btns.map((b) => String(b.textContent || '').trim());
+        const isAsset = labels.some((t) => /我的买单|资金日志|我的卖单|我的拍卖/.test(t));
+        if (!isAsset) continue;
+        let active = btns.find((b) => /bgm-color|bgm-border-color/.test(String(b.className || '')));
+        if (!active) active = btns.find((b) => b.getAttribute('aria-selected') === 'true') || null;
+        const label = active ? String(active.textContent || '').trim() : '';
+        let side = '';
+        if (TGA_SIDES.bid.tabMatch.test(label)) side = 'bid';
+        else if (TGA_SIDES.ask.tabMatch.test(label)) side = 'ask';
+        else if (TGA_SIDES.auction.tabMatch.test(label)) side = 'auction';
+        else if (TGA_SIDES.log.tabMatch.test(label)) side = 'log';
+        return { doc, dlg, nav, btns, active, label, side };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  /** 头像 / 名字点击打开站点原生角色详情弹窗：
+   *  原生「我的买单/卖单」列表仍在 DOM 里（只是被我们隐藏），点它对应行的 li 即可触发
+   *  站点自己的 onCharacterClick（openCharacterBoxModal）。原生列表还没渲染出来就等一会儿再点，
+   *  超时兜底开 bgm 角色页，避免点了没反应。 */
+  function tgaOpenChar(cid) {
+    const target = String(cid || '');
+    if (!target) return;
+    let tries = 0;
+    const attempt = () => {
+      tries++;
+      let ok = false;
+      try {
+        const dlg = TGA.dlg;
+        const cfg = TGA_SIDES[TGA.side || 'bid'];
+        const root = dlg && cfg && dlg.querySelector('#' + cfg.nativeTab);
+        if (root) {
+          const lis = root.querySelectorAll('li[data-character-id], [data-character-id]');
+          for (let i = 0; i < lis.length; i++) {
+            if (String(lis[i].getAttribute('data-character-id')) === target) {
+              try { lis[i].click(); ok = true; } catch (e) {}
+              if (ok) break;
+            }
+          }
+        }
+      } catch (e) {}
+      if (ok) return;
+      if (tries < 15) { setTimeout(attempt, 120); return; }
+      try { window.open('https://bgm.tv/character/' + encodeURIComponent(target), '_blank', 'noopener'); } catch (e) {}
+    };
+    attempt();
+  }
+
+  /** 把导航栏高度（sticky top 偏移）与弹窗底色写进 CSS 变量，让工具栏吸顶并盖住下方内容 */
+  function tgaApplyVars(panel, nav) {
+    try {
+      const cs = getComputedStyle(nav);
+      const h = Math.ceil(nav.getBoundingClientRect().height) || 34;
+      panel.style.setProperty('--tga-top', h + 'px');
+      const bg = cs.backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') panel.style.setProperty('--tga-bg', bg);
+    } catch (e) {}
+  }
+
+  function tgaExitBatch(keepNote) {
+    TGA.batch = false;
+    TGA.selOrders.clear();
+    TGA.selChars.clear();
+    TGA.armed = false;
+    clearTimeout(TGA.armTimer);
+    if (!keepNote) { TGA.note = ''; TGA.noteErr = false; }
+  }
+
+  function tgaResetPanel(keepDetailCache) {
+    try { tgaAucTeardown(true); } catch (e) {}
+    try { tgaLogTeardown(true); } catch (e) {}
+    TGA.loadSeq++;
+    if (TGA.armTimer) { clearTimeout(TGA.armTimer); TGA.armTimer = 0; }
+    TGA.panel = null;
+    TGA.ui = null;
+    TGA.dlg = null;
+    TGA.host = null;
+    TGA.doc = null;
+    TGA.side = '';
+    TGA.rows = [];
+    TGA.page = 1;
+    TGA.totalPages = 1;
+    TGA.totalItems = 0;
+    TGA.loading = false;
+    TGA.busy = false;
+    TGA.error = '';
+    TGA.query = '';
+    TGA.batch = false;
+    TGA.armed = false;
+    TGA.selOrders.clear();
+    TGA.selChars.clear();
+    TGA.note = '';
+    TGA.noteErr = false;
+    TGA.sumOpen = false;
+    TGA.sumLoading = false;
+    TGA.sumErr = '';
+    TGA.sum = null;
+    if (!keepDetailCache) TGA.detailCache.clear();
+  }
+
+  function tgaRemovePanel() {
+    try {
+      if (TGA.host) {
+        if (TGA.host.getAttribute('data-tga-owner') === TGA_INST) TGA.host.removeAttribute('data-tga-owner');
+        TGA.host.removeAttribute('data-tgtk-orders');
+      }
+      const root = TGA.dlg && TGA.dlg.querySelector('#tg-my-bids-tab, #tg-my-asks-tab');
+      if (root) root.removeAttribute('data-tgtk-hide');
+    } catch (e) {}
+    try { if (TGA.panel && TGA.panel.parentNode) TGA.panel.parentNode.removeChild(TGA.panel); } catch (e) {}
+    tgaResetPanel(true);
+  }
+
+  function tgaSetNote(text, err) {
+    TGA.note = String(text || '');
+    TGA.noteErr = !!err;
+    const ui = TGA.ui;
+    if (ui && ui.note) {
+      ui.note.textContent = TGA.note;
+      ui.note.className = 'tgtk-bidnote' + (TGA.note ? ' show' : '') + (err ? ' err' : '');
+    }
+  }
+
+  function tgaView() {
+    let rows = TGA.rows.slice();
+    const q = String(TGA.query || '').trim().toLowerCase();
+    if (q) rows = rows.filter((r) => String(r.name || '').toLowerCase().includes(q) || String(r.cid).includes(q));
+    const groupsMap = new Map();
+    rows.forEach((r) => {
+      let g = groupsMap.get(r.cid);
+      if (!g) {
+        g = { cid: r.cid, name: r.name, level: r.level, rows: [] };
+        groupsMap.set(r.cid, g);
+      }
+      g.rows.push(r);
+    });
+    const key = TGA.sortKey;
+    const dir = TGA.sortDir;
+    const val = (r) => {
+      if (key === 'price') return r.price == null ? -1 : r.price;
+      if (key === 'amount') return r.amount || 0;
+      if (key === 'level') return r.level || 0;
+      return r.begMs || 0;
+    };
+    const groups = Array.from(groupsMap.values());
+    groups.forEach((g) => {
+      g.rows.sort((a, b) => {
+        let d = (val(a) - val(b)) * dir;
+        if (d) return d;
+        if (key !== 'time') {
+          d = ((b.begMs || 0) - (a.begMs || 0));
+          if (d) return d;
+        }
+        return (a.oid || 0) - (b.oid || 0);
+      });
+      g.key = 0;
+      g.rows.forEach((r) => { const v = val(r); if (v > g.key) g.key = v; });
+    });
+    groups.sort((a, b) => {
+      const d = (a.key - b.key) * dir;
+      if (d) return d;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
+    });
+    return { groups, rowCount: rows.length, allRowCount: TGA.rows.length };
+  }
+
+  function tgaBuildPanel(info, host, nav) {
+    const doc = info.doc;
+    const cfg = TGA_SIDES[info.side] || TGA_SIDES.bid;
+    if (!host) return false;
+    tgaStyle(doc);
+    host.setAttribute('data-tgtk-orders', '1');
+    const panel = tgaEl(doc, 'div', 'tgtk-bidpanel');
+    panel.id = 'tgtk-bidpanel';
+    panel.dataset.side = cfg.key;
+    if (nav) tgaApplyVars(panel, nav);
+
+    const bar = tgaEl(doc, 'div');
+    bar.id = 'tgtk-bidbar';
+    const r1 = tgaEl(doc, 'div', 'tgtk-bidbar-r1');
+    const search = tgaEl(doc, 'input', 'tgtk-bidsearch');
+    search.type = 'text';
+    search.placeholder = '搜索角色名 / ID';
+    search.setAttribute('aria-label', '搜索角色名或 ID');
+    const count = tgaEl(doc, 'span', 'tgtk-bidcount');
+    const sp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    const sortWrap = tgaEl(doc, 'label', 'tgtk-bidsortwrap');
+    sortWrap.appendChild(tgaEl(doc, 'span', '', '排序'));
+    const sort = tgaEl(doc, 'select', 'tgtk-bidsort');
+    sort.setAttribute('aria-label', '排序方式');
+    [['time', '时间'], ['price', '单价'], ['amount', '数量'], ['level', '等级']].forEach(([v, t]) => {
+      const op = doc.createElement('option');
+      op.value = v;
+      op.textContent = t;
+      sort.appendChild(op);
+    });
+    sortWrap.appendChild(sort);
+    const dir = tgaEl(doc, 'button', 'tgtk-bidbtn tgtk-biddir');
+    dir.type = 'button';
+    const refresh = tgaEl(doc, 'button', 'tgtk-bidbtn');
+    refresh.type = 'button';
+    refresh.id = 'tgtk-bidrefresh';
+    refresh.title = '刷新';
+    refresh.setAttribute('aria-label', '刷新');
+    refresh.textContent = '↻';
+    const sumBtn = tgaEl(doc, 'button', 'tgtk-bidbtn');
+    sumBtn.type = 'button';
+    sumBtn.id = 'tgtk-bidsum-btn';
+    sumBtn.textContent = '汇总';
+    sumBtn.title = cfg.key === 'bid' ? '汇总角色数、挂单数、总金额' : '汇总角色数、挂单数、总股数';
+    sumBtn.setAttribute('aria-pressed', 'false');
+    const batchBtn = tgaEl(doc, 'button', 'tgtk-bidbtn tpri');
+    batchBtn.type = 'button';
+    batchBtn.id = 'tgtk-bidbatchbtn';
+    batchBtn.textContent = '批量撤单';
+    r1.appendChild(search);
+    r1.appendChild(count);
+    r1.appendChild(sp);
+    r1.appendChild(sortWrap);
+    r1.appendChild(dir);
+    r1.appendChild(refresh);
+    r1.appendChild(sumBtn);
+    r1.appendChild(batchBtn);
+    bar.appendChild(r1);
+
+    const r2 = tgaEl(doc, 'div', 'tgtk-bidbar-r2');
+    const tip = tgaEl(doc, 'span', 'tgtk-bidtip', '选择要撤的' + cfg.label + '：');
+    r2.appendChild(tip);
+    const seg = tgaEl(doc, 'div', 'tgtk-bidseg');
+    const segOrder = tgaEl(doc, 'button', '', '只撤选中的单');
+    segOrder.type = 'button';
+    segOrder.dataset.mode = 'order';
+    segOrder.id = 'tgtk-bidmode-order';
+    const segChar = tgaEl(doc, 'button', '', '撤选中角色全部');
+    segChar.type = 'button';
+    segChar.dataset.mode = 'char';
+    segChar.id = 'tgtk-bidmode-char';
+    seg.appendChild(segOrder);
+    seg.appendChild(segChar);
+    const selInfo = tgaEl(doc, 'span', 'tgtk-bidselinfo');
+    const selAll = tgaEl(doc, 'button', 'tgtk-bidbtn', '全选当前');
+    selAll.type = 'button';
+    selAll.id = 'tgtk-bidselall';
+    const doBtn = tgaEl(doc, 'button', 'tgtk-bidbtn tpri');
+    doBtn.type = 'button';
+    doBtn.id = 'tgtk-biddo';
+    const cancelBtn = tgaEl(doc, 'button', 'tgtk-bidbtn', '取消');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'tgtk-bidcancel';
+    r2.appendChild(seg);
+    r2.appendChild(selInfo);
+    r2.appendChild(selAll);
+    r2.appendChild(doBtn);
+    r2.appendChild(cancelBtn);
+    bar.appendChild(r2);
+
+    const sum = tgaEl(doc, 'div', 'tgtk-bidsum');
+    sum.id = 'tgtk-bidsum';
+    bar.appendChild(sum);
+    const note = tgaEl(doc, 'div', 'tgtk-bidnote');
+    bar.appendChild(note);
+    panel.appendChild(bar);
+
+    const list = tgaEl(doc, 'ul', 'tgtk-bidlist');
+    list.id = 'tgtk-bidlist';
+    panel.appendChild(list);
+    const pager = tgaEl(doc, 'div', 'tgtk-bidpager');
+    pager.id = 'tgtk-bidpager';
+    panel.appendChild(pager);
+
+    host.setAttribute('data-tga-owner', TGA_INST);
+    host.appendChild(panel);
+
+    TGA.doc = doc;
+    TGA.dlg = info.dlg;
+    TGA.host = host;
+    TGA.side = cfg.key;
+    TGA.panel = panel;
+    TGA.ui = { panel, bar, search, count, sort, dir, refresh, sumBtn, sum, batchBtn, r2, segOrder, segChar, selInfo, selAll, doBtn, cancelBtn, note, list, pager };
+    TGA.page = 1;
+    TGA.query = '';
+    TGA.sortKey = 'time';
+    TGA.sortDir = -1;
+    TGA.rows = [];
+    TGA.totalPages = 1;
+    TGA.totalItems = 0;
+    TGA.loading = false;
+    TGA.busy = false;
+    TGA.error = '';
+    tgaExitBatch(false);
+
+    search.addEventListener('input', () => {
+      TGA.query = search.value || '';
+      if (TGA.batch) {
+        TGA.selOrders.clear();
+        TGA.selChars.clear();
+        TGA.armed = false;
+        clearTimeout(TGA.armTimer);
+      }
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    sort.addEventListener('change', () => {
+      TGA.sortKey = sort.value === 'price' || sort.value === 'amount' || sort.value === 'level' ? sort.value : 'time';
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    dir.addEventListener('click', () => {
+      TGA.sortDir = TGA.sortDir < 0 ? 1 : -1;
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    refresh.addEventListener('click', () => {
+      if (TGA.loading || TGA.busy) return;
+      tgaExitBatch(false);
+      TGA.sum = null;
+      tgaLoad(true).then(() => { if (TGA.sumOpen) tgaRunSummary(); });
+    });
+    sumBtn.addEventListener('click', () => {
+      if (TGA.loading || TGA.busy || TGA.error) return;
+      TGA.sumOpen = !TGA.sumOpen;
+      if (TGA.sumOpen) {
+        tgaRenderBar();
+        tgaRunSummary();
+      } else {
+        tgaRenderBar();
+        tgaRenderSum();
+      }
+    });
+    batchBtn.addEventListener('click', () => {
+      if (TGA.loading || TGA.busy || TGA.error) return;
+      TGA.batch = true;
+      TGA.selMode = 'order';
+      TGA.selOrders.clear();
+      TGA.selChars.clear();
+      TGA.armed = false;
+      clearTimeout(TGA.armTimer);
+      TGA.note = '';
+      TGA.noteErr = false;
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    segOrder.addEventListener('click', () => { if (TGA.busy || TGA.selMode === 'order') return; TGA.selMode = 'order'; TGA.armed = false; clearTimeout(TGA.armTimer); TGA.selOrders.clear(); TGA.selChars.clear(); tgaRenderList(); tgaRenderBar(); });
+    segChar.addEventListener('click', () => { if (TGA.busy || TGA.selMode === 'char') return; TGA.selMode = 'char'; TGA.armed = false; clearTimeout(TGA.armTimer); TGA.selOrders.clear(); TGA.selChars.clear(); tgaRenderList(); tgaRenderBar(); });
+    selAll.addEventListener('click', () => {
+      if (TGA.busy) return;
+      const view = tgaView();
+      if (TGA.selMode === 'order') {
+        const ids = [];
+        view.groups.forEach((g) => g.rows.forEach((r) => { if (r.oid) ids.push(r.oid); }));
+        const all = ids.length > 0 && ids.every((id) => TGA.selOrders.has(id));
+        if (all) ids.forEach((id) => TGA.selOrders.delete(id));
+        else ids.forEach((id) => TGA.selOrders.add(id));
+      } else {
+        const cids = view.groups.map((g) => g.cid);
+        const all = cids.length > 0 && cids.every((cid) => TGA.selChars.has(cid));
+        if (all) cids.forEach((cid) => TGA.selChars.delete(cid));
+        else cids.forEach((cid) => TGA.selChars.add(cid));
+      }
+      TGA.armed = false;
+      clearTimeout(TGA.armTimer);
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    doBtn.addEventListener('click', () => {
+      if (TGA.busy) return;
+      const n = tgaSelCount();
+      if (!n) return;
+      if (!TGA.armed) {
+        TGA.armed = true;
+        clearTimeout(TGA.armTimer);
+        TGA.armTimer = setTimeout(() => { TGA.armed = false; try { tgaRenderBar(); } catch (e) {} }, 4000);
+        tgaRenderBar();
+        return;
+      }
+      TGA.armed = false;
+      clearTimeout(TGA.armTimer);
+      tgaRunCancel();
+    });
+    cancelBtn.addEventListener('click', () => {
+      if (TGA.busy) return;
+      tgaExitBatch(false);
+      tgaRenderList();
+      tgaRenderBar();
+    });
+    return true;
+  }
+
+  function tgaSelCount() {
+    if (!TGA.batch) return 0;
+    if (TGA.selMode === 'order') return TGA.selOrders.size;
+    return TGA.selChars.size;
+  }
+
+  function tgaRowSelected(r) {
+    if (!TGA.batch) return false;
+    if (TGA.selMode === 'order') return !!(r.oid && TGA.selOrders.has(r.oid));
+    return TGA.selChars.has(r.cid);
+  }
+
+  function tgaBuildRows(items) {
+    const cfg = TGA_SIDES[TGA.side] || TGA_SIDES.bid;
+    const used = Object.create(null);
+    const out = [];
+    (items || []).forEach((it) => {
+      if (!it) return;
+      const cid = String(it.CharacterId !== undefined && it.CharacterId !== null ? it.CharacterId : (it.Id !== undefined ? it.Id : ''));
+      const cache = TGA.detailCache.get(cid);
+      const bids = cache && Array.isArray(cache[cfg.detailKey]) ? cache[cfg.detailKey] : [];
+      const amount = num(it.State !== undefined && it.State !== null ? it.State : (it.Amount !== undefined ? it.Amount : it.UserAmount));
+      const hasType = it.Type !== undefined && it.Type !== null && it.Type !== '';
+      const type = hasType ? num(it.Type) : null;
+      const keyOf = (b) => cid + '#' + String(b && b.Id);
+      let pick = bids.find((b) => b && !used[keyOf(b)] && num(b.Amount) === amount && (type === null || num(b.Type) === type));
+      if (!pick) pick = bids.find((b) => b && !used[keyOf(b)] && num(b.Amount) === amount);
+      if (!pick && bids.length === 1 && bids[0] && !used[keyOf(bids[0])]) pick = bids[0];
+      if (pick) used[keyOf(pick)] = 1;
+      const begin = pick && pick.Begin ? pick.Begin : '';
+      out.push({
+        cid,
+        oid: pick ? num(pick.Id) : 0,
+        name: String(it.Name || it.CharacterName || ('#' + cid)),
+        level: num(it.Level),
+        zero: num(it.ZeroCount),
+        icon: String(it.Icon || ''),
+        current: num(it.Current),
+        flu: num(it.Fluctuation),
+        amount,
+        price: pick ? num(pick.Price) : null,
+        begin,
+        begMs: tgaMs(begin),
+        ice: pick ? num(pick.Type) === 1 : (type === 1),
+      });
+    });
+    return out;
+  }
+
+  function tgaRenderList() {
+    const ui = TGA.ui;
+    if (!ui) return;
+    const doc = TGA.doc;
+    ui.list.textContent = '';
+    ui.pager.textContent = '';
+    if (TGA.error) {
+      const box = tgaEl(doc, 'li', 'tgtk-bidempty err');
+      box.appendChild(doc.createTextNode(TGA.error));
+      const btn = tgaEl(doc, 'button', 'tgtk-bidretry', '重试');
+      btn.type = 'button';
+      btn.addEventListener('click', () => { TGA.error = ''; tgaLoad(true); });
+      box.appendChild(btn);
+      ui.list.appendChild(box);
+      return;
+    }
+    if (TGA.loading && !TGA.rows.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '读取中…'));
+      return;
+    }
+    const cfg = TGA_SIDES[TGA.side] || TGA_SIDES.bid;
+    if (!TGA.rows.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', cfg.empty));
+      return;
+    }
+    const view = tgaView();
+    if (!view.groups.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '没有匹配的角色'));
+      return;
+    }
+    view.groups.forEach((g) => {
+      g.rows.forEach((r, ri) => {
+        const sel = tgaRowSelected(r);
+        const li = tgaEl(doc, 'li', 'tgtk-bidrow' + (ri === 0 ? ' gstart' : '') + (sel ? ' sel' : ''));
+        li.dataset.cid = r.cid;
+        if (r.oid) li.dataset.oid = String(r.oid);
+        const timeTip = tgaTimeText(r.begin);
+        li.title = timeTip ? ('挂单时间：' + timeTip) : '挂单时间未知';
+        if (TGA.batch) {
+          const cb = doc.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'tgtk-bidck';
+          cb.checked = sel;
+          if (TGA.selMode === 'order' && !r.oid) cb.disabled = true;
+          cb.setAttribute('aria-label', '选择该' + cfg.label);
+          cb.addEventListener('click', (e) => e.stopPropagation());
+          cb.addEventListener('change', () => {
+            if (TGA.busy) { cb.checked = sel; return; }
+            if (TGA.selMode === 'order') {
+              if (!r.oid) return;
+              if (TGA.selOrders.has(r.oid)) TGA.selOrders.delete(r.oid); else TGA.selOrders.add(r.oid);
+            } else {
+              if (TGA.selChars.has(r.cid)) TGA.selChars.delete(r.cid); else TGA.selChars.add(r.cid);
+            }
+            TGA.armed = false;
+            clearTimeout(TGA.armTimer);
+            tgaRenderList();
+            tgaRenderBar();
+          });
+          li.appendChild(cb);
+        }
+        const av = tgaEl(doc, 'span', 'tgtk-bidav');
+        if (r.icon) {
+          const img = doc.createElement('img');
+          img.src = tgaAvatarUrl(r.icon);
+          img.alt = '';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => {
+            try { img.remove(); av.textContent = String(r.name || '?').slice(0, 1) || '?'; } catch (e) {}
+          });
+          av.appendChild(img);
+        } else {
+          av.textContent = String(r.name || '?').slice(0, 1) || '?';
+        }
+        li.appendChild(av);
+        if (!TGA.batch) {
+          av.classList.add('link');
+          av.addEventListener('click', (e) => { e.stopPropagation(); tgaOpenChar(r.cid); });
+        }
+        const main = tgaEl(doc, 'div', 'tgtk-bidmain');
+        const l1 = tgaEl(doc, 'div', 'tgtk-bidline1');
+        const lv = tgaEl(doc, 'span', 'tgtk-bidlv', r.level === 0 && r.zero ? 'st' + r.zero : 'lv' + r.level);
+        lv.style.backgroundColor = tgaLevelColor(r.level);
+        l1.appendChild(lv);
+        const nameEl = tgaEl(doc, 'span', 'tgtk-bidname', r.name || ('#' + r.cid));
+        if (!TGA.batch) {
+          nameEl.classList.add('link');
+          nameEl.addEventListener('click', (e) => { e.stopPropagation(); tgaOpenChar(r.cid); });
+        }
+        l1.appendChild(nameEl);
+        if (r.ice) l1.appendChild(tgaEl(doc, 'span', 'tgtk-bidice', '冰山'));
+        main.appendChild(l1);
+        const l2 = tgaEl(doc, 'div', 'tgtk-bidline2');
+        const f1 = tgaEl(doc, 'span', 'tgtk-bidf');
+        f1.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel price', '单价'));
+        f1.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval price', r.price === null ? '—' : tgaMoney(r.price)));
+        const f2 = tgaEl(doc, 'span', 'tgtk-bidf');
+        f2.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel qty', '数量'));
+        f2.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval qty', fmt(r.amount || 0)));
+        l2.appendChild(f1);
+        l2.appendChild(f2);
+        main.appendChild(l2);
+        li.appendChild(main);
+        const flu = (r.flu || 0) * 100;
+        const pill = tgaEl(doc, 'span', 'tgtk-bidpill');
+        const fluTxt = flu > 0 ? '+' + flu.toFixed(2) + '%' : flu < 0 ? flu.toFixed(2) + '%' : '--';
+        pill.style.backgroundColor = flu > 0 ? '#ff658d' : flu < 0 ? '#65bcff' : '#d2d2d2';
+        pill.textContent = tgaMoney(r.current) + ' ' + fluTxt;
+        pill.title = '当前价 ' + tgaMoney(r.current) + ' · 涨跌 ' + fluTxt;
+        li.appendChild(pill);
+        if (TGA.batch) {
+          li.addEventListener('click', (e) => {
+            if (TGA.busy) return;
+            const t = e.target;
+            if (t && t.closest && t.closest('input')) return;
+            if (TGA.selMode === 'order') {
+              if (!r.oid) return;
+              if (TGA.selOrders.has(r.oid)) TGA.selOrders.delete(r.oid); else TGA.selOrders.add(r.oid);
+            } else {
+              if (TGA.selChars.has(r.cid)) TGA.selChars.delete(r.cid); else TGA.selChars.add(r.cid);
+            }
+            TGA.armed = false;
+            clearTimeout(TGA.armTimer);
+            tgaRenderList();
+            tgaRenderBar();
+          });
+        }
+        ui.list.appendChild(li);
+      });
+    });
+    if (TGA.totalPages > 1) {
+      const prev = tgaEl(doc, 'button', 'tgtk-bidpg', '‹');
+      prev.type = 'button';
+      prev.disabled = TGA.page <= 1 || TGA.loading || TGA.busy;
+      const info = tgaEl(doc, 'span', 'tgtk-bidpginfo', '第 ' + TGA.page + ' / ' + TGA.totalPages + ' 页');
+      const next = tgaEl(doc, 'button', 'tgtk-bidpg', '›');
+      next.type = 'button';
+      next.disabled = TGA.page >= TGA.totalPages || TGA.loading || TGA.busy;
+      prev.addEventListener('click', () => { if (TGA.page <= 1 || TGA.loading || TGA.busy) return; tgaExitBatch(false); TGA.page--; tgaLoad(true); });
+      next.addEventListener('click', () => { if (TGA.page >= TGA.totalPages || TGA.loading || TGA.busy) return; tgaExitBatch(false); TGA.page++; tgaLoad(true); });
+      ui.pager.appendChild(prev);
+      ui.pager.appendChild(info);
+      ui.pager.appendChild(next);
+    }
+  }
+
+  function tgaRenderBar() {
+    const ui = TGA.ui;
+    if (!ui) return;
+    const panel = ui.panel;
+    if (TGA.batch) panel.classList.add('tgtk-batch'); else panel.classList.remove('tgtk-batch');
+    ui.sort.value = TGA.sortKey;
+    ui.dir.textContent = TGA.sortDir < 0 ? '↓' : '↑';
+    ui.dir.title = TGA.sortDir < 0 ? '当前降序，点击切换为升序' : '当前升序，点击切换为降序';
+    const view = tgaView();
+    if (TGA.loading) ui.count.textContent = '读取中…';
+    else if (TGA.error) ui.count.textContent = '读取失败';
+    else if (TGA.query.trim()) ui.count.textContent = '筛选 ' + view.rowCount + ' / ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只';
+    else ui.count.textContent = '共 ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只';
+    ui.refresh.disabled = TGA.loading || TGA.busy;
+    ui.batchBtn.disabled = TGA.loading || TGA.busy || !!TGA.error || !TGA.rows.length;
+    ui.sumBtn.disabled = TGA.loading || TGA.busy || !!TGA.error || !TGA.rows.length;
+    ui.sumBtn.className = 'tgtk-bidbtn' + (TGA.sumOpen ? ' ton' : '');
+    ui.sumBtn.setAttribute('aria-pressed', TGA.sumOpen ? 'true' : 'false');
+    if (TGA.batch) {
+      ui.segOrder.className = TGA.selMode === 'order' ? 'on' : '';
+      ui.segChar.className = TGA.selMode === 'char' ? 'on' : '';
+      ui.segOrder.disabled = TGA.busy;
+      ui.segChar.disabled = TGA.busy;
+      const n = tgaSelCount();
+      ui.selInfo.textContent = TGA.selMode === 'order' ? ('已选 ' + TGA.selOrders.size + ' 笔') : ('已选 ' + TGA.selChars.size + ' 只角色');
+      ui.doBtn.disabled = TGA.busy || n <= 0;
+      ui.doBtn.className = 'tgtk-bidbtn ' + (TGA.armed ? 'tarm' : 'tdanger');
+      ui.doBtn.textContent = TGA.busy ? '撤单中…' : TGA.armed ? ('确认撤单？(' + n + ')') : ('撤单(' + n + ')');
+      ui.cancelBtn.disabled = TGA.busy;
+      ui.selAll.disabled = TGA.busy;
+      // 全选/取消全选
+      let all = false;
+      if (TGA.selMode === 'order') {
+        const ids = [];
+        view.groups.forEach((g) => g.rows.forEach((r) => { if (r.oid) ids.push(r.oid); }));
+        all = ids.length > 0 && ids.every((id) => TGA.selOrders.has(id));
+      } else {
+        const cids = view.groups.map((g) => g.cid);
+        all = cids.length > 0 && cids.every((cid) => TGA.selChars.has(cid));
+      }
+      ui.selAll.textContent = all ? '取消全选' : '全选当前';
+    }
+    if (ui.note) {
+      ui.note.textContent = TGA.note;
+      ui.note.className = 'tgtk-bidnote' + (TGA.note ? ' show' : '') + (TGA.noteErr ? ' err' : '');
+    }
+    tgaRenderSum();
+  }
+
+  function tgaRenderAll() {
+    tgaRenderList();
+    tgaRenderBar();
+  }
+
+  /** 汇总条：角色数 / 挂单笔数 / 总金额（买）或总股数（卖） */
+  function tgaRenderSum() {
+    const ui = TGA.ui;
+    if (!ui || !ui.sum) return;
+    const cfg = TGA_SIDES[TGA.side] || TGA_SIDES.bid;
+    const doc = TGA.doc;
+    const box = ui.sum;
+    box.textContent = '';
+    let cls = 'tgtk-bidsum';
+    if (TGA.sumOpen) cls += ' show';
+    if (TGA.sumOpen && TGA.sumErr) cls += ' err';
+    box.className = cls;
+    if (!TGA.sumOpen) return;
+    const add = (txt, bold) => {
+      const el = doc.createElement(bold ? 'b' : 'span');
+      el.textContent = txt;
+      box.appendChild(el);
+    };
+    if (TGA.sumLoading) { add('汇总中…'); return; }
+    if (TGA.sumErr) { add(TGA.sumErr); return; }
+    const s = TGA.sum && TGA.sum.side === cfg.key ? TGA.sum : null;
+    if (!s) { add('点「汇总」计算全部' + cfg.label); return; }
+    add('角色 '); add(String(s.chars), true);
+    add(' 只 · 挂单 '); add(String(s.orders), true);
+    add(' 笔 · ');
+    if (cfg.key === 'ask') {
+      add('总股数 '); add(fmt(Math.round(s.shares || 0)), true);
+    } else {
+      add('总金额 '); add(tgaMoney(s.money || 0), true);
+    }
+  }
+
+  /** 汇总跨全部页：列表按 400/页 拉全 → 每个角色读 /true 明细（30 秒缓存）→ 累加 */
+  async function tgaRunSummary() {
+    if (TGA.sumLoading) return;
+    const side = TGA.side;
+    const cfg = TGA_SIDES[side] || TGA_SIDES.bid;
+    if (TGA.sum && TGA.sum.side === side && Date.now() - TGA.sum.at < 30000) {
+      TGA.sumLoading = false;
+      TGA.sumErr = '';
+      tgaRenderSum();
+      return;
+    }
+    const me = guessedUsername();
+    TGA.sumLoading = true;
+    TGA.sumErr = '';
+    tgaRenderSum();
+    try {
+      if (!me) throw new Error('未登录小圣杯或会话已过期，请先登录后再试。');
+      const cids = [];
+      const seen = Object.create(null);
+      let page = 1;
+      let total = 0;
+      let tp = 1;
+      let got = 0;
+      for (let guard = 0; guard < 8; guard++) {
+        const v = await api(cfg.list + page + '/400', { timeout: 30000 });
+        if (TGA.side !== side) return;
+        const arr = Array.isArray(v) ? v : ((v && v.Items) || []);
+        total = Math.max(total, num(v && v.TotalItems) || 0);
+        tp = Math.max(1, num(v && v.TotalPages) || 1);
+        got += arr.length;
+        arr.forEach((it) => {
+          if (!it) return;
+          const cid = String(it.CharacterId !== undefined && it.CharacterId !== null ? it.CharacterId : (it.Id !== undefined ? it.Id : ''));
+          if (/^\d+$/.test(cid) && !seen[cid]) { seen[cid] = 1; cids.push(cid); }
+        });
+        if (!arr.length) break;
+        if (page >= tp && (total ? got >= total : true)) break;
+        page++;
+      }
+      let orders = 0;
+      let money = 0;
+      let shares = 0;
+      const now = Date.now();
+      await mapLimit(cids, 4, async (cid) => {
+        let c = TGA.detailCache.get(cid);
+        if (!c || !c.at || now - c.at > 30000) {
+          try {
+            const d = await api('chara/user/' + cid + '/' + encodeURIComponent(me) + '/true', { timeout: 20000 });
+            c = {
+              at: Date.now(),
+              bids: Array.isArray(d && d.Bids) ? d.Bids : [],
+              asks: Array.isArray(d && d.Asks) ? d.Asks : [],
+            };
+            TGA.detailCache.set(cid, c);
+          } catch (e) {
+            c = TGA.detailCache.get(cid) || { at: 0, bids: [], asks: [] };
+          }
+        }
+        const list = c && Array.isArray(c[cfg.detailKey]) ? c[cfg.detailKey] : [];
+        list.forEach((o) => {
+          if (!o) return;
+          const amt = num(o.Amount);
+          const price = num(o.Price);
+          orders++;
+          shares += amt;
+          money += price * amt;
+        });
+      });
+      if (TGA.side !== side) return;
+      TGA.sum = { side, at: Date.now(), chars: cids.length, orders, money, shares };
+      TGA.sumErr = '';
+    } finally {
+      TGA.sumLoading = false;
+      tgaRenderSum();
+    }
+  }
+
+  async function tgaLoad(force) {
+    if (TGA.loading || TGA.busy) return;
+    const seq = ++TGA.loadSeq;
+    const me = guessedUsername();
+    TGA.loading = true;
+    TGA.error = '';
+    tgaRenderAll();
+    if (!me) {
+      TGA.loading = false;
+      TGA.error = '没认出你的用户名，请先登录小圣杯。';
+      tgaRenderAll();
+      return;
+    }
+    try {
+      const cfg = TGA_SIDES[TGA.side] || TGA_SIDES.bid;
+      const v = await api(cfg.list + TGA.page + '/' + TGA_PAGE_SIZE, { timeout: 30000 });
+      if (seq !== TGA.loadSeq) return;
+      const items = Array.isArray(v) ? v : ((v && v.Items) || []);
+      TGA.totalPages = Math.max(1, num(v && v.TotalPages) || 1);
+      TGA.totalItems = v && v.TotalItems !== undefined && v.TotalItems !== null ? num(v.TotalItems) : items.length;
+      const cids = [];
+      const seen = Object.create(null);
+      items.forEach((it) => {
+        const cid = String(it && (it.CharacterId !== undefined && it.CharacterId !== null ? it.CharacterId : it.Id) || '');
+        if (/^\d+$/.test(cid) && !seen[cid]) { seen[cid] = 1; cids.push(cid); }
+      });
+      const now = Date.now();
+      await mapLimit(cids, 4, async (cid) => {
+        const c = TGA.detailCache.get(cid);
+        if (!force && c && c.at && now - c.at < 30000) return;
+        try {
+          const d = await api('chara/user/' + cid + '/' + encodeURIComponent(me) + '/true', { timeout: 20000 });
+          TGA.detailCache.set(cid, {
+            at: Date.now(),
+            bids: Array.isArray(d && d.Bids) ? d.Bids : [],
+            asks: Array.isArray(d && d.Asks) ? d.Asks : [],
+          });
+        } catch (e) {
+          if (!TGA.detailCache.has(cid)) TGA.detailCache.set(cid, { at: 0, bids: [], asks: [] });
+        }
+      });
+      if (seq !== TGA.loadSeq) return;
+      TGA.rows = tgaBuildRows(items);
+      TGA.loading = false;
+      tgaRenderAll();
+    } catch (e) {
+      if (seq !== TGA.loadSeq) return;
+      TGA.loading = false;
+      TGA.error = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      tgaRenderAll();
+    }
+  }
+
+  async function tgaRunCancel() {
+    if (TGA.busy) return;
+    const cfg = TGA_SIDES[TGA.side] || TGA_SIDES.bid;
+    const mode = TGA.selMode;
+    const rowsAll = TGA.rows.slice();
+    const targets = [];
+    const seen = Object.create(null);
+    const nameOf = (cid) => {
+      const r = rowsAll.find((x) => x.cid === cid);
+      return r ? r.name : ('#' + cid);
+    };
+    if (mode === 'order') {
+      rowsAll.forEach((r) => {
+        if (r.oid && TGA.selOrders.has(r.oid) && !seen[r.oid]) {
+          seen[r.oid] = 1;
+          targets.push({ cid: r.cid, name: r.name, oid: r.oid });
+        }
+      });
+    } else {
+      const me = guessedUsername();
+      for (const cid of Array.from(TGA.selChars)) {
+        let bids = null;
+        try {
+          const d = await api('chara/user/' + cid + '/' + encodeURIComponent(me) + '/true', { timeout: 20000 });
+          const rawList = cfg.key === 'ask' ? (d && d.Asks) : (d && d.Bids);
+          bids = Array.isArray(rawList) ? rawList : [];
+          TGA.detailCache.set(cid, {
+            at: Date.now(),
+            bids: Array.isArray(d && d.Bids) ? d.Bids : [],
+            asks: Array.isArray(d && d.Asks) ? d.Asks : [],
+          });
+        } catch (e) {
+          const c = TGA.detailCache.get(cid);
+          bids = c && Array.isArray(c[cfg.detailKey]) ? c[cfg.detailKey] : [];
+        }
+        (bids || []).forEach((b) => {
+          const id = num(b && b.Id);
+          if (id && !seen[id]) {
+            seen[id] = 1;
+            targets.push({ cid, name: nameOf(cid), oid: id });
+          }
+        });
+      }
+    }
+    if (!targets.length) {
+      tgaSetNote(cfg.noneToCancel, true);
+      return;
+    }
+    TGA.busy = true;
+    TGA.armed = false;
+    clearTimeout(TGA.armTimer);
+    let ok = 0;
+    let fail = 0;
+    const errs = [];
+    tgaRenderBar();
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      tgaSetNote('撤单中 ' + (i + 1) + ' / ' + targets.length + '：' + (t.name || ('#' + t.cid)), false);
+      try {
+        // 撤单非幂等：只 429 才重试（postTrade 内部处理），其它失败一律记账不重发
+        await postTrade(cfg.cancel + t.oid);
+        ok++;
+      } catch (e) {
+        fail++;
+        if (errs.length < 3) {
+          const msg = (e && e.message) ? String(e.message) : String(e);
+          errs.push((t.name || ('#' + t.cid)) + '：' + msg.slice(0, 40));
+        }
+      }
+      await sleep(320);
+    }
+    TGA.busy = false;
+    TGA.batch = false;
+    TGA.selOrders.clear();
+    TGA.selChars.clear();
+    TGA.note = '撤单完成：成功 ' + ok + ' 笔' + (fail ? (' · 失败 ' + fail + ' 笔' + (errs.length ? ('（' + errs.join('；') + '）') : '')) : '');
+    TGA.noteErr = fail > 0;
+    TGA.sum = null;
+    await tgaLoad(true);
+    tgaSetNote(TGA.note, TGA.noteErr);
+    tgaRenderAll();
+    if (TGA.sumOpen) tgaRunSummary();
+  }
+
+  function tgaEnsure(info) {
+    const doc = info.doc;
+    tgaStyle(doc);
+    // 稳定宿主：#tg-user-assets-log 是站点 createMountedComponent 的容器（它每次 setState 只 replaceChild
+    // 自己的子树，宿主元素本身不变）。面板挂在宿主下（原 wrapper 之后），React 重画分页/关角色浮窗后
+    // 重载数据都不会把面板冲掉；隐藏原生内容靠宿主上的 data 属性 + CSS，第一时间生效不闪。
+    const host = info.dlg.querySelector('#tg-user-assets-log') || info.dlg.querySelector('#tg-tabs');
+    if (!host) return;
+    // 认领：同源多实例（iframe + 顶层都注入了脚本）共用同一个对话框 DOM，只让一个实例建面板
+    const owner = host.getAttribute('data-tga-owner') || '';
+    if (owner && owner !== TGA_INST) {
+      if (host.querySelector('.tgtk-bidpanel')) return;
+      try { host.removeAttribute('data-tga-owner'); } catch (e) {}
+    }
+    // 清掉不属于本实例登记的孤儿面板（防止任何路径残留第二套面板）
+    try {
+      Array.from(host.children).forEach((el) => {
+        if (el && el.classList && el.classList.contains('tgtk-bidpanel') && el !== TGA.panel && el !== TGA_AUC.panel && !(TGA_LOG && el === TGA_LOG.panel)) {
+          host.removeChild(el);
+        }
+      });
+    } catch (e) {}
+    if (info.side === 'auction') {
+      if (TGA.side === 'auction' && TGA.dlg === info.dlg && TGA.host === host && TGA_AUC.panel && TGA_AUC.panel.parentNode === host) {
+        if (host.getAttribute('data-tgtk-orders') !== '1') host.setAttribute('data-tgtk-orders', '1');
+        if (owner !== TGA_INST) host.setAttribute('data-tga-owner', TGA_INST);
+        return;
+      }
+      if (TGA.panel && TGA.panel.parentNode) {
+        try { TGA.panel.parentNode.removeChild(TGA.panel); } catch (e) {}
+      }
+      tgaResetPanel(true);
+      host.setAttribute('data-tga-owner', TGA_INST);
+      tgaAucBuild(info, host);
+      return;
+    }
+    if (info.side === 'log') {
+      if (TGA.side === 'log' && TGA.dlg === info.dlg && TGA.host === host && TGA_LOG.panel && TGA_LOG.panel.parentNode === host) {
+        if (host.getAttribute('data-tgtk-orders') !== '1') host.setAttribute('data-tgtk-orders', '1');
+        if (owner !== TGA_INST) host.setAttribute('data-tga-owner', TGA_INST);
+        return;
+      }
+      try { if (TGA.panel && TGA.panel.parentNode) TGA.panel.parentNode.removeChild(TGA.panel); } catch (e) {}
+      try { if (TGA_AUC.panel && TGA_AUC.panel.parentNode) TGA_AUC.panel.parentNode.removeChild(TGA_AUC.panel); } catch (e) {}
+      tgaResetPanel(true);
+      host.setAttribute('data-tga-owner', TGA_INST);
+      tgaLogBuild(info, host);
+      return;
+    }
+    if (TGA.dlg === info.dlg && TGA.side === info.side && TGA.host === host && TGA.panel && TGA.panel.parentNode === host) {
+      if (host.getAttribute('data-tgtk-orders') !== '1') host.setAttribute('data-tgtk-orders', '1');
+      if (owner !== TGA_INST) host.setAttribute('data-tga-owner', TGA_INST);
+      return;
+    }
+    if (TGA.panel && TGA.panel.parentNode) {
+      try { TGA.panel.parentNode.removeChild(TGA.panel); } catch (e) {}
+    }
+    tgaResetPanel(true);
+    host.setAttribute('data-tga-owner', TGA_INST);
+    if (!tgaBuildPanel(info, host, info.nav)) return;
+    tgaLoad(false);
+  }
+
+  function tgaObserve(doc, dlg) {
+    try {
+      if (TGA.moTarget === dlg) return;
+      if (TGA.mo) { try { TGA.mo.disconnect(); } catch (e) {} }
+      TGA.moTarget = dlg;
+      const MO = (doc.defaultView && doc.defaultView.MutationObserver) || window.MutationObserver;
+      if (!MO) return;
+      TGA.mo = new MO(() => {
+        if (TGA.moTimer) return;
+        TGA.moTimer = setTimeout(() => {
+          TGA.moTimer = 0;
+          try { tgaTick(); } catch (e) {}
+        }, 16);
+      });
+      TGA.mo.observe(dlg, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-selected'] });
+    } catch (e) {}
+  }
+
+  function tgaTick() {
+    let info = null;
+    for (const d of allDocs()) {
+      try {
+        info = tgaAssetDialog(d);
+        if (info) break;
+      } catch (e) {}
+    }
+    if (!info) {
+      if (TGA.mo) { try { TGA.mo.disconnect(); } catch (e) {} TGA.mo = null; TGA.moTarget = null; }
+      if (TGA.panel) tgaRemovePanel();
+      else if (TGA.dlg) tgaResetPanel(false);
+      return;
+    }
+    tgaObserve(info.doc, info.dlg);
+    if (info.side) {
+      tgaEnsure(info);
+    } else if (TGA.panel) {
+      tgaRemovePanel();
+    }
+  }
+
+  /* ============================== 原生「资产记录」增强：我的拍卖（竞拍中 / 关注竞拍 / 竞拍历史） ============================== */
+  const TGA_AUC_LS = 'tgtk:aucwatch:v1';
+  const TGA_AUC_WEEK = 7 * 86400000;
+  const TGA_AUC_INFO_TTL = 600000;
+  const TGA_AUC_STATUS = {
+    0: { text: '竞拍中', color: '#45d216' },
+    1: { text: '成功', color: '#ff658d' },
+    2: { text: '失败', color: '#d2d2d2' },
+  };
+  const TGA_AUC_WINFO = new Map();
+  const TGA_AUC_WJOBS = new Map();
+  let tgaAucWatchCache = null;
+  const TGA_AUC = {
+    doc: null,
+    dlg: null,
+    host: null,
+    panel: null,
+    ui: null,
+    loading: false,
+    busy: false,
+    error: '',
+    loadSeq: 0,
+    items: [],
+    detail: new Map(),
+    detailKey: '',
+    detailAt: 0,
+    watchDetailAt: 0,
+    view: 'live',
+    query: '',
+    sortKey: 'price',
+    sortDir: -1,
+    histStatus: 'all',
+    histWeek: 0,
+    batch: false,
+    sel: new Set(),
+    armed: false,
+    armTimer: 0,
+    note: '',
+    noteErr: false,
+    noteTimer: 0,
+    watchQuery: '',
+    watchResults: [],
+    watchSearching: false,
+    watchSeq: 0,
+    watchBusy: false,
+    watchTimer: 0,
+    wbatch: false,
+    wsel: new Set(),
+    warmed: false,
+    warmTimer: 0,
+    favOpen: false,
+    favSel: new Set(),
+    favFolder: '',
+    favQuery: '',
+    favMeta: null,
+    favBusy: false,
+    favSeq: 0,
+  };
+
+  function tgaAucPad2(n) {
+    return String(n).padStart(2, '0');
+  }
+  /** 竞拍周：周日 00:00 开始，到周六 24:00 结算（即下个周日 00:00） */
+  function tgaAucWeekStart(ms) {
+    const d = new Date(num(ms) || Date.now());
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - d.getDay());
+    return d.getTime();
+  }
+  function tgaAucLatestWeekStart(now) {
+    return tgaAucWeekStart(now || Date.now()) - TGA_AUC_WEEK;
+  }
+  function tgaAucDateText(ms) {
+    const d = new Date(ms);
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+  function tgaAucWeekLabel(start) {
+    const a = new Date(start);
+    const b = new Date(start + 6 * 86400000);
+    return tgaAucDateText(a.getTime()) + ' – ' + tgaAucDateText(b.getTime()) + (a.getFullYear() !== b.getFullYear() ? ('（' + b.getFullYear() + '年）') : '');
+  }
+  function tgaAucRangeLabel(start, endExcl) {
+    const a = new Date(start);
+    const b = new Date(endExcl - 86400000);
+    return tgaAucDateText(a.getTime()) + '–' + tgaAucDateText(b.getTime());
+  }
+
+  function tgaAucWatchList() {
+    if (Array.isArray(tgaAucWatchCache)) return tgaAucWatchCache;
+    tgaAucWatchCache = [];
+    try {
+      const raw = JSON.parse(localStorage.getItem(TGA_AUC_LS) || '[]');
+      if (Array.isArray(raw)) {
+        const seen = Object.create(null);
+        raw.forEach((x) => {
+          const id = String(x && typeof x === 'object' ? x.id : x);
+          if (/^\d+$/.test(id) && !seen[id]) { seen[id] = 1; tgaAucWatchCache.push(id); }
+        });
+      }
+    } catch (e) {}
+    return tgaAucWatchCache;
+  }
+  function tgaAucWatchSave() {
+    try { localStorage.setItem(TGA_AUC_LS, JSON.stringify(tgaAucWatchList())); } catch (e) {}
+  }
+  function tgaAucWatchAdd(ids) {
+    const list = tgaAucWatchList();
+    let n = 0;
+    (ids || []).forEach((x) => {
+      const id = String(x || '');
+      if (/^\d+$/.test(id) && !list.includes(id)) { list.push(id); n++; }
+    });
+    if (n) tgaAucWatchSave();
+    return n;
+  }
+  function tgaAucWatchDel(id) {
+    const list = tgaAucWatchList();
+    const i = list.indexOf(String(id));
+    if (i >= 0) { list.splice(i, 1); tgaAucWatchSave(); return true; }
+    return false;
+  }
+
+  /** 工具箱收藏夹（tgtk:favs:v2）里的全部角色 ID（去重，按出现顺序）。
+   *  优先用同作用域的 favs（可能刚改过、还没读盘）；没有就现读 localStorage。 */
+  function tgaAucFavIds() {
+    const ids = [];
+    const seen = Object.create(null);
+    const add = (x) => {
+      const id = String(x && typeof x === 'object' ? (x.id != null ? x.id : x.Id) : x);
+      if (/^\d+$/.test(id) && !seen[id]) { seen[id] = 1; ids.push(id); }
+    };
+    try {
+      if (Array.isArray(favs) && favs.length) {
+        favs.forEach((x) => add(x));
+        return ids;
+      }
+    } catch (e) {}
+    try {
+      const raw = JSON.parse(localStorage.getItem('tgtk:favs:v2') || 'null');
+      if (raw && Array.isArray(raw.items)) {
+        raw.items.forEach((x) => { if (x && !x.del) add(x); });
+      }
+    } catch (e) {}
+    if (!ids.length) {
+      try {
+        const old = JSON.parse(localStorage.getItem('tgtk:favs:v1') || '[]');
+        if (Array.isArray(old)) old.forEach((x) => add(x));
+      } catch (e) {}
+    }
+    return ids;
+  }
+
+  /** 关注角色的展示信息（名称 / 等级 / 头像 / 现价）与英灵殿持股（valhallaOf 自带缓存） */
+  function tgaAucWatchInfo(id, force) {
+    id = String(id);
+    const old = TGA_AUC_WINFO.get(id);
+    if (!force && old && old.at && Date.now() - old.at < TGA_AUC_INFO_TTL) return Promise.resolve(old);
+    if (TGA_AUC_WJOBS.has(id)) return TGA_AUC_WJOBS.get(id);
+    const prev = old || { id, name: (typeof nameCache !== 'undefined' && nameCache[id]) || '', lv: null, zero: 0, icon: '', current: null, vh: null, at: 0 };
+    TGA_AUC_WINFO.set(id, Object.assign({}, prev, { loading: true }));
+    const job = (async () => {
+      const info = Object.assign({}, prev, { id, loading: false });
+      try {
+        const c = await api('chara/' + id, { timeout: 15000 });
+        if (c) {
+          if (c.Name) { info.name = String(c.Name); try { nameCache[id] = info.name; } catch (e) {} }
+          if (c.Level !== undefined && c.Level !== null) info.lv = num(c.Level);
+          info.zero = num(c.ZeroCount);
+          if (c.Icon) info.icon = String(c.Icon);
+          if (c.Current !== undefined && c.Current !== null) info.current = num(c.Current);
+        }
+      } catch (e) {}
+      try {
+        // 直接现读英灵殿（tinygrail 账号）持股：刷新按钮能真正重查，不受其它功能缓存影响
+        const hold = await api('chara/user/' + id + '/tinygrail/false', { timeout: 15000 });
+        info.vh = hold ? num(hold.Total !== undefined && hold.Total !== null ? hold.Total : hold.Amount) : null;
+        // 拍卖底价也在同一接口的 Price（未开拍/无竞拍时为 0）
+        info.start = hold && hold.Price !== undefined && hold.Price !== null ? num(hold.Price) : null;
+      } catch (e) { info.vh = null; }
+      info.at = Date.now();
+      TGA_AUC_WINFO.set(id, info);
+      TGA_AUC_WJOBS.delete(id);
+      return info;
+    })();
+    TGA_AUC_WJOBS.set(id, job);
+    return job;
+  }
+
+  async function tgaAucLoadWatch(force) {
+    if (TGA_AUC.watchBusy) return;
+    const ids = tgaAucWatchList().slice();
+    if (!ids.length) return;
+    TGA_AUC.watchBusy = true;
+    try {
+      await mapLimit(ids, 4, (id) => tgaAucWatchInfo(id, force));
+      // 竞拍人数(State) / 竞拍股数(Type) 与我的竞拍价(Price) / 竞拍数(Amount)：
+      // chara/auction/list 按角色返回；缺的、强制刷新、或距上次拉取 >3 秒（可能刚参与过竞拍）就重查
+      const stale = force || !TGA_AUC.watchDetailAt || Date.now() - TGA_AUC.watchDetailAt > 3000;
+      const missing = ids.filter((id) => stale || !TGA_AUC.detail.has(String(id)));
+      if (missing.length) {
+        const got = new Set();
+        try {
+          const list = await api('chara/auction/list', {
+            method: 'POST',
+            body: JSON.stringify(missing.map(Number)),
+            timeout: 20000,
+          });
+          (Array.isArray(list) ? list : []).forEach((d) => {
+            if (d && d.CharacterId !== undefined && d.CharacterId !== null) {
+              const k = String(d.CharacterId);
+              got.add(k);
+              TGA_AUC.detail.set(k, d);
+            }
+          });
+          missing.forEach((id) => { if (!got.has(String(id))) TGA_AUC.detail.delete(String(id)); });
+          TGA_AUC.watchDetailAt = Date.now();
+        } catch (e) {}
+      }
+    } catch (e) {}
+    TGA_AUC.watchBusy = false;
+    if (TGA_AUC.panel && TGA_AUC.view === 'watch') {
+      try { tgaAucRenderList(); tgaAucRenderChrome(); } catch (e) {}
+    }
+  }
+
+  /** 关注列表排序：英灵殿持股多的排前面；没查到/0 的沉底；同数量按名字 */
+  function tgaAucWatchSorted() {
+    const ids = tgaAucWatchList().slice();
+    const infoOf = (id) => TGA_AUC_WINFO.get(id) || {};
+    ids.sort((a, b) => {
+      const va = num(infoOf(a).vh), vb = num(infoOf(b).vh);
+      const ha = infoOf(a).vh != null && va > 0, hb = infoOf(b).vh != null && vb > 0;
+      if (ha !== hb) return ha ? -1 : 1;
+      if (ha && hb && vb !== va) return vb - va;
+      const na = String(infoOf(a).name || nameCache[a] || '');
+      const nb = String(infoOf(b).name || nameCache[b] || '');
+      return na.localeCompare(nb, 'zh-CN') || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    return ids;
+  }
+
+  async function tgaAucSearchRoles(kw) {
+    const q = String(kw || '').trim();
+    if (!q) return [];
+    const numId = q.replace(/^#/, '');
+    if (/^\d+$/.test(numId)) {
+      try {
+        const c = await api('chara/list', { method: 'POST', body: JSON.stringify([Number(numId)]), timeout: 15000 });
+        const it = Array.isArray(c) && c[0] ? c[0] : null;
+        if (it && (it.Name || it.Id)) {
+          return [{ id: String(it.Id != null ? it.Id : numId), name: String(it.Name || ('#' + numId)), lv: it.Level == null ? null : num(it.Level) }];
+        }
+      } catch (e) {}
+    }
+    try {
+      const arr = await searchChara(q);
+      return (arr || []).slice(0, 12).map((x) => ({ id: String(x.id), name: String(x.name || ('#' + x.id)), lv: x.lv }));
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /** 输入的纯数字 ID 批处理：用 chara/list 校验存在性并拿名字/等级 */
+  async function tgaAucCheckIds(ids) {
+    const out = [];
+    const nums = (ids || []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0);
+    for (let i = 0; i < nums.length; i += 50) {
+      try {
+        const arr = await api('chara/list', { method: 'POST', body: JSON.stringify(nums.slice(i, i + 50)), timeout: 20000 });
+        (Array.isArray(arr) ? arr : []).forEach((c) => {
+          if (!c) return;
+          const id = String(c.Id != null ? c.Id : c.id != null ? c.id : '');
+          if (!/^\d+$/.test(id)) return;
+          if (!c.Name) return;
+          out.push({ id, name: String(c.Name), lv: c.Level == null ? null : num(c.Level) });
+          try { nameCache[id] = String(c.Name); } catch (e) {}
+        });
+      } catch (e) {}
+    }
+    return out;
+  }
+
+  function tgaAucNorm(it) {
+    const cid = String(it && (it.CharacterId !== undefined && it.CharacterId !== null ? it.CharacterId : it.Id) || '');
+    let state = 2;
+    if (it && it.State !== undefined && it.State !== null && it.State !== '') state = num(it.State);
+    return {
+      aid: num(it && it.Id),
+      cid,
+      name: String((it && (it.Name || it.CharacterName)) || (typeof nameCache !== 'undefined' && nameCache[cid]) || ('#' + cid)),
+      icon: String((it && it.Icon) || ''),
+      level: it && it.Level !== undefined && it.Level !== null ? num(it.Level) : null,
+      zero: num(it && it.ZeroCount),
+      state,
+      price: num(it && it.Price),
+      amount: num(it && it.Amount),
+      start: num(it && it.Start),
+      vh: num(it && it.Type),
+      bid: (it && it.Bid) || '',
+      bidMs: tgaMs(it && it.Bid),
+      order: 0,
+    };
+  }
+
+  function tgaAucWeekOptions() {
+    const latest = tgaAucLatestWeekStart(Date.now());
+    let oldest = latest;
+    TGA_AUC.items.forEach((r) => {
+      if (r.state !== 0 && r.bidMs) {
+        const w = tgaAucWeekStart(r.bidMs);
+        if (w < oldest) oldest = w;
+      }
+    });
+    const floor = latest - 52 * TGA_AUC_WEEK;
+    if (oldest < floor) oldest = floor;
+    const weeks = [];
+    for (let w = latest; w >= oldest; w -= TGA_AUC_WEEK) weeks.push(w);
+    if (TGA_AUC.histWeek && !weeks.includes(TGA_AUC.histWeek)) {
+      weeks.push(TGA_AUC.histWeek);
+      weeks.sort((a, b) => b - a);
+    }
+    return weeks;
+  }
+
+  function tgaAucPickHistWeek(rows) {
+    const latest = tgaAucLatestWeekStart(Date.now());
+    let best = 0;
+    (rows || []).forEach((r) => {
+      if (r.state !== 0 && r.bidMs) {
+        const w = tgaAucWeekStart(r.bidMs);
+        if (w <= latest && w > best) best = w;
+      }
+    });
+    return best || latest;
+  }
+
+  function tgaAucSetNote(text, err, autoClear) {
+    TGA_AUC.note = String(text || '');
+    TGA_AUC.noteErr = !!err;
+    if (TGA_AUC.noteTimer) { clearTimeout(TGA_AUC.noteTimer); TGA_AUC.noteTimer = 0; }
+    if (text && autoClear) {
+      TGA_AUC.noteTimer = setTimeout(() => {
+        TGA_AUC.noteTimer = 0;
+        TGA_AUC.note = '';
+        TGA_AUC.noteErr = false;
+        try { tgaAucSyncNote(); } catch (e) {}
+      }, 3500);
+    }
+    tgaAucSyncNote();
+  }
+  function tgaAucSyncNote() {
+    const n = TGA_AUC.ui && TGA_AUC.ui.note;
+    if (!n) return;
+    n.textContent = TGA_AUC.note;
+    n.className = 'tgtk-bidnote' + (TGA_AUC.note ? ' show' : '') + (TGA_AUC.noteErr ? ' err' : '');
+  }
+
+  async function tgaAucLoad(force) {
+    if (TGA_AUC.loading || TGA_AUC.busy) return;
+    const seq = ++TGA_AUC.loadSeq;
+    TGA_AUC.loading = true;
+    TGA_AUC.error = '';
+    tgaAucRenderAll();
+    try {
+      const rawItems = [];
+      let page = 1;
+      let tp = 1;
+      let total = 0;
+      let got = 0;
+      for (let guard = 0; guard < 8; guard++) {
+        const v = await api('chara/user/auction/' + page + '/400', { timeout: 30000 });
+        if (seq !== TGA_AUC.loadSeq) return;
+        const arr = Array.isArray(v) ? v : ((v && v.Items) || []);
+        total = Math.max(total, num(v && v.TotalItems) || 0);
+        tp = Math.max(1, num(v && v.TotalPages) || 1);
+        got += arr.length;
+        arr.forEach((it) => { if (it) rawItems.push(it); });
+        if (!arr.length) break;
+        if (page >= tp && (total ? got >= total : true)) break;
+        page++;
+      }
+      const rows = rawItems.map(tgaAucNorm).filter((r) => r.cid);
+      rows.forEach((r, i) => { r.order = i; });
+      TGA_AUC.items = rows;
+      if (!TGA_AUC.histWeek) TGA_AUC.histWeek = tgaAucPickHistWeek(rows);
+      else if (tgaAucWeekOptions().indexOf(TGA_AUC.histWeek) < 0) TGA_AUC.histWeek = tgaAucPickHistWeek(rows);
+      // 竞拍中：补一次 auction/list（竞拍人数 State / 竞拍数量 Type）
+      const liveCids = [];
+      const seen = Object.create(null);
+      rows.forEach((r) => { if (r.state === 0 && !seen[r.cid]) { seen[r.cid] = 1; liveCids.push(r.cid); } });
+      const key = liveCids.slice().sort().join(',');
+      if (liveCids.length && (force || key !== TGA_AUC.detailKey || !TGA_AUC.detailAt || Date.now() - TGA_AUC.detailAt > 30000)) {
+        let map = new Map();
+        let ok = false;
+        try {
+          const list = await api('chara/auction/list', {
+            method: 'POST',
+            body: JSON.stringify(liveCids.map(Number)),
+            timeout: 20000,
+          });
+          (Array.isArray(list) ? list : []).forEach((d) => {
+            if (d && d.CharacterId !== undefined && d.CharacterId !== null) map.set(String(d.CharacterId), d);
+          });
+          ok = true;
+        } catch (e) {
+          map = TGA_AUC.detail;
+        }
+        if (seq !== TGA_AUC.loadSeq) return;
+        TGA_AUC.detail = map;
+        TGA_AUC.detailKey = ok ? key : '';
+        TGA_AUC.detailAt = Date.now();
+      } else if (!liveCids.length) {
+        TGA_AUC.detail = new Map();
+        TGA_AUC.detailKey = '';
+        TGA_AUC.detailAt = Date.now();
+      }
+      TGA_AUC.loading = false;
+      tgaAucRenderAll();
+      if (TGA_AUC.view === 'watch' && tgaAucWatchList().length) tgaAucLoadWatch(false);
+    } catch (e) {
+      if (seq !== TGA_AUC.loadSeq) return;
+      TGA_AUC.loading = false;
+      TGA_AUC.error = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      tgaAucRenderAll();
+    }
+  }
+
+  function tgaAucSortList(list) {
+    const key = TGA_AUC.sortKey === 'amount' ? 'amount' : 'price';
+    const dir = TGA_AUC.sortDir < 0 ? -1 : 1;
+    list.sort((a, b) => {
+      const d = ((num(a[key]) - num(b[key])) * dir);
+      if (d) return d;
+      if ((b.bidMs || 0) !== (a.bidMs || 0)) return (b.bidMs || 0) - (a.bidMs || 0);
+      return (a.order || 0) - (b.order || 0);
+    });
+    return list;
+  }
+
+  function tgaAucQueryMatch(r) {
+    const q = String(TGA_AUC.query || '').trim().toLowerCase();
+    if (!q) return true;
+    return String(r.name || '').toLowerCase().includes(q) || String(r.cid).includes(q);
+  }
+
+  function tgaAucLiveData() {
+    const all = TGA_AUC.items.filter((r) => r.state === 0);
+    const list = tgaAucSortList(all.filter(tgaAucQueryMatch));
+    return { all, list };
+  }
+
+  function tgaAucHistBase(weekStart) {
+    const start = weekStart || TGA_AUC.histWeek || tgaAucLatestWeekStart(Date.now());
+    const end = start + TGA_AUC_WEEK;
+    return TGA_AUC.items.filter((r) => r.state !== 0 && r.bidMs >= start && r.bidMs < end);
+  }
+
+  function tgaAucHistData() {
+    const base = tgaAucHistBase();
+    const st = TGA_AUC.histStatus;
+    let list = base.filter((r) => st === 'all' || (st === 'ok' ? r.state === 1 : r.state === 2));
+    list = tgaAucSortList(list.filter(tgaAucQueryMatch));
+    return { base, list };
+  }
+
+  function tgaAucCalcLive() {
+    const live = TGA_AUC.items.filter((r) => r.state === 0);
+    const cids = new Set();
+    let money = 0, shares = 0;
+    live.forEach((r) => { cids.add(r.cid); money += r.price * r.amount; shares += r.amount; });
+    return { chars: cids.size, records: live.length, money, shares };
+  }
+
+  /** 竞拍历史汇总：只汇总当前选择的那一周（周日 00:00 ~ 周六 24:00） */
+  function tgaAucCalcHist() {
+    const start = TGA_AUC.histWeek || tgaAucLatestWeekStart(Date.now());
+    const end = start + TGA_AUC_WEEK;
+    const cids = new Set();
+    let money = 0, shares = 0, ok = 0, fail = 0;
+    TGA_AUC.items.forEach((r) => {
+      if (r.state === 0 || !r.bidMs || r.bidMs < start || r.bidMs >= end) return;
+      cids.add(r.cid);
+      money += r.price * r.amount;
+      shares += r.amount;
+      if (r.state === 1) ok++;
+      else fail++;
+    });
+    return { start, end, rangeText: tgaAucRangeLabel(start, end), chars: cids.size, money, shares, ok, fail };
+  }
+
+  function tgaAucTeardown(keepCache) {
+    try { if (TGA_AUC.ui && TGA_AUC.ui.favPop && TGA_AUC.ui.favPop.parentNode) TGA_AUC.ui.favPop.parentNode.removeChild(TGA_AUC.ui.favPop); } catch (e) {}
+    try { if (TGA_AUC.ui && TGA_AUC.ui.sugBox && TGA_AUC.ui.sugBox.parentNode) TGA_AUC.ui.sugBox.parentNode.removeChild(TGA_AUC.ui.sugBox); } catch (e) {}
+    if (TGA_AUC.armTimer) { clearTimeout(TGA_AUC.armTimer); TGA_AUC.armTimer = 0; }
+    if (TGA_AUC.warmTimer) { clearTimeout(TGA_AUC.warmTimer); TGA_AUC.warmTimer = 0; }
+    if (TGA_AUC.noteTimer) { clearTimeout(TGA_AUC.noteTimer); TGA_AUC.noteTimer = 0; }
+    if (TGA_AUC.watchTimer) { clearTimeout(TGA_AUC.watchTimer); TGA_AUC.watchTimer = 0; }
+    TGA_AUC.loadSeq++;
+    TGA_AUC.doc = null;
+    TGA_AUC.dlg = null;
+    TGA_AUC.host = null;
+    TGA_AUC.panel = null;
+    TGA_AUC.ui = null;
+    TGA_AUC.loading = false;
+    TGA_AUC.busy = false;
+    TGA_AUC.error = '';
+    TGA_AUC.items = [];
+    TGA_AUC.detail = new Map();
+    TGA_AUC.detailKey = '';
+    TGA_AUC.detailAt = 0;
+    TGA_AUC.view = 'live';
+    TGA_AUC.query = '';
+    TGA_AUC.sortKey = 'price';
+    TGA_AUC.sortDir = -1;
+    TGA_AUC.histStatus = 'all';
+    TGA_AUC.histWeek = 0;
+    TGA_AUC.batch = false;
+    TGA_AUC.sel.clear();
+    TGA_AUC.armed = false;
+    TGA_AUC.note = '';
+    TGA_AUC.noteErr = false;
+    TGA_AUC.watchQuery = '';
+    TGA_AUC.watchResults = [];
+    TGA_AUC.watchSearching = false;
+    TGA_AUC.watchSeq++;
+    TGA_AUC.favSeq++;
+    TGA_AUC.watchBusy = false;
+    TGA_AUC.wbatch = false;
+    TGA_AUC.wsel.clear();
+    TGA_AUC.warmed = false;
+    TGA_AUC.favOpen = false;
+    TGA_AUC.favSel.clear();
+    TGA_AUC.favFolder = '';
+    TGA_AUC.favQuery = '';
+    TGA_AUC.favMeta = null;
+    TGA_AUC.favBusy = false;
+    TGA_AUC.watchDetailAt = 0;
+    if (!keepCache) TGA_AUC_WINFO.clear();
+  }
+
+  function tgaAucSortOptions(doc, sort) {
+    [['price', '出价'], ['amount', '股数']].forEach(([v, t]) => {
+      const op = doc.createElement('option');
+      op.value = v;
+      op.textContent = t;
+      sort.appendChild(op);
+    });
+  }
+
+  function tgaAucBuild(info, host) {
+    const doc = info.doc;
+    tgaStyle(doc);
+    host.setAttribute('data-tgtk-orders', '1');
+    const panel = tgaEl(doc, 'div', 'tgtk-bidpanel tgtk-aucpanel');
+    panel.id = 'tgtk-bidpanel';
+    panel.dataset.side = 'auction';
+    if (info.nav) tgaApplyVars(panel, info.nav);
+
+    const bar = tgaEl(doc, 'div');
+    bar.id = 'tgtk-bidbar';
+
+    const views = tgaEl(doc, 'div', 'tgtk-bidseg tgtk-aucviews');
+    const mkView = (v, text) => {
+      const b = tgaEl(doc, 'button', '', text);
+      b.type = 'button';
+      b.dataset.view = v;
+      b.id = 'tgtk-aucview-' + v;
+      return b;
+    };
+    const bLive = mkView('live', '竞拍中');
+    const bWatch = mkView('watch', '关注竞拍');
+    const bHist = mkView('hist', '竞拍历史');
+    views.appendChild(bLive);
+    views.appendChild(bWatch);
+    views.appendChild(bHist);
+    const vrow = tgaEl(doc, 'div', 'tgtk-aucvrow');
+    const vsp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    const histCtrl = tgaEl(doc, 'div', 'tgtk-auchistctrl');
+    vrow.appendChild(views);
+    vrow.appendChild(vsp);
+    vrow.appendChild(histCtrl);
+    bar.appendChild(vrow);
+
+    const mkSortWrap = (doc, sort) => {
+      const w = tgaEl(doc, 'label', 'tgtk-bidsortwrap');
+      w.appendChild(tgaEl(doc, 'span', '', '排序'));
+      w.appendChild(sort);
+      return w;
+    };
+    const mkBtn = (id, cls, text) => {
+      const b = tgaEl(doc, 'button', cls, text);
+      b.type = 'button';
+      if (id) b.id = id;
+      return b;
+    };
+
+    /* ---- 竞拍中 ---- */
+    const liveWrap = tgaEl(doc, 'div', 'tgtk-aucbar');
+    liveWrap.dataset.view = 'live';
+    const liveR1 = tgaEl(doc, 'div', 'tgtk-bidbar-r1');
+    const liveSearch = tgaEl(doc, 'input', 'tgtk-bidsearch');
+    liveSearch.type = 'text';
+    liveSearch.placeholder = '搜索角色名 / ID';
+    liveSearch.setAttribute('aria-label', '搜索角色名或 ID');
+    liveSearch.id = 'tgtk-auc-livesearch';
+    const liveSp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    const liveSort = tgaEl(doc, 'select', 'tgtk-bidsort');
+    liveSort.setAttribute('aria-label', '排序方式');
+    tgaAucSortOptions(doc, liveSort);
+    const liveDir = mkBtn(null, 'tgtk-bidbtn tgtk-biddir', '↓');
+    const liveRefresh = mkBtn('tgtk-auc-liverefresh', 'tgtk-bidbtn', '↻');
+    liveRefresh.title = '刷新';
+    const batchBtn = mkBtn('tgtk-aucbatchbtn', 'tgtk-bidbtn tpri', '批量取消');
+    liveR1.appendChild(liveSearch);
+    liveR1.appendChild(liveSp);
+    liveR1.appendChild(mkSortWrap(doc, liveSort));
+    liveR1.appendChild(liveDir);
+    liveR1.appendChild(liveRefresh);
+    liveR1.appendChild(batchBtn);
+    liveWrap.appendChild(liveR1);
+
+    const liveR2 = tgaEl(doc, 'div', 'tgtk-bidbar-r2');
+    liveR2.appendChild(tgaEl(doc, 'span', 'tgtk-bidtip', '选择要取消的竞拍：'));
+    const selInfo = tgaEl(doc, 'span', 'tgtk-bidselinfo');
+    const selAll = mkBtn('tgtk-aucselall', 'tgtk-bidbtn', '全选当前');
+    const doBtn = mkBtn('tgtk-aucdo', 'tgtk-bidbtn', '取消(0)');
+    const cancelBatch = mkBtn('tgtk-aucbatchcancel', 'tgtk-bidbtn', '退出');
+    liveR2.appendChild(selInfo);
+    liveR2.appendChild(selAll);
+    liveR2.appendChild(doBtn);
+    liveR2.appendChild(cancelBatch);
+    liveWrap.appendChild(liveR2);
+
+    const liveSum = tgaEl(doc, 'div', 'tgtk-bidsum show tgtk-aucsum');
+    liveSum.id = 'tgtk-aucsum-live';
+    liveWrap.appendChild(liveSum);
+    bar.appendChild(liveWrap);
+
+    /* ---- 竞拍历史 ---- */
+    const histWrap = tgaEl(doc, 'div', 'tgtk-aucbar');
+    histWrap.dataset.view = 'hist';
+    const histR1 = tgaEl(doc, 'div', 'tgtk-bidbar-r1');
+    const histSearch = tgaEl(doc, 'input', 'tgtk-bidsearch');
+    histSearch.type = 'text';
+    histSearch.placeholder = '搜索角色名 / ID';
+    histSearch.setAttribute('aria-label', '搜索角色名或 ID');
+    histSearch.id = 'tgtk-auc-histsearch';
+    const histSort = tgaEl(doc, 'select', 'tgtk-bidsort');
+    histSort.setAttribute('aria-label', '排序方式');
+    tgaAucSortOptions(doc, histSort);
+    const histDir = mkBtn(null, 'tgtk-bidbtn tgtk-biddir', '↓');
+    const histRefresh = mkBtn('tgtk-auc-histrefresh', 'tgtk-bidbtn', '↻');
+    histRefresh.title = '刷新';
+    const stSeg = tgaEl(doc, 'div', 'tgtk-bidseg');
+    const mkSt = (v, text) => {
+      const b = mkBtn('tgtk-aucst-' + v, '', text);
+      b.dataset.st = v;
+      return b;
+    };
+    const stAll = mkSt('all', '全部');
+    const stOk = mkSt('ok', '成功');
+    const stFail = mkSt('fail', '失败');
+    stSeg.appendChild(stAll);
+    stSeg.appendChild(stOk);
+    stSeg.appendChild(stFail);
+    const weekPrev = mkBtn('tgtk-aucweekprev', 'tgtk-bidbtn', '‹');
+    weekPrev.title = '更早一周';
+    const weekSel = tgaEl(doc, 'select', 'tgtk-bidsort tgtk-aucweek');
+    weekSel.setAttribute('aria-label', '选择周');
+    const weekNext = mkBtn('tgtk-aucweeknext', 'tgtk-bidbtn', '›');
+    weekNext.title = '更新一周';
+    const histSp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    histR1.appendChild(histSearch);
+    histR1.appendChild(histSp);
+    // 历史筛选（全部/成功/失败）紧挨在「排序」左边
+    histR1.appendChild(stSeg);
+    histR1.appendChild(mkSortWrap(doc, histSort));
+    histR1.appendChild(histDir);
+    histR1.appendChild(histRefresh);
+    // 周切换：放到顶部与「竞拍中/关注竞拍/竞拍历史」同一行的右侧
+    histCtrl.appendChild(weekPrev);
+    histCtrl.appendChild(weekSel);
+    histCtrl.appendChild(weekNext);
+    histWrap.appendChild(histR1);
+
+    const histSum = tgaEl(doc, 'div', 'tgtk-bidsum show tgtk-aucsum');
+    histSum.id = 'tgtk-aucsum-hist';
+    histWrap.appendChild(histSum);
+    bar.appendChild(histWrap);
+
+    /* ---- 关注竞拍 ---- */
+    const watchWrap = tgaEl(doc, 'div', 'tgtk-aucbar');
+    watchWrap.dataset.view = 'watch';
+    const watchR1 = tgaEl(doc, 'div', 'tgtk-bidbar-r1');
+    const watchSearch = tgaEl(doc, 'input', 'tgtk-bidsearch');
+    watchSearch.type = 'text';
+    watchSearch.placeholder = '搜索角色名 / ID 添加关注';
+    watchSearch.setAttribute('aria-label', '搜索角色名或 ID');
+    watchSearch.id = 'tgtk-auc-watchsearch';
+    const addBtn = mkBtn('tgtk-aucwatch-add', 'tgtk-bidbtn tpri', '添加');
+    const favBtn = mkBtn('tgtk-aucwatch-fav', 'tgtk-bidbtn tgtk-aucstar', '★');
+    favBtn.title = '从收藏夹按收藏夹添加关注';
+    favBtn.setAttribute('aria-label', '从收藏夹添加关注');
+    const watchSp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    const watchCount = tgaEl(doc, 'span', 'tgtk-bidcount');
+    const watchBatchBtn = mkBtn('tgtk-aucwatch-batchbtn', 'tgtk-bidbtn', '批量取消');
+    watchBatchBtn.title = '批量取消关注';
+    const watchRefresh = mkBtn('tgtk-auc-watchrefresh', 'tgtk-bidbtn', '↻');
+    watchRefresh.title = '刷新英灵殿持股';
+    watchR1.appendChild(watchSearch);
+    watchR1.appendChild(addBtn);
+    watchR1.appendChild(favBtn);
+    watchR1.appendChild(watchSp);
+    watchR1.appendChild(watchCount);
+    watchR1.appendChild(watchBatchBtn);
+    watchR1.appendChild(watchRefresh);
+    watchWrap.appendChild(watchR1);
+
+    const watchR2 = tgaEl(doc, 'div', 'tgtk-aucwbar-r2');
+    watchR2.appendChild(tgaEl(doc, 'span', 'tgtk-bidtip', '选择要取消关注的角色：'));
+    const wselInfo = tgaEl(doc, 'span', 'tgtk-bidselinfo');
+    const wselAll = mkBtn('tgtk-aucwselall', 'tgtk-bidbtn', '全选当前');
+    const wdoBtn = mkBtn('tgtk-aucwdo', 'tgtk-bidbtn', '取消关注(0)');
+    const wcancelBatch = mkBtn('tgtk-aucwbatchcancel', 'tgtk-bidbtn', '退出');
+    watchR2.appendChild(wselInfo);
+    watchR2.appendChild(wselAll);
+    watchR2.appendChild(wdoBtn);
+    watchR2.appendChild(wcancelBatch);
+    watchWrap.appendChild(watchR2);
+
+    const sugBox = tgaEl(doc, 'div', 'tgtk-aucsug');
+    sugBox.id = 'tgtk-aucsug';
+    sugBox.style.display = 'none';
+    info.dlg.appendChild(sugBox);
+    const favPop = tgaEl(doc, 'div', 'tgtk-aufavpop');
+    favPop.id = 'tgtk-aufavpop';
+    favPop.style.display = 'none';
+    info.dlg.appendChild(favPop);
+    bar.appendChild(watchWrap);
+
+    // 点击浮层/输入框以外的地方：收起收藏夹浮层 / 清掉搜索联想
+    if (!doc.__tgaFloatDown) {
+      const onFloatDown = (e) => {
+        try {
+          const t = e.target;
+          const closest = t && t.closest ? (sel) => t.closest(sel) : () => null;
+          if (TGA_AUC.favOpen && !closest('.tgtk-aufavpop') && !closest('#tgtk-aucwatch-fav')) {
+            TGA_AUC.favOpen = false;
+            tgaAucRenderAll();
+          }
+          if (TGA_AUC.watchQuery && TGA_AUC.view === 'watch' && !closest('.tgtk-aucsug') && !closest('#tgtk-auc-watchsearch')) {
+            TGA_AUC.watchQuery = '';
+            TGA_AUC.watchResults = [];
+            TGA_AUC.watchSearching = false;
+            TGA_AUC.watchSeq++;
+            if (TGA_AUC.ui && TGA_AUC.ui.watchSearch) TGA_AUC.ui.watchSearch.value = '';
+            tgaAucRenderSug();
+            tgaAucRenderChrome();
+          }
+        } catch (er) {}
+      };
+      doc.__tgaFloatDown = onFloatDown;
+      doc.addEventListener('mousedown', onFloatDown);
+    }
+
+    const note = tgaEl(doc, 'div', 'tgtk-bidnote');
+    bar.appendChild(note);
+    panel.appendChild(bar);
+
+    const list = tgaEl(doc, 'ul', 'tgtk-bidlist');
+    list.id = 'tgtk-bidlist';
+    panel.appendChild(list);
+    const pager = tgaEl(doc, 'div', 'tgtk-bidpager');
+    pager.id = 'tgtk-bidpager';
+    panel.appendChild(pager);
+
+    host.appendChild(panel);
+
+    TGA_AUC.doc = doc;
+    TGA_AUC.dlg = info.dlg;
+    TGA_AUC.host = host;
+    TGA_AUC.panel = panel;
+    TGA_AUC.ui = {
+      panel, bar, views, vrow, histCtrl, bLive, bWatch, bHist,
+      liveWrap, liveSearch, liveSort, liveDir, liveRefresh, batchBtn, liveR2, selInfo, selAll, doBtn, cancelBatch, liveSum,
+      histWrap, histSearch, histSort, histDir, histRefresh, stSeg, stAll, stOk, stFail, weekPrev, weekSel, weekNext, histSum,
+      watchWrap, watchSearch, addBtn, favBtn, watchCount, watchBatchBtn, watchRefresh, watchR2, wselInfo, wselAll, wdoBtn, wcancelBatch, sugBox, favPop,
+      note, list, pager,
+    };
+    // 让通用清理 / 角色点击复用 TGA 的宿主跟踪
+    TGA.doc = doc;
+    TGA.dlg = info.dlg;
+    TGA.host = host;
+    TGA.side = 'auction';
+    TGA.panel = panel;
+
+    const setView = (v) => {
+      if (TGA_AUC.busy || TGA_AUC.view === v) return;
+      TGA_AUC.view = v;
+      TGA_AUC.query = '';
+      liveSearch.value = '';
+      histSearch.value = '';
+      if (v !== 'live' && TGA_AUC.batch) { TGA_AUC.batch = false; TGA_AUC.sel.clear(); TGA_AUC.armed = false; clearTimeout(TGA_AUC.armTimer); }
+      if (v !== 'watch' && TGA_AUC.wbatch) { TGA_AUC.wbatch = false; TGA_AUC.wsel.clear(); TGA_AUC.warmed = false; clearTimeout(TGA_AUC.warmTimer); }
+      TGA_AUC.favOpen = false;
+      tgaAucSetNote('');
+      if (v === 'watch') tgaAucLoadWatch(false);
+      tgaAucRenderAll();
+    };
+    bLive.addEventListener('click', () => setView('live'));
+    bWatch.addEventListener('click', () => setView('watch'));
+    bHist.addEventListener('click', () => setView('hist'));
+
+    const onQuery = (inp) => {
+      TGA_AUC.query = inp.value || '';
+      if (TGA_AUC.batch) {
+        TGA_AUC.sel.clear();
+        TGA_AUC.armed = false;
+        clearTimeout(TGA_AUC.armTimer);
+      }
+      tgaAucRenderAll();
+    };
+    liveSearch.addEventListener('input', () => onQuery(liveSearch));
+    histSearch.addEventListener('input', () => onQuery(histSearch));
+    const onSort = (sel) => {
+      TGA_AUC.sortKey = sel.value === 'amount' ? 'amount' : 'price';
+      tgaAucRenderAll();
+    };
+    liveSort.addEventListener('change', () => onSort(liveSort));
+    histSort.addEventListener('change', () => onSort(histSort));
+    const onDir = () => {
+      TGA_AUC.sortDir = TGA_AUC.sortDir < 0 ? 1 : -1;
+      tgaAucRenderAll();
+    };
+    liveDir.addEventListener('click', onDir);
+    histDir.addEventListener('click', onDir);
+    const onRefresh = () => {
+      if (TGA_AUC.loading || TGA_AUC.busy) return;
+      TGA_AUC.detailKey = '';
+      tgaAucLoad(true);
+    };
+    liveRefresh.addEventListener('click', onRefresh);
+    histRefresh.addEventListener('click', onRefresh);
+
+    batchBtn.addEventListener('click', () => {
+      if (TGA_AUC.loading || TGA_AUC.busy || TGA_AUC.error) return;
+      TGA_AUC.batch = true;
+      TGA_AUC.sel.clear();
+      TGA_AUC.armed = false;
+      clearTimeout(TGA_AUC.armTimer);
+      tgaAucSetNote('');
+      tgaAucRenderAll();
+    });
+    selAll.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      const listNow = tgaAucLiveData().list;
+      const aids = [];
+      listNow.forEach((r) => { if (r.aid) aids.push(r.aid); });
+      const all = aids.length > 0 && aids.every((id) => TGA_AUC.sel.has(id));
+      if (all) aids.forEach((id) => TGA_AUC.sel.delete(id));
+      else aids.forEach((id) => TGA_AUC.sel.add(id));
+      TGA_AUC.armed = false;
+      clearTimeout(TGA_AUC.armTimer);
+      tgaAucRenderAll();
+    });
+    doBtn.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      const n = TGA_AUC.sel.size;
+      if (!n) return;
+      if (!TGA_AUC.armed) {
+        TGA_AUC.armed = true;
+        clearTimeout(TGA_AUC.armTimer);
+        TGA_AUC.armTimer = setTimeout(() => { TGA_AUC.armed = false; try { tgaAucRenderChrome(); } catch (e) {} }, 4000);
+        tgaAucRenderChrome();
+        return;
+      }
+      TGA_AUC.armed = false;
+      clearTimeout(TGA_AUC.armTimer);
+      tgaAucRunCancel();
+    });
+    cancelBatch.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      TGA_AUC.batch = false;
+      TGA_AUC.sel.clear();
+      TGA_AUC.armed = false;
+      clearTimeout(TGA_AUC.armTimer);
+      tgaAucSetNote('');
+      tgaAucRenderAll();
+    });
+
+    const onStatus = (v) => {
+      if (TGA_AUC.histStatus === v) return;
+      TGA_AUC.histStatus = v;
+      tgaAucRenderAll();
+    };
+    stAll.addEventListener('click', () => onStatus('all'));
+    stOk.addEventListener('click', () => onStatus('ok'));
+    stFail.addEventListener('click', () => onStatus('fail'));
+    const stepWeek = (delta) => {
+      if (TGA_AUC.busy) return;
+      const opts = tgaAucWeekOptions();
+      const i = opts.indexOf(TGA_AUC.histWeek);
+      const j = i < 0 ? 0 : i + delta;
+      if (j < 0 || j >= opts.length) return;
+      TGA_AUC.histWeek = opts[j];
+      tgaAucRenderAll();
+    };
+    weekPrev.addEventListener('click', () => stepWeek(1));
+    weekNext.addEventListener('click', () => stepWeek(-1));
+    weekSel.addEventListener('change', () => {
+      const w = Number(weekSel.value);
+      if (w && w !== TGA_AUC.histWeek) { TGA_AUC.histWeek = w; tgaAucRenderAll(); }
+    });
+    watchBatchBtn.addEventListener('click', () => {
+      if (TGA_AUC.busy || TGA_AUC.watchBusy) return;
+      if (!tgaAucWatchList().length) return;
+      TGA_AUC.wbatch = true;
+      TGA_AUC.wsel.clear();
+      TGA_AUC.warmed = false;
+      clearTimeout(TGA_AUC.warmTimer);
+      TGA_AUC.favOpen = false;
+      tgaAucSetNote('');
+      tgaAucRenderAll();
+    });
+    wselAll.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      const ids = tgaAucWatchList().slice();
+      const all = ids.length > 0 && ids.every((id) => TGA_AUC.wsel.has(id));
+      if (all) ids.forEach((id) => TGA_AUC.wsel.delete(id));
+      else ids.forEach((id) => TGA_AUC.wsel.add(id));
+      TGA_AUC.warmed = false;
+      clearTimeout(TGA_AUC.warmTimer);
+      tgaAucRenderAll();
+    });
+    wdoBtn.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      const n = TGA_AUC.wsel.size;
+      if (!n) return;
+      if (!TGA_AUC.warmed) {
+        TGA_AUC.warmed = true;
+        clearTimeout(TGA_AUC.warmTimer);
+        TGA_AUC.warmTimer = setTimeout(() => { TGA_AUC.warmed = false; try { tgaAucRenderChrome(); } catch (e) {} }, 4000);
+        tgaAucRenderChrome();
+        return;
+      }
+      TGA_AUC.warmed = false;
+      clearTimeout(TGA_AUC.warmTimer);
+      tgaAucRunWatchUnwatch();
+    });
+    wcancelBatch.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      TGA_AUC.wbatch = false;
+      TGA_AUC.wsel.clear();
+      TGA_AUC.warmed = false;
+      clearTimeout(TGA_AUC.warmTimer);
+      tgaAucSetNote('');
+      tgaAucRenderAll();
+    });
+
+    watchSearch.addEventListener('input', () => {
+      TGA_AUC.watchQuery = watchSearch.value || '';
+      const seq = ++TGA_AUC.watchSeq;
+      if (TGA_AUC.watchTimer) { clearTimeout(TGA_AUC.watchTimer); TGA_AUC.watchTimer = 0; }
+      const q = TGA_AUC.watchQuery.trim();
+      if (!q) { TGA_AUC.watchResults = []; TGA_AUC.watchSearching = false; tgaAucRenderSug(); tgaAucRenderChrome(); return; }
+      TGA_AUC.watchSearching = true;
+      tgaAucRenderSug();
+      TGA_AUC.watchTimer = setTimeout(async () => {
+        TGA_AUC.watchTimer = 0;
+        const res = await tgaAucSearchRoles(q);
+        if (seq !== TGA_AUC.watchSeq) return;
+        TGA_AUC.watchResults = res;
+        TGA_AUC.watchSearching = false;
+        tgaAucRenderSug();
+        tgaAucRenderChrome();
+      }, 260);
+    });
+    watchSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); tgaAucSubmitWatchInput(); }
+    });
+    addBtn.addEventListener('click', () => tgaAucSubmitWatchInput());
+    favBtn.addEventListener('click', () => tgaAucToggleFavPop());
+    watchRefresh.addEventListener('click', () => {
+      if (TGA_AUC.busy) return;
+      tgaAucLoadWatch(true);
+    });
+
+    tgaAucRenderAll();
+    tgaAucLoad(false);
+    if (TGA_AUC.view === 'watch' && tgaAucWatchList().length) tgaAucLoadWatch(false);
+    return true;
+  }
+
+  function tgaAucSumSet(box, parts) {
+    if (!box) return;
+    const doc = box.ownerDocument;
+    box.textContent = '';
+    (parts || []).forEach((p) => {
+      if (p === null || p === undefined) return;
+      if (typeof p === 'object' && p.text !== undefined) {
+        const el = doc.createElement(p.bold ? 'b' : 'span');
+        el.textContent = String(p.text);
+        box.appendChild(el);
+      } else if (typeof p === 'string') {
+        const el = doc.createElement('span');
+        el.textContent = p;
+        box.appendChild(el);
+      }
+    });
+  }
+
+  function tgaAucRenderChrome() {
+    const ui = TGA_AUC.ui;
+    if (!ui) return;
+    const doc = TGA_AUC.doc;
+    const view = TGA_AUC.view;
+    ui.bLive.className = view === 'live' ? 'on' : '';
+    ui.bWatch.className = view === 'watch' ? 'on' : '';
+    ui.bHist.className = view === 'hist' ? 'on' : '';
+    ui.histCtrl.style.display = view === 'hist' ? '' : 'none';
+    ui.panel.classList.toggle('tgtk-batch', view === 'live' && TGA_AUC.batch);
+    ui.panel.classList.toggle('tgtk-wbatch', view === 'watch' && TGA_AUC.wbatch);
+    ui.liveWrap.style.display = view === 'live' ? '' : 'none';
+    ui.histWrap.style.display = view === 'hist' ? '' : 'none';
+    ui.watchWrap.style.display = view === 'watch' ? '' : 'none';
+
+    ui.liveSort.value = TGA_AUC.sortKey;
+    ui.histSort.value = TGA_AUC.sortKey;
+    ui.liveDir.textContent = TGA_AUC.sortDir < 0 ? '↓' : '↑';
+    ui.histDir.textContent = TGA_AUC.sortDir < 0 ? '↓' : '↑';
+    const dirTip = TGA_AUC.sortDir < 0 ? '当前降序，点击切换为升序' : '当前升序，点击切换为降序';
+    ui.liveDir.title = dirTip;
+    ui.histDir.title = dirTip;
+
+    // ---------- 竞拍中 ----------
+    if (view === 'live') {
+      const data = tgaAucLiveData();
+      if (TGA_AUC.loading && !TGA_AUC.items.length) tgaAucSumSet(ui.liveSum, ['读取中…']);
+      else if (TGA_AUC.error && !TGA_AUC.items.length) tgaAucSumSet(ui.liveSum, ['读取失败']);
+      else {
+        const s = tgaAucCalcLive();
+        tgaAucSumSet(ui.liveSum, [
+          '竞拍中 ', { text: String(s.chars), bold: true }, ' 只 · 出价合计 ',
+          { text: tgaMoney(s.money), bold: true }, ' · 股数合计 ', { text: fmt(s.shares), bold: true },
+        ]);
+      }
+      ui.batchBtn.disabled = TGA_AUC.loading || TGA_AUC.busy || !!TGA_AUC.error || !data.all.length;
+      const batching = TGA_AUC.batch;
+      ui.liveR2.style.display = batching ? '' : 'none';
+      if (batching) {
+        const n = TGA_AUC.sel.size;
+        ui.selInfo.textContent = '已选 ' + n + ' 笔';
+        ui.doBtn.disabled = TGA_AUC.busy || n <= 0;
+        ui.doBtn.className = 'tgtk-bidbtn ' + (TGA_AUC.armed ? 'tarm' : 'tdanger');
+        ui.doBtn.textContent = TGA_AUC.busy ? '取消中…' : TGA_AUC.armed ? ('确认取消？(' + n + ')') : ('取消(' + n + ')');
+        ui.cancelBatch.disabled = TGA_AUC.busy;
+        ui.selAll.disabled = TGA_AUC.busy;
+        const aids = [];
+        data.list.forEach((r) => { if (r.aid) aids.push(r.aid); });
+        const all = aids.length > 0 && aids.every((id) => TGA_AUC.sel.has(id));
+        ui.selAll.textContent = all ? '取消全选' : '全选当前';
+      }
+      ui.liveRefresh.disabled = TGA_AUC.loading || TGA_AUC.busy;
+    }
+
+    // ---------- 竞拍历史 ----------
+    if (view === 'hist') {
+      const weeks = tgaAucWeekOptions();
+      if (!weeks.includes(TGA_AUC.histWeek)) TGA_AUC.histWeek = weeks[0] || tgaAucLatestWeekStart(Date.now());
+      const curIdx = weeks.indexOf(TGA_AUC.histWeek);
+      ui.weekSel.textContent = '';
+      weeks.forEach((w) => {
+        const op = doc.createElement('option');
+        op.value = String(w);
+        op.textContent = tgaAucWeekLabel(w);
+        ui.weekSel.appendChild(op);
+      });
+      ui.weekSel.value = String(TGA_AUC.histWeek);
+      ui.weekPrev.disabled = TGA_AUC.busy || curIdx < 0 || curIdx >= weeks.length - 1;
+      ui.weekNext.disabled = TGA_AUC.busy || curIdx <= 0;
+      ui.stAll.className = TGA_AUC.histStatus === 'all' ? 'on' : '';
+      ui.stOk.className = TGA_AUC.histStatus === 'ok' ? 'on' : '';
+      ui.stFail.className = TGA_AUC.histStatus === 'fail' ? 'on' : '';
+      ui.stAll.disabled = TGA_AUC.busy;
+      ui.stOk.disabled = TGA_AUC.busy;
+      ui.stFail.disabled = TGA_AUC.busy;
+      if (TGA_AUC.loading && !TGA_AUC.items.length) tgaAucSumSet(ui.histSum, ['读取中…']);
+      else if (TGA_AUC.error && !TGA_AUC.items.length) tgaAucSumSet(ui.histSum, ['读取失败']);
+      else {
+        const s = tgaAucCalcHist();
+        tgaAucSumSet(ui.histSum, [
+          '汇总 ' + s.rangeText + '：竞拍 ', { text: String(s.chars), bold: true }, ' 只 · 出价合计 ',
+          { text: tgaMoney(s.money), bold: true }, ' · 股数合计 ', { text: fmt(s.shares), bold: true },
+          '；成功 ', { text: String(s.ok), bold: true }, ' / 失败 ', { text: String(s.fail), bold: true },
+        ]);
+      }
+      ui.histRefresh.disabled = TGA_AUC.loading || TGA_AUC.busy;
+    }
+
+    // ---------- 关注竞拍 ----------
+    if (view === 'watch') {
+      const ids = tgaAucWatchList();
+      ui.watchCount.textContent = '关注 ' + ids.length + ' 只' + (TGA_AUC.watchBusy ? ' · 读取中…' : '');
+      ui.watchRefresh.disabled = TGA_AUC.watchBusy;
+      ui.watchBatchBtn.disabled = TGA_AUC.busy || TGA_AUC.watchBusy || !ids.length;
+      if (ui.watchSearch.value !== TGA_AUC.watchQuery) ui.watchSearch.value = TGA_AUC.watchQuery;
+      ui.favBtn.className = 'tgtk-bidbtn tgtk-aucstar' + (TGA_AUC.favOpen ? ' on' : '');
+      if (TGA_AUC.wbatch) {
+        const n = TGA_AUC.wsel.size;
+        ui.wselInfo.textContent = '已选 ' + n + ' 只';
+        ui.wdoBtn.disabled = TGA_AUC.busy || n <= 0;
+        ui.wdoBtn.className = 'tgtk-bidbtn ' + (TGA_AUC.warmed ? 'tarm' : 'tdanger');
+        ui.wdoBtn.textContent = TGA_AUC.warmed ? ('确认取消？(' + n + ')') : ('取消关注(' + n + ')');
+        ui.wcancelBatch.disabled = TGA_AUC.busy;
+        ui.wselAll.disabled = TGA_AUC.busy;
+        const all = ids.length > 0 && ids.every((id) => TGA_AUC.wsel.has(id));
+        ui.wselAll.textContent = all ? '取消全选' : '全选当前';
+      }
+    }
+    tgaAucSyncNote();
+  }
+
+  function tgaAucRenderAll() {
+    tgaAucRenderChrome();
+    tgaAucRenderList();
+    tgaAucRenderSug();
+    tgaAucRenderFavPop();
+  }
+
+  function tgaAucAvatarEl(doc, icon, name) {
+    const av = tgaEl(doc, 'span', 'tgtk-bidav');
+    const fallback = () => {
+      try {
+        const ch = String(name || '?').trim().charAt(0) || '?';
+        av.textContent = ch === '#' ? '?' : ch;
+      } catch (e) {}
+    };
+    if (icon) {
+      const img = doc.createElement('img');
+      img.src = tgaAvatarUrl(icon);
+      img.alt = '';
+      img.loading = 'lazy';
+      img.addEventListener('error', () => { try { img.remove(); fallback(); } catch (e) {} });
+      av.appendChild(img);
+    } else {
+      fallback();
+    }
+    return av;
+  }
+
+  function tgaAucItemRow(doc, r, mode) {
+    const st = TGA_AUC_STATUS[r.state] || TGA_AUC_STATUS[2];
+    const batching = mode === 'live' && TGA_AUC.batch;
+    const sel = batching && TGA_AUC.sel.has(r.aid);
+    const li = tgaEl(doc, 'li', 'tgtk-bidrow tgtk-aucrow' + (sel ? ' sel' : ''));
+    li.dataset.cid = r.cid;
+    if (r.aid) li.dataset.aid = String(r.aid);
+    if (batching) {
+      const cb = doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'tgtk-bidck';
+      cb.checked = sel;
+      if (!r.aid) cb.disabled = true;
+      cb.setAttribute('aria-label', '选择该竞拍');
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        if (TGA_AUC.busy) { cb.checked = sel; return; }
+        if (!r.aid) return;
+        if (TGA_AUC.sel.has(r.aid)) TGA_AUC.sel.delete(r.aid); else TGA_AUC.sel.add(r.aid);
+        TGA_AUC.armed = false;
+        clearTimeout(TGA_AUC.armTimer);
+        tgaAucRenderAll();
+      });
+      li.appendChild(cb);
+    }
+    const av = tgaAucAvatarEl(doc, r.icon, r.name);
+    if (!batching) {
+      av.classList.add('link');
+      av.addEventListener('click', (e) => { e.stopPropagation(); tgaOpenChar(r.cid); });
+    }
+    li.appendChild(av);
+    const main = tgaEl(doc, 'div', 'tgtk-bidmain');
+    const l1 = tgaEl(doc, 'div', 'tgtk-bidline1');
+    if (r.level !== null && r.level !== undefined) {
+      const lv = tgaEl(doc, 'span', 'tgtk-bidlv', r.level === 0 && r.zero ? 'st' + r.zero : 'lv' + r.level);
+      lv.style.backgroundColor = tgaLevelColor(r.level);
+      l1.appendChild(lv);
+    }
+    const nameEl = tgaEl(doc, 'span', 'tgtk-bidname', r.name || ('#' + r.cid));
+    if (!batching) {
+      nameEl.classList.add('link');
+      nameEl.addEventListener('click', (e) => { e.stopPropagation(); tgaOpenChar(r.cid); });
+    }
+    l1.appendChild(nameEl);
+    main.appendChild(l1);
+
+    const l2 = tgaEl(doc, 'div', 'tgtk-bidline2');
+    const f1 = tgaEl(doc, 'span', 'tgtk-bidf');
+    f1.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel price', '出价'));
+    f1.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval price', tgaMoney(r.price)));
+    const f2 = tgaEl(doc, 'span', 'tgtk-bidf');
+    f2.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel qty', '股数'));
+    f2.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval qty', fmt(r.amount)));
+    l2.appendChild(f1);
+    l2.appendChild(f2);
+    main.appendChild(l2);
+
+    if (mode === 'live') {
+      const l3 = tgaEl(doc, 'div', 'tgtk-aucmeta');
+      const addMeta = (txt) => {
+        if (!txt) return;
+        if (l3.childNodes.length) l3.appendChild(tgaEl(doc, 'span', 'tgtk-aucsep', '·'));
+        l3.appendChild(tgaEl(doc, 'span', '', txt));
+      };
+      addMeta('底价 ' + tgaMoney(r.start));
+      addMeta('英灵殿 ' + fmt(r.vh));
+      const d = TGA_AUC.detail.get(r.cid);
+      if (d) {
+        addMeta('竞拍 ' + fmt(num(d.State)) + ' 人');
+        addMeta('竞拍 ' + fmt(num(d.Type)) + ' 股');
+      }
+      main.appendChild(l3);
+    } else {
+      // 历史：底价 / 英灵殿 放第三行，与上方「出价 / 股数」两列左对齐；时间只放鼠标悬停
+      const l3 = tgaEl(doc, 'div', 'tgtk-bidline3');
+      const s1 = tgaEl(doc, 'span', 'tgtk-bidf');
+      s1.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel', '底价'));
+      s1.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval subw', tgaMoney(r.start)));
+      const s2 = tgaEl(doc, 'span', 'tgtk-bidf');
+      s2.appendChild(tgaEl(doc, 'span', 'tgtk-bidflabel w3', '英灵殿'));
+      s2.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval', fmt(r.vh)));
+      l3.appendChild(s1);
+      l3.appendChild(s2);
+      main.appendChild(l3);
+      const tip = tgaTimeText(r.bid);
+      li.title = tip ? ('出价时间：' + tip) : '出价时间未知';
+    }
+    li.appendChild(main);
+
+    const pill = tgaEl(doc, 'span', 'tgtk-bidpill', st.text);
+    pill.style.backgroundColor = st.color;
+    pill.title = mode === 'live' ? '竞拍中（每周六 24:00 结算）' : ('竞拍' + st.text);
+    li.appendChild(pill);
+
+    if (batching) {
+      li.addEventListener('click', (e) => {
+        if (TGA_AUC.busy) return;
+        const t = e.target;
+        if (t && t.closest && t.closest('input')) return;
+        if (!r.aid) return;
+        if (TGA_AUC.sel.has(r.aid)) TGA_AUC.sel.delete(r.aid); else TGA_AUC.sel.add(r.aid);
+        TGA_AUC.armed = false;
+        clearTimeout(TGA_AUC.armTimer);
+        tgaAucRenderAll();
+      });
+    }
+    return li;
+  }
+
+  /** 该角色在「我的竞拍」里当前竞拍中(State=0)的记录（兜底用：详情接口没给价/量时） */
+  function tgaAucWatchAuction(id) {
+    let best = null;
+    const rows = TGA_AUC.items || [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.state !== 0 || r.cid !== String(id)) continue;
+      if (!best || (r.bidMs || 0) > (best.bidMs || 0)) best = r;
+    }
+    return best;
+  }
+
+  function tgaAucWatchRow(doc, id) {
+    const info = TGA_AUC_WINFO.get(id) || {};
+    const name = info.name || (typeof nameCache !== 'undefined' && nameCache[id]) || ('#' + id);
+    const batching = TGA_AUC.wbatch;
+    const sel = batching && TGA_AUC.wsel.has(id);
+    const li = tgaEl(doc, 'li', 'tgtk-bidrow tgtk-aucrow tgtk-aucwatchrow' + (sel ? ' sel' : ''));
+    li.dataset.cid = id;
+    if (batching) {
+      const cb = doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'tgtk-bidck';
+      cb.checked = sel;
+      cb.setAttribute('aria-label', '选择该关注角色');
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        if (TGA_AUC.busy) { cb.checked = sel; return; }
+        if (TGA_AUC.wsel.has(id)) TGA_AUC.wsel.delete(id); else TGA_AUC.wsel.add(id);
+        TGA_AUC.warmed = false;
+        clearTimeout(TGA_AUC.warmTimer);
+        tgaAucRenderAll();
+      });
+      li.appendChild(cb);
+    }
+    li.appendChild(tgaAucAvatarEl(doc, info.icon || '', name));
+    const main = tgaEl(doc, 'div', 'tgtk-bidmain');
+    const l1 = tgaEl(doc, 'div', 'tgtk-bidline1');
+    if (info.lv !== null && info.lv !== undefined) {
+      const lv = tgaEl(doc, 'span', 'tgtk-bidlv', info.lv === 0 && info.zero ? 'st' + info.zero : 'lv' + info.lv);
+      lv.style.backgroundColor = tgaLevelColor(info.lv);
+      l1.appendChild(lv);
+    }
+    if (batching) {
+      l1.appendChild(tgaEl(doc, 'span', 'tgtk-bidname', name || ('#' + id)));
+    } else {
+      const a = doc.createElement('a');
+      a.className = 'tgtk-bidname tgtk-aucwlink';
+      a.href = 'https://bgm.tv/character/' + encodeURIComponent(id);
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = '打开角色页';
+      a.textContent = name || ('#' + id);
+      l1.appendChild(a);
+    }
+    main.appendChild(l1);
+
+    // 数据来源：chara/auction/list（TGA_AUC.detail：Price/Amount=我的竞拍价/数，State/Type=竞拍人数/股数）
+    // 优先；底价取 chara/user/{id}/tinygrail/false 的 Price（TGA_AUC_WINFO.start）。
+    // 详情还没回来时退回「我的竞拍」列表里当前 state=0 的记录兜底。
+    const det = TGA_AUC.detail && TGA_AUC.detail.get(String(id));
+    const rec = tgaAucWatchAuction(id);
+    const detPrice = det && det.Price !== undefined && det.Price !== null ? num(det.Price) : 0;
+    const detAmt = det && det.Amount !== undefined && det.Amount !== null ? num(det.Amount) : 0;
+    const detStart = det && det.Start !== undefined && det.Start !== null ? num(det.Start) : 0;
+    const infoStart = info.start !== undefined && info.start !== null ? num(info.start) : 0;
+    const myPrice = detPrice > 0 ? detPrice : (rec ? rec.price : 0);
+    const myAmt = detAmt > 0 ? detAmt : (rec ? rec.amount : 0);
+    const startVal = infoStart > 0 ? infoStart : (detStart > 0 ? detStart : (rec ? rec.start : 0));
+
+    // 第二行：我的竞拍价 / 我的竞拍数量（与竞拍中「出价 / 股数」同样的两列对齐）
+    const l2 = tgaEl(doc, 'div', 'tgtk-bidline2');
+    const f1 = tgaEl(doc, 'span', 'tgtk-bidf');
+    const pLab = tgaEl(doc, 'span', 'tgtk-bidflabel price', '竞拍价');
+    pLab.title = '我的竞拍价';
+    f1.appendChild(pLab);
+    f1.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval price', myPrice > 0 ? tgaMoney(myPrice) : '—'));
+    const f2 = tgaEl(doc, 'span', 'tgtk-bidf');
+    const qLab = tgaEl(doc, 'span', 'tgtk-bidflabel qty', '竞拍数');
+    qLab.title = '我的竞拍数量';
+    f2.appendChild(qLab);
+    f2.appendChild(tgaEl(doc, 'span', 'tgtk-bidfval qty', myAmt > 0 ? fmt(myAmt) : '—'));
+    l2.appendChild(f1);
+    l2.appendChild(f2);
+    main.appendChild(l2);
+
+    // 第三行：底价 / 竞拍人数 / 竞拍股数
+    const l3 = tgaEl(doc, 'div', 'tgtk-aucmeta tgtk-aucwatchmeta');
+    const addMeta = (txt) => {
+      if (!txt) return;
+      if (l3.childNodes.length) l3.appendChild(tgaEl(doc, 'span', 'tgtk-aucsep', '·'));
+      l3.appendChild(tgaEl(doc, 'span', '', txt));
+    };
+    addMeta('底价 ' + (startVal > 0 ? tgaMoney(startVal) : '—'));
+    addMeta('竞拍人数 ' + (det ? (fmt(num(det.State)) + ' 人') : '—'));
+    addMeta('竞拍股数 ' + (det ? (fmt(num(det.Type)) + ' 股') : '—'));
+    main.appendChild(l3);
+    li.appendChild(main);
+
+    // 英灵殿持股：重点显示（最右侧胶囊）
+    const vh = info.vh;
+    const loading = info.loading && (vh === undefined || vh === null);
+    const vhTxt = loading ? '读取中…' : (vh === null || vh === undefined ? '—' : (fmt(vh) + ' 股'));
+    const vhBox = tgaEl(doc, 'span', 'tgtk-auwvh' + (!loading && num(vh) > 0 ? '' : ' dim'), '英灵殿 ' + vhTxt);
+    vhBox.title = '英灵殿持股';
+    li.appendChild(vhBox);
+
+    if (batching) {
+      li.addEventListener('click', (e) => {
+        if (TGA_AUC.busy) return;
+        const t = e.target;
+        if (t && t.closest && t.closest('input')) return;
+        if (TGA_AUC.wsel.has(id)) TGA_AUC.wsel.delete(id); else TGA_AUC.wsel.add(id);
+        TGA_AUC.warmed = false;
+        clearTimeout(TGA_AUC.warmTimer);
+        tgaAucRenderAll();
+      });
+    } else {
+      const del = tgaEl(doc, 'button', 'tgtk-bidbtn tgtk-auwdel', '×');
+      del.type = 'button';
+      del.title = '取消关注';
+      del.setAttribute('aria-label', '取消关注');
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        tgaAucWatchDel(id);
+        tgaAucRenderAll();
+        if (TGA_AUC.view === 'watch') tgaAucLoadWatch(false);
+      });
+      li.appendChild(del);
+    }
+    return li;
+  }
+
+  function tgaAucRenderList() {
+    const ui = TGA_AUC.ui;
+    if (!ui) return;
+    const doc = TGA_AUC.doc;
+    const view = TGA_AUC.view;
+    ui.list.textContent = '';
+    ui.pager.textContent = '';
+    if (view === 'watch') {
+      const ids = tgaAucWatchSorted();
+      if (!ids.length) {
+        ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '还没有关注的角色，搜索角色或从收藏夹添加'));
+        return;
+      }
+      ids.forEach((id) => ui.list.appendChild(tgaAucWatchRow(doc, id)));
+      return;
+    }
+    if (TGA_AUC.error && !TGA_AUC.items.length) {
+      const box = tgaEl(doc, 'li', 'tgtk-bidempty err');
+      box.appendChild(doc.createTextNode(TGA_AUC.error));
+      const btn = tgaEl(doc, 'button', 'tgtk-bidretry', '重试');
+      btn.type = 'button';
+      btn.addEventListener('click', () => { TGA_AUC.error = ''; tgaAucLoad(true); });
+      box.appendChild(btn);
+      ui.list.appendChild(box);
+      return;
+    }
+    if (TGA_AUC.loading && !TGA_AUC.items.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '读取中…'));
+      return;
+    }
+    if (view === 'live') {
+      const data = tgaAucLiveData();
+      if (!data.all.length) {
+        ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '暂无竞拍中的角色'));
+        return;
+      }
+      if (!data.list.length) {
+        ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '没有匹配的角色'));
+        return;
+      }
+      data.list.forEach((r) => ui.list.appendChild(tgaAucItemRow(doc, r, 'live')));
+      return;
+    }
+    // history
+    if (!TGA_AUC.items.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '暂无竞拍历史'));
+      return;
+    }
+    const hd = tgaAucHistData();
+    if (!hd.base.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '这一周没有竞拍记录'));
+      return;
+    }
+    if (!hd.list.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '没有匹配的记录'));
+      return;
+    }
+    hd.list.forEach((r) => ui.list.appendChild(tgaAucItemRow(doc, r, 'hist')));
+  }
+
+  /** 把浮层固定定位在锚点元素下方（左右不超出视口、下方不够就翻到上方） */
+  function tgaAucPositionFloat(pop, anchor, width, maxH) {
+    try {
+      if (!pop || !anchor) return;
+      const doc = TGA_AUC.doc || pop.ownerDocument;
+      const win = (doc && doc.defaultView) || window;
+      const r = anchor.getBoundingClientRect();
+      const vw = win.innerWidth || 1280;
+      const vh = win.innerHeight || 800;
+      const w = Math.min(width || 250, Math.max(120, vw - 16));
+      let left = r.left;
+      if (left + w > vw - 8) left = vw - w - 8;
+      if (left < 8) left = 8;
+      let top = r.bottom + 4;
+      let room = vh - top - 10;
+      let mh = Math.min(maxH || 420, Math.max(120, room));
+      if (room < 140 && r.top > 200) {
+        mh = Math.min(maxH || 420, Math.max(120, r.top - 10));
+        top = Math.max(8, r.top - mh - 4);
+      }
+      pop.style.width = Math.round(w) + 'px';
+      pop.style.left = Math.round(left) + 'px';
+      pop.style.top = Math.round(top) + 'px';
+      pop.style.maxHeight = Math.round(mh) + 'px';
+    } catch (e) {}
+  }
+
+  function tgaAucRenderSug() {
+    const ui = TGA_AUC.ui;
+    if (!ui || !ui.sugBox) return;
+    const doc = TGA_AUC.doc;
+    const box = ui.sugBox;
+    box.textContent = '';
+    const q = String(TGA_AUC.watchQuery || '').trim();
+    const show = TGA_AUC.view === 'watch' && !!q && !TGA_AUC.wbatch;
+    box.style.display = show ? '' : 'none';
+    if (!show) return;
+    let sw = 200;
+    try { sw = Math.round(Math.min(360, Math.max(120, (ui.watchSearch.getBoundingClientRect().width || 200)))); } catch (e) {}
+    tgaAucPositionFloat(box, ui.watchSearch, sw, 220);
+    if (TGA_AUC.watchSearching) {
+      box.appendChild(tgaEl(doc, 'div', 'tgtk-aucsugtip', '搜索中…'));
+      return;
+    }
+    const res = TGA_AUC.watchResults || [];
+    if (!res.length) {
+      box.appendChild(tgaEl(doc, 'div', 'tgtk-aucsugtip', '没有匹配的角色，可直接输入角色 ID 回车添加'));
+      return;
+    }
+    const watched = tgaAucWatchList();
+    res.forEach((c) => {
+      const cid = String(c.id);
+      const on = watched.includes(cid);
+      const b = tgaEl(doc, 'button', 'tgtk-aucsugitem');
+      b.type = 'button';
+      b.appendChild(tgaEl(doc, 'span', 'tgtk-aucsugname', c.name || ('#' + cid)));
+      if (c.lv !== null && c.lv !== undefined) {
+        b.appendChild(tgaEl(doc, 'span', 'tgtk-aucsugid', 'Lv' + c.lv));
+      }
+      b.appendChild(tgaEl(doc, 'span', 'tgtk-aucsugadd', on ? '已关注' : '＋ 关注'));
+      if (on) {
+        b.disabled = true;
+      } else {
+        b.addEventListener('click', () => {
+          try { nameCache[cid] = c.name || nameCache[cid] || ''; } catch (e) {}
+          const old = TGA_AUC_WINFO.get(cid) || {};
+          TGA_AUC_WINFO.set(cid, Object.assign({ id: cid, icon: '', vh: null, current: null, at: 0 }, old, {
+            id: cid, name: c.name || old.name || '', lv: c.lv !== null && c.lv !== undefined ? c.lv : old.lv,
+          }));
+          tgaAucWatchAdd([cid]);
+          TGA_AUC.watchQuery = '';
+          TGA_AUC.watchResults = [];
+          TGA_AUC.watchSearching = false;
+          TGA_AUC.watchSeq++;
+          ui.watchSearch.value = '';
+          tgaAucRenderAll();
+          tgaAucLoadWatch(false);
+        });
+      }
+      box.appendChild(b);
+    });
+  }
+
+  async function tgaAucSubmitWatchInput() {
+    const ui = TGA_AUC.ui;
+    if (!ui || TGA_AUC.watchBusy) return;
+    const raw = String(ui.watchSearch.value || '').trim();
+    if (!raw) return;
+    if (/^[#\d\s,，]+$/.test(raw)) {
+      const ids = [];
+      const seen = Object.create(null);
+      (raw.match(/\d+/g) || []).forEach((x) => { if (!seen[x]) { seen[x] = 1; ids.push(x); } });
+      if (!ids.length) return;
+      const checked = await tgaAucCheckIds(ids);
+      const okMap = Object.create(null);
+      checked.forEach((x) => { okMap[x.id] = x; });
+      const valid = ids.filter((id) => okMap[id]);
+      const invalid = ids.filter((id) => !okMap[id]);
+      if (!valid.length) {
+        tgaAucSetNote('没找到该角色 ID', true, true);
+        return;
+      }
+      checked.forEach((x) => {
+        try { nameCache[x.id] = x.name; } catch (e) {}
+        const old = TGA_AUC_WINFO.get(x.id) || {};
+        TGA_AUC_WINFO.set(x.id, Object.assign({ id: x.id, name: x.name, lv: x.lv, icon: '', vh: null, current: null, at: 0 }, old, {
+          id: x.id,
+          name: old.name || x.name,
+          lv: old.lv !== undefined && old.lv !== null ? old.lv : x.lv,
+        }));
+      });
+      const n = tgaAucWatchAdd(valid);
+      ui.watchSearch.value = '';
+      TGA_AUC.watchQuery = '';
+      TGA_AUC.watchResults = [];
+      TGA_AUC.watchSearching = false;
+      TGA_AUC.watchSeq++;
+      if (invalid.length) tgaAucSetNote('已添加 ' + n + ' 个；ID 无效：' + invalid.join('、'), true, true);
+      else if (!n) tgaAucSetNote('已经在关注里了', false, true);
+      tgaAucRenderAll();
+      if (valid.length) tgaAucLoadWatch(false);
+      return;
+    }
+    let top = (TGA_AUC.watchResults || [])[0];
+    if (!top) {
+      if (TGA_AUC.watchTimer) { clearTimeout(TGA_AUC.watchTimer); TGA_AUC.watchTimer = 0; }
+      TGA_AUC.watchSearching = true;
+      tgaAucRenderSug();
+      const res = await tgaAucSearchRoles(raw);
+      TGA_AUC.watchResults = res || [];
+      TGA_AUC.watchSearching = false;
+      tgaAucRenderSug();
+      top = TGA_AUC.watchResults[0];
+      if (!top) {
+        tgaAucSetNote('没有匹配的角色，可直接输入角色 ID 后按回车', true, true);
+        return;
+      }
+    }
+    try { nameCache[top.id] = top.name; } catch (e) {}
+    const old = TGA_AUC_WINFO.get(String(top.id)) || {};
+    TGA_AUC_WINFO.set(String(top.id), Object.assign({ id: String(top.id), icon: '', vh: null, current: null, at: 0 }, old, {
+      id: String(top.id),
+      name: top.name || old.name || '',
+      lv: top.lv !== null && top.lv !== undefined ? top.lv : old.lv,
+    }));
+    tgaAucWatchAdd([top.id]);
+    ui.watchSearch.value = '';
+    TGA_AUC.watchQuery = '';
+    TGA_AUC.watchResults = [];
+    TGA_AUC.watchSearching = false;
+    TGA_AUC.watchSeq++;
+    tgaAucRenderAll();
+    tgaAucLoadWatch(false);
+  }
+
+  /** 工具箱收藏夹数据：{ folders:[{id,name,at}], items:[{id,name,folder}] }（优先现读 localStorage，确保与工具箱同步） */
+  function tgaAucFavRead() {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem('tgtk:favs:v2') || 'null'); } catch (e) {}
+    if ((!raw || typeof raw !== 'object') && TGA_AUC.doc) {
+      try { raw = JSON.parse(TGA_AUC.doc.defaultView.localStorage.getItem('tgtk:favs:v2') || 'null'); } catch (e) {}
+    }
+    const folders = [];
+    const seenF = Object.create(null);
+    const items = [];
+    const valid = Object.create(null);
+    if (raw && typeof raw === 'object') {
+      (Array.isArray(raw.folders) ? raw.folders : []).forEach((f) => {
+        if (!f || f.del || f.id === undefined || f.id === null) return;
+        const id = String(f.id);
+        if (seenF[id]) return;
+        seenF[id] = 1;
+        valid[id] = 1;
+        folders.push({ id, name: String(f.name || (id === 'root' ? '默认收藏夹' : id)), at: num(f.at) });
+      });
+      if (!seenF.root) { seenF.root = 1; valid.root = 1; folders.unshift({ id: 'root', name: '默认收藏夹', at: 0 }); }
+      (Array.isArray(raw.items) ? raw.items : []).forEach((x) => {
+        if (!x || x.del || x.id === undefined || x.id === null) return;
+        const id = String(x.id);
+        if (!/^\d+$/.test(id)) return;
+        const fid = String(x.folder || 'root');
+        items.push({ id, name: String(x.name || ''), folder: valid[fid] ? fid : 'root' });
+      });
+    } else {
+      try {
+        const old = JSON.parse(localStorage.getItem('tgtk:favs:v1') || '[]');
+        if (Array.isArray(old)) {
+          folders.push({ id: 'root', name: '默认收藏夹', at: 0 });
+          old.forEach((x) => {
+            const id = String(x && x.id !== undefined ? x.id : x);
+            if (/^\d+$/.test(id)) items.push({ id, name: String((x && x.name) || ''), folder: 'root' });
+          });
+        }
+      } catch (e) {}
+    }
+    folders.sort((a, b) => (a.at || 0) - (b.at || 0) || (a.id === 'root' ? -1 : b.id === 'root' ? 1 : 0));
+    return { folders, items };
+  }
+
+  /** 收藏角色缺名字/等级时，批量 chara/list 补一次（最多 150 个） */
+  function tgaAucFavEnsureMeta(ids) {
+    const meta = TGA_AUC.favMeta || (TGA_AUC.favMeta = new Map());
+    const need = [];
+    ids.forEach((id) => {
+      const m = meta.get(id);
+      const nm = m && m.name ? m.name : ((typeof nameCache !== 'undefined' && nameCache[id]) || '');
+      if (nm) { if (!m) meta.set(id, { name: nm, lv: null }); else if (!m.name) m.name = nm; return; }
+      need.push(id);
+    });
+    if (!need.length || TGA_AUC.favBusy) return;
+    const uniq = Array.from(new Set(need)).slice(0, 150);
+    TGA_AUC.favBusy = true;
+    const seq = TGA_AUC.favSeq;
+    tgaAucCheckIds(uniq).then((arr) => {
+      if (seq !== TGA_AUC.favSeq) return;
+      (arr || []).forEach((c) => {
+        meta.set(String(c.id), { name: c.name || '', lv: c.lv === null || c.lv === undefined ? null : num(c.lv) });
+        try { if (c.name) nameCache[String(c.id)] = c.name; } catch (e) {}
+      });
+      TGA_AUC.favBusy = false;
+      if (TGA_AUC.favOpen) { try { tgaAucRenderFavPop(); } catch (e) {} }
+    }).catch(() => { TGA_AUC.favBusy = false; });
+  }
+
+  function tgaAucToggleFavPop() {
+    if (!TGA_AUC.ui) return;
+    TGA_AUC.favOpen = !TGA_AUC.favOpen;
+    TGA_AUC.favSel.clear();
+    TGA_AUC.favExpanded.clear();
+    TGA_AUC.favMeta = null;
+    TGA_AUC.favSeq++;
+    TGA_AUC.favBusy = false;
+    tgaAucRenderAll();
+    if (TGA_AUC.favOpen) {
+      const data = tgaAucFavRead();
+      tgaAucFavEnsureMeta(data.items.map((x) => x.id));
+    }
+  }
+
+  function tgaAucFavName(id, name) {
+    if (name) return name;
+    const m = TGA_AUC.favMeta && TGA_AUC.favMeta.get(String(id));
+    if (m && m.name) return m.name;
+    try { if (typeof nameCache !== 'undefined' && nameCache[id]) return nameCache[id]; } catch (e) {}
+    return '#' + id;
+  }
+  function tgaAucFavLv(id) {
+    const m = TGA_AUC.favMeta && TGA_AUC.favMeta.get(String(id));
+    return m && m.lv !== null && m.lv !== undefined ? m.lv : null;
+  }
+
+  /** 收藏夹浮层（照工具箱收藏夹浮窗的用法）：上面选收藏夹，下面搜索，只列当前收藏夹的角色 */
+  function tgaAucToggleFavPop() {
+    if (!TGA_AUC.ui) return;
+    TGA_AUC.favOpen = !TGA_AUC.favOpen;
+    TGA_AUC.favSel.clear();
+    TGA_AUC.favFolder = '';
+    TGA_AUC.favQuery = '';
+    TGA_AUC.favMeta = null;
+    TGA_AUC.favSeq++;
+    TGA_AUC.favBusy = false;
+    const box = TGA_AUC.ui.favPop;
+    const refs = box && box.__tgaFavRefs;
+    if (refs && refs.search) { try { refs.search.value = ''; } catch (e) {} }
+    tgaAucRenderAll();
+    if (TGA_AUC.favOpen) {
+      const data = tgaAucFavRead();
+      tgaAucFavEnsureMeta(data.items.map((x) => x.id));
+    }
+  }
+
+  function tgaAucFavName(id, name) {
+    if (name) return name;
+    const m = TGA_AUC.favMeta && TGA_AUC.favMeta.get(String(id));
+    if (m && m.name) return m.name;
+    try { if (typeof nameCache !== 'undefined' && nameCache[id]) return nameCache[id]; } catch (e) {}
+    return '#' + id;
+  }
+  function tgaAucFavLv(id) {
+    const m = TGA_AUC.favMeta && TGA_AUC.favMeta.get(String(id));
+    return m && m.lv !== null && m.lv !== undefined ? m.lv : null;
+  }
+
+  /** 收藏夹数据按收藏夹分组（同一夹内同角色去重） */
+  function tgaAucFavData() {
+    const data = tgaAucFavRead();
+    const byFolder = new Map();
+    data.folders.forEach((f) => byFolder.set(f.id, []));
+    data.items.forEach((it) => {
+      const arr = byFolder.get(it.folder);
+      if (arr && !arr.some((x) => x.id === it.id)) arr.push(it);
+    });
+    return { folders: data.folders, items: data.items, byFolder };
+  }
+
+  function tgaAucFavSelectedIds(watched) {
+    const out = [];
+    const list = watched || tgaAucWatchList();
+    (TGA_AUC.favSel || new Set()).forEach((k) => {
+      const id = k.slice(k.indexOf(':') + 1);
+      if (!list.includes(id) && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  /** 浮层骨架只建一次（搜索框输入时不重建 DOM，光标不丢） */
+  function tgaAucFavEnsureDom(box) {
+    if (box.__tgaFavRefs && box.__tgaFavRefs.head && box.__tgaFavRefs.head.isConnected) return box.__tgaFavRefs;
+    const doc = box.ownerDocument || TGA_AUC.doc;
+    box.textContent = '';
+    const head = tgaEl(doc, 'div', 'tgtk-aufavhead');
+    const ttl = tgaEl(doc, 'span', 'tgtk-aufttl', '★ 收藏夹');
+    const close = tgaEl(doc, 'button', 'tgtk-bidbtn tgtk-aufavx', '×');
+    close.type = 'button';
+    close.title = '关闭';
+    close.setAttribute('aria-label', '关闭收藏夹列表');
+    head.appendChild(ttl);
+    head.appendChild(close);
+    const folderSel = doc.createElement('select');
+    folderSel.className = 'tgtk-aufavfolder';
+    folderSel.title = '选择收藏夹';
+    folderSel.setAttribute('aria-label', '选择收藏夹');
+    const search = doc.createElement('input');
+    search.type = 'text';
+    search.className = 'tgtk-aufavsearch';
+    search.placeholder = '搜收藏的角色名 / ID';
+    search.autocomplete = 'off';
+    search.setAttribute('aria-label', '搜索收藏角色');
+    const list = tgaEl(doc, 'div', 'tgtk-aufavlist');
+    const foot = tgaEl(doc, 'div', 'tgtk-aufavfoot');
+    const info = tgaEl(doc, 'span', 'tgtk-aufinfo', '已选 0 个角色');
+    const selAll = tgaEl(doc, 'button', 'tgtk-bidbtn tgtk-aufavall', '全选');
+    selAll.type = 'button';
+    const apply = tgaEl(doc, 'button', 'tgtk-bidbtn tpri tgtk-aufavapply', '加入关注');
+    apply.type = 'button';
+    foot.appendChild(info);
+    foot.appendChild(selAll);
+    foot.appendChild(apply);
+    box.appendChild(head);
+    box.appendChild(folderSel);
+    box.appendChild(search);
+    box.appendChild(list);
+    box.appendChild(foot);
+    const refs = { head, ttl, close, folderSel, search, list, foot, info, selAll, apply };
+    box.__tgaFavRefs = refs;
+
+    close.addEventListener('click', () => { TGA_AUC.favOpen = false; tgaAucRenderAll(); });
+    folderSel.addEventListener('change', () => {
+      TGA_AUC.favFolder = folderSel.value;
+      TGA_AUC.favQuery = '';
+      search.value = '';
+      tgaAucFavRefresh(box, refs);
+    });
+    search.addEventListener('input', () => {
+      TGA_AUC.favQuery = search.value || '';
+      tgaAucFavRefresh(box, refs);
+    });
+    selAll.addEventListener('click', () => {
+      if (TGA_AUC.wbatch) return;
+      const data = tgaAucFavData();
+      const watched = tgaAucWatchList();
+      const fId = TGA_AUC.favFolder || '';
+      const arr = data.byFolder.get(fId) || [];
+      const q = String(TGA_AUC.favQuery || '').trim().toLowerCase();
+      const rows = arr.filter((it) => {
+        if (!q) return true;
+        const nm = tgaAucFavName(it.id, it.name);
+        return String(nm).toLowerCase().includes(q) || String(it.id).includes(q);
+      }).filter((it) => !watched.includes(it.id));
+      if (!rows.length) return;
+      const allOn = rows.every((it) => TGA_AUC.favSel.has(fId + ':' + it.id));
+      rows.forEach((it) => {
+        const key = fId + ':' + it.id;
+        if (allOn) TGA_AUC.favSel.delete(key); else TGA_AUC.favSel.add(key);
+      });
+      tgaAucFavRefresh(box, refs);
+    });
+    apply.addEventListener('click', () => {
+      if (TGA_AUC.wbatch) return;
+      const ids = tgaAucFavSelectedIds();
+      if (!ids.length) return;
+      ids.forEach((id) => {
+        const nm = tgaAucFavName(id, '');
+        try { if (nm && nm.charAt(0) !== '#') nameCache[id] = nm; } catch (e) {}
+        const m = TGA_AUC.favMeta && TGA_AUC.favMeta.get(id);
+        const old = TGA_AUC_WINFO.get(id) || {};
+        TGA_AUC_WINFO.set(id, Object.assign({ id, icon: '', vh: null, current: null, at: 0 }, old, {
+          id,
+          name: nm.charAt(0) === '#' ? (old.name || '') : nm,
+          lv: m && m.lv !== null && m.lv !== undefined ? m.lv : old.lv,
+        }));
+      });
+      const n = tgaAucWatchAdd(ids);
+      TGA_AUC.favOpen = false;
+      TGA_AUC.favSel.clear();
+      TGA_AUC.favQuery = '';
+      TGA_AUC.favFolder = '';
+      if (refs.search) { try { refs.search.value = ''; } catch (e) {} }
+      tgaAucSetNote(n ? ('已从收藏夹添加 ' + n + ' 个角色') : '选中的角色都已在关注中', false, true);
+      tgaAucRenderAll();
+      if (n) tgaAucLoadWatch(false);
+    });
+    return refs;
+  }
+
+  /** 刷新浮层里的收藏夹下拉 / 列表 / 底部（不碰搜索框 DOM，输入时不丢焦点） */
+  function tgaAucFavRefresh(box, refs) {
+    if (!box || !refs) return;
+    const doc = box.ownerDocument || TGA_AUC.doc;
+    const data = tgaAucFavData();
+    const watched = tgaAucWatchList();
+    // 下拉：每个收藏夹一项
+    const sig = data.folders.map((f) => f.id + ':' + f.name).join('\u0001');
+    if (refs.folderSel.getAttribute('data-sig') !== sig) {
+      refs.folderSel.textContent = '';
+      data.folders.forEach((f) => {
+        const op = doc.createElement('option');
+        op.value = f.id;
+        op.textContent = f.name;
+        refs.folderSel.appendChild(op);
+      });
+      refs.folderSel.setAttribute('data-sig', sig);
+    }
+    // 当前收藏夹：没选过 / 已不存在 → 默认第一个有角色的收藏夹
+    let fId = String(TGA_AUC.favFolder || '');
+    if (!fId || !data.folders.some((f) => f.id === fId)) {
+      fId = '';
+      for (const f of data.folders) {
+        if ((data.byFolder.get(f.id) || []).length) { fId = f.id; break; }
+      }
+      if (!fId) fId = (data.folders[0] && data.folders[0].id) || 'root';
+      TGA_AUC.favFolder = fId;
+    }
+    try { if (refs.folderSel.value !== fId) refs.folderSel.value = fId; } catch (e) {}
+    const arr = data.byFolder.get(fId) || [];
+    refs.ttl.textContent = '★ 收藏夹 · ' + arr.length;
+    const q = String(TGA_AUC.favQuery || '').trim().toLowerCase();
+    const rows = arr.filter((it) => {
+      if (!q) return true;
+      const nm = tgaAucFavName(it.id, it.name);
+      return String(nm).toLowerCase().includes(q) || String(it.id).includes(q);
+    });
+    refs.list.textContent = '';
+    if (!data.items.length) {
+      refs.list.appendChild(tgaEl(doc, 'div', 'tgtk-aufavempty', '收藏夹是空的，先去工具箱「收藏」页添加角色'));
+    } else if (!arr.length) {
+      refs.list.appendChild(tgaEl(doc, 'div', 'tgtk-aufavempty', '这个收藏夹里没有角色'));
+    } else if (!rows.length) {
+      refs.list.appendChild(tgaEl(doc, 'div', 'tgtk-aufavempty', '没有匹配的收藏角色'));
+    } else {
+      rows.forEach((it) => {
+        const key = fId + ':' + it.id;
+        const on = TGA_AUC.favSel.has(key);
+        const isWatched = watched.includes(it.id);
+        const row = tgaEl(doc, 'button', 'tgtk-aufavrow' + (on ? ' on' : ''));
+        row.type = 'button';
+        row.dataset.favkey = key;
+        if (isWatched || TGA_AUC.wbatch) row.disabled = true;
+        row.appendChild(tgaEl(doc, 'span', 'tgtk-aufavck', on ? '✓' : ''));
+        const nm = tgaAucFavName(it.id, it.name);
+        row.appendChild(tgaEl(doc, 'span', 'tgtk-aufavname', nm));
+        const lv = tgaAucFavLv(it.id);
+        const idPart = nm === ('#' + it.id) ? '' : ('#' + it.id);
+        const metaTxt = [idPart, lv !== null ? ('Lv' + lv) : ''].filter(Boolean).join(' · ');
+        // 「已关注」在数字 ID 左边
+        if (isWatched) row.appendChild(tgaEl(doc, 'span', 'tgtk-aufavtag', '已关注'));
+        if (metaTxt) row.appendChild(tgaEl(doc, 'span', 'tgtk-aufavid', metaTxt));
+        if (!isWatched && !TGA_AUC.wbatch) {
+          row.addEventListener('click', () => {
+            if (TGA_AUC.favSel.has(key)) TGA_AUC.favSel.delete(key); else TGA_AUC.favSel.add(key);
+            tgaAucFavRefresh(box, refs);
+          });
+        }
+        refs.list.appendChild(row);
+      });
+    }
+    // 底部：已选数量 + 全选（仅当前列表可选角色）+ 加入关注(N)
+    const sids = tgaAucFavSelectedIds(watched);
+    refs.info.textContent = '已选 ' + sids.length + ' 个角色';
+    const pickable = rows.filter((it) => !watched.includes(it.id));
+    const allOn = pickable.length > 0 && pickable.every((it) => TGA_AUC.favSel.has(fId + ':' + it.id));
+    refs.selAll.disabled = !pickable.length || TGA_AUC.wbatch;
+    refs.selAll.textContent = allOn ? '取消全选' : '全选';
+    refs.apply.disabled = !sids.length || TGA_AUC.wbatch;
+    refs.apply.textContent = '加入关注' + (sids.length ? ('(' + sids.length + ')') : '');
+    if (doc.activeElement !== refs.search && refs.search.value !== (TGA_AUC.favQuery || '')) {
+      refs.search.value = TGA_AUC.favQuery || '';
+    }
+  }
+
+  /** 收藏夹浮层：上面选收藏夹、下面搜索，只显示当前收藏夹的角色，底部勾选后加入关注 */
+  function tgaAucRenderFavPop() {
+    const ui = TGA_AUC.ui;
+    if (!ui || !ui.favPop) return;
+    const box = ui.favPop;
+    const open = TGA_AUC.favOpen && TGA_AUC.view === 'watch' && !TGA_AUC.wbatch;
+    box.style.display = open ? '' : 'none';
+    if (!open) return;
+    tgaAucPositionFloat(box, ui.favBtn, 300, 460);
+    const refs = tgaAucFavEnsureDom(box);
+    tgaAucFavRefresh(box, refs);
+  }
+
+  function tgaAucRunWatchUnwatch() {
+    if (TGA_AUC.busy) return;
+    const targets = tgaAucWatchList().filter((id) => TGA_AUC.wsel.has(id));
+    if (!targets.length) { tgaAucSetNote('没有可取消关注的角色。', true, true); return; }
+    targets.forEach((id) => tgaAucWatchDel(id));
+    TGA_AUC.wbatch = false;
+    TGA_AUC.wsel.clear();
+    TGA_AUC.warmed = false;
+    TGA_AUC.favOpen = false;
+    tgaAucSetNote('已取消关注 ' + targets.length + ' 只', false, true);
+    tgaAucRenderAll();
+  }
+
+  async function tgaAucRunCancel() {
+    if (TGA_AUC.busy) return;
+    const ui = TGA_AUC.ui;
+    if (!ui) return;
+    const targets = TGA_AUC.items.filter((r) => r.state === 0 && r.aid && TGA_AUC.sel.has(r.aid));
+    if (!targets.length) {
+      tgaAucSetNote('没有可取消的竞拍。', true);
+      return;
+    }
+    TGA_AUC.busy = true;
+    TGA_AUC.armed = false;
+    clearTimeout(TGA_AUC.armTimer);
+    tgaAucRenderChrome();
+    let ok = 0;
+    let fail = 0;
+    const errs = [];
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      tgaAucSetNote('取消中 ' + (i + 1) + ' / ' + targets.length + '：' + (t.name || ('#' + t.cid)), false);
+      try {
+        // 取消竞拍是非幂等 POST：只 429 才重试（postTrade 内部处理），其它失败不重发
+        await postTrade('chara/auction/cancel/' + t.aid);
+        ok++;
+      } catch (e) {
+        fail++;
+        if (errs.length < 3) {
+          const msg = (e && e.message) ? String(e.message) : String(e);
+          errs.push((t.name || ('#' + t.cid)) + '：' + msg.slice(0, 40));
+        }
+      }
+      await sleep(320);
+    }
+    TGA_AUC.busy = false;
+    TGA_AUC.batch = false;
+    TGA_AUC.sel.clear();
+    TGA_AUC.armed = false;
+    TGA_AUC.detailKey = '';
+    await tgaAucLoad(true);
+    const msg = '取消完成：成功 ' + ok + ' 笔' + (fail ? (' · 失败 ' + fail + ' 笔' + (errs.length ? ('（' + errs.join('；') + '）') : '')) : '');
+    tgaAucSetNote(msg, fail > 0, !fail);
+    tgaAucRenderAll();
+  }
+  /* ============================== 原生「资产记录」增强：资金日志（分类筛选） ============================== */
+  /* ---------- 资金日志持久缓存（IndexedDB；原生资金日志面板 + 工具箱账本共用） ----------
+     资金日志只增不改：已发生的记录永远不变，只有头部会冒新记录。
+     整份存档读一次就够，之后每次打开先拿存档秒出，再只翻头部新日志补进去。 */
+  let tlogDbPromise = null;
+  function tlogDbOpen() {
+    if (tlogDbPromise) return tlogDbPromise;
+    tlogDbPromise = new Promise((resolve) => {
+      try {
+        const w = (typeof HWIN !== 'undefined' && HWIN) || window;
+        const idb = w.indexedDB;
+        if (!idb) { resolve(null); return; }
+        const req = idb.open('tgtk-logdb', 1);
+        req.onupgradeneeded = () => {
+          try {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          } catch (e) {}
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+    return tlogDbPromise;
+  }
+  function tlogCacheKey(ns, user) {
+    return 'tlog:' + ns + ':' + String(user || '').toLowerCase();
+  }
+  function tlogCacheGet(ns, user) {
+    const key = tlogCacheKey(ns, user);
+    return tlogDbOpen().then((db) => new Promise((resolve) => {
+      if (!db) { resolve(null); return; }
+      try {
+        const req = db.transaction('kv', 'readonly').objectStore('kv').get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    })).catch(() => null);
+  }
+  function tlogCachePut(ns, user, rec) {
+    const key = tlogCacheKey(ns, user);
+    return tlogDbOpen().then((db) => new Promise((resolve) => {
+      if (!db) { resolve(false); return; }
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(rec, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (e) { resolve(false); }
+    })).catch(() => false);
+  }
+  function tlogCacheDel(ns, user) {
+    const key = tlogCacheKey(ns, user);
+    return tlogDbOpen().then((db) => new Promise((resolve) => {
+      if (!db) { resolve(false); return; }
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) { resolve(false); }
+    })).catch(() => false);
+  }
+
+  /* ---------- 共用资金日志存档（原生「资金日志」面板 + 工具箱账本） ----------
+     两边读的是同一个接口 chara/user/balance，数据只增不改，所以共用一份存档（键 tlog:log:<用户>）：
+       items        见过的全部日志（按 Id/内容指纹去重，新→旧）
+       full         是否从第 1 页连续读到了末尾或 150 页上限（原生全量可直接复用）
+       truncated    仅 full 时有效：停在 150 页上限、更早的页读不到
+       coveredFrom  full=false 时有效：从该时间戳往后的日志是齐的（0 表示全历史齐）
+     写入是「合并」不是覆盖：账本只读近几天时不会把原生读到的全量存档冲掉，反之亦然。 */
+  function tlogLogKey(x) {
+    if (!x) return '';
+    const id = x.Id !== undefined && x.Id !== null ? x.Id : x.LogId;
+    if (id !== undefined && id !== null && id !== '') return 'i' + id;
+    return [x.LogTime, x.Type, x.Change, x.Amount, x.RelatedId, x.Description].join('\u0001');
+  }
+  function tlogOldestTs(items) {
+    let low = 0;
+    for (let i = 0; i < (items || []).length; i++) {
+      const ts = logTs(items[i] && items[i].LogTime);
+      if (ts && (!low || ts < low)) low = ts;
+    }
+    return low;
+  }
+  function tlogArchiveMerge(oldItems, newItems) {
+    const seen = new Set();
+    const rows = [];
+    const add = (list) => {
+      for (let i = 0; i < (list || []).length; i++) {
+        const it = list[i];
+        const k = tlogLogKey(it);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        rows.push({ it: it, ts: logTs(it.LogTime), i: rows.length });
+      }
+    };
+    add(newItems);
+    add(oldItems);
+    // 新→旧；时间相同保持先出现的在前（新读到的优先）
+    let ordered = true;
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].ts > rows[i - 1].ts) { ordered = false; break; }
+    }
+    if (!ordered) rows.sort((a, b) => (b.ts - a.ts) || (a.i - b.i));
+    const out = [];
+    for (let i = 0; i < rows.length; i++) out.push(rows[i].it);
+    return out;
+  }
+  /** 读共用存档；没有就把旧版分开的两份存档（tlog:native / tlog:ledger）迁移进来 */
+  function tlogArchiveGet(user) {
+    const u = String(user || '').toLowerCase();
+    return tlogCacheGet('log', u).then((c) => {
+      if (c && Array.isArray(c.items) && c.items.length) return c;
+      return Promise.all([tlogCacheGet('native', u), tlogCacheGet('ledger', u)]).then((got) => {
+        const n = got[0], l = got[1];
+        let rec = null;
+        if (n && Array.isArray(n.items) && n.items.length && n.complete !== false) {
+          rec = {
+            v: 2, user: u || String(n.user || '').toLowerCase(), at: num(n.at) || 0, items: n.items,
+            full: true, truncated: !!n.truncated,
+            coveredFrom: n.truncated ? tlogOldestTs(n.items) : 0, pages: num(n.pages) || 0,
+          };
+        } else if (l && Array.isArray(l.items) && l.items.length) {
+          const tr = !!l.truncated;
+          rec = {
+            v: 2, user: u || String(l.user || '').toLowerCase(), at: num(l.at) || 0, items: l.items,
+            full: tr, truncated: tr,
+            coveredFrom: tr ? (num(l.coveredFrom) || tlogOldestTs(l.items)) : (num(l.coveredFrom) || 0),
+            pages: num(l.pages) || 0,
+          };
+        }
+        if (rec) { try { tlogCachePut('log', u, rec).catch(() => {}); } catch (e) {} }
+        return rec;
+      });
+    }).catch(() => null);
+  }
+  /** 合并写入共用存档（旧 + 新，按 key 去重；覆盖范围取并集） */
+  function tlogArchiveSave(user, items, meta) {
+    const u = String(user || '').toLowerCase();
+    if (!items || !items.length) return Promise.resolve(false);
+    return tlogArchiveGet(u).then((old) => {
+      const o = old && Array.isArray(old.items) ? old : null;
+      const m = meta || {};
+      const oldFull = !!(o && o.full);
+      const newFull = !!m.full;
+      const oldEnd = !!(o && o.full && !o.truncated);
+      const newEnd = !!(newFull && !m.truncated);
+      const merged = tlogArchiveMerge(o ? o.items : [], items);
+      let full, truncated, coveredFrom;
+      if (oldFull || newFull) {
+        full = true;
+        if (oldEnd || newEnd) { truncated = false; coveredFrom = 0; }
+        else {
+          truncated = true;
+          const ofs = oldFull ? (num(o.coveredFrom) || tlogOldestTs(o.items)) : 0;
+          const nfs = newFull ? (num(m.coveredFrom) || tlogOldestTs(items)) : 0;
+          coveredFrom = (!ofs || (nfs && nfs < ofs)) ? (nfs || ofs) : ofs;
+        }
+      } else {
+        full = false;
+        truncated = false;
+        const ofs = o ? (num(o.coveredFrom) || tlogOldestTs(o.items)) : 0;
+        const nfs = num(m.coveredFrom) || tlogOldestTs(items);
+        coveredFrom = (!ofs || (nfs && nfs < ofs)) ? (nfs || ofs) : ofs;
+      }
+      const rec = {
+        v: 2, user: u, at: num(m.at) || num(o && o.at) || Date.now(),
+        items: merged, full, truncated, coveredFrom, pages: num(m.pages) || num(o && o.pages) || 0,
+      };
+      return tlogCachePut('log', u, rec).then(() => true);
+    }).catch(() => false);
+  }
+  function tlogArchiveDel(user) {
+    const u = String(user || '').toLowerCase();
+    return Promise.all([
+      tlogCacheDel('log', u), tlogCacheDel('native', u), tlogCacheDel('ledger', u),
+    ]).then((a) => !!a[0]).catch(() => false);
+  }
+
+  const TGA_LOG_PAGE = 200;
+  const TGA_LOG_MAX = 150; // 最多读取 150 页（3 万条）；撞上限会在页码行提示
+  const TGA_LOG_SHOW = 50; // 页面每页显示条数
+  const TGA_LOG_TABS = [
+    ['all', '全部'], ['buy', '买入'], ['sell', '卖出'], ['auction', '竞拍'], ['item', '道具'],
+    ['ico', 'ICO'], ['refine', '精炼'], ['other', '其它'], ['duel', '圣殿对战'],
+  ];
+  const TGA_LOG = {
+    doc: null, dlg: null, host: null, panel: null, ui: null,
+    items: [], loading: false, error: '', seq: 0,
+    cat: 'all', page: 1, pagesRead: 0, pagesTotal: 0,
+    truncated: false, complete: false, partial: false, at: 0, user: '',
+    // 角色头像 / 名字缓存（chara/list 的 Icon + Name，按页内可见角色批量补，只存内存）
+    iconCache: Object.create(null), metaBusy: new Set(),
+  };
+
+  /** 资金日志 → 面板分类（只用于筛选，不做汇总） */
+  function tgaLogCat(it) {
+    if (!it) return 'other';
+    const desc = String(it.Description || '');
+    const type = num(it.Type);
+    // 圣殿对战（由刮刮乐改版而来）：购票 / 缺额退款 / 超时退款 / 充能 / 奖励 都带「圣殿对战」；
+    // 旧刮刮乐记录带「刮刮乐 / 彩票」或 Type=1，一并归到「圣殿对战」
+    if (/圣殿对战/.test(desc) || /刮刮乐|彩票/.test(desc) || type === 1) return 'duel';
+    // 精炼（含「精炼调价差额返还 / 极限精炼差额返还」）
+    if (/精炼/.test(desc)) return 'refine';
+    // 其余沿用工具账本的 classifyKind（Type 码 + 描述关键词，已处理竞拍分红 / 道具 / ICO 等）
+    const kind = classifyKind(desc, num(it.Amount), num(it.Change), it.Type);
+    if (kind === 'refine') return 'refine';
+    if (kind === 'buy') return 'buy';
+    if (kind === 'sell') return 'sell';
+    if (kind === 'auction' || kind === 'aucbonus') return 'auction';
+    if (kind === 'item') return 'item';
+    if (kind === 'ico') return 'ico';
+    return 'other';
+  }
+
+  function tgaLogKey(x) {
+    if (!x) return '';
+    const id = x.Id !== undefined && x.Id !== null ? x.Id : x.LogId;
+    if (id !== undefined && id !== null && id !== '') return 'i' + id;
+    return [x.LogTime, x.Type, x.Change, x.Amount, x.RelatedId, x.Description].join('\u0001');
+  }
+
+  /** 头像地址：chara/list 的 Icon 是 OSS 原图；没有 Icon 时按站点 CDN 规则拼 small.jpg */
+  function tgaCharaIconUrl(cid, icon) {
+    const a = String(icon || '').trim();
+    if (a) return tgaAvatarUrl(a);
+    return 'https://tinygrail.mange.cn/bgm/character/' + num(cid) + '/small.jpg';
+  }
+
+  /** 资金日志描述：与站点一致——
+   *  1) 去掉圣殿对战记录里的 32 位十六进制票号；
+   *  2) 「圣殿对战充能 #X」用 RelatedId 补成「圣殿对战充能 #被消耗的卡 → 目标」。
+   *  返回 { text, duel }；duel=true 表示圣殿对战行（#ID 要显示成「角色名」）。 */
+  function tgaLogText(it) {
+    const raw = String((it && it.Description) || '');
+    const rid = num(it && it.RelatedId);
+    const refine = /精炼/.test(raw) || num(it && it.Type) === 20;
+    if (!raw) return { text: '', duel: false, rid, refine };
+    let text = raw.replace(/^(圣殿对战(?:购票|缺额退款|超时退款)?) [0-9a-f]{32}(?= #\d+$|$)/i, '$1');
+    if (text.indexOf('圣殿对战充能 #') === 0 && rid > 0) {
+      text = text.replace('圣殿对战充能 ', '圣殿对战充能 #' + rid + ' → ');
+    }
+    return { text, duel: raw.indexOf('圣殿对战') === 0, rid, refine };
+  }
+
+  /** 点 #ID / 角色名 / 头像：打开站点原生角色浮窗。
+   *  站点 openCharacterBoxModal 未暴露到 window，但首页与 CRT 页在 window 上监听
+   *  message { type:'openCharacterModal', characterId }（站点自己的侧栏 iframe 也这么用）。
+   *  发消息后轮询等角色弹窗（#tg-character-box）挂出来；页面没监听器才退回 bgm 角色页。 */
+  function tgaLogOpenChar(cid) {
+    const id = num(cid);
+    if (!id) return;
+    const doc = TGA_LOG.doc || (TGA.dlg && TGA.dlg.ownerDocument) || document;
+    const findBox = () => {
+      try {
+        const d = doc.querySelector('#tg-character-box');
+        return !!(d && d.isConnected && d.getClientRects().length);
+      } catch (e) { return false; }
+    };
+    if (findBox()) return;
+    try {
+      const w = (doc.defaultView || window);
+      w.postMessage({ type: 'openCharacterModal', characterId: id }, '*');
+      if (w !== window) window.postMessage({ type: 'openCharacterModal', characterId: id }, '*');
+    } catch (e) {}
+    let tries = 0;
+    const wait = () => {
+      if (findBox()) return;
+      if (++tries < 12) { setTimeout(wait, 150); return; }
+      try { window.open('https://bgm.tv/character/' + encodeURIComponent(id), '_blank', 'noopener'); } catch (e) {}
+    };
+    setTimeout(wait, 150);
+  }
+
+  /** 角色头像地址：chara/list 的 Icon 走 OSS（tgaAvatarUrl 处理 !w120）；没 Icon 用站点 CDN small.jpg */
+  function tgaCharaIconUrl(cid, icon) {
+    const a = String(icon || '').trim();
+    if (a) return tgaAvatarUrl(a);
+    return 'https://tinygrail.mange.cn/bgm/character/' + num(cid) + '/small.jpg';
+  }
+
+  /** 当前页可见角色批量补名字 / 头像：一次 chara/list（≤50 个），拿到后只重画当前页 */
+  function tgaLogLoadMeta(ids) {
+    const want = [...new Set(ids.map(String))].filter((id) => id && !TGA_LOG.metaBusy.has(id));
+    if (!want.length) return;
+    want.forEach((id) => TGA_LOG.metaBusy.add(id));
+    const seq = TGA_LOG.seq;
+    api('chara/list', { method: 'POST', body: JSON.stringify(want.map(Number)) })
+      .then((arr) => {
+        (arr || []).forEach((c) => {
+          const id = String(c.Id != null ? c.Id : c.CharacterId);
+          if (!id) return;
+          TGA_LOG.iconCache[id] = { name: String(c.Name || ''), icon: String(c.Icon || '') };
+          if (c.Name) { try { nameCache[id] = String(c.Name); nameCacheSave(); } catch (e) {} }
+        });
+      })
+      .catch(() => {})
+      .then(() => {
+        if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
+        tgaLogRenderList();
+      });
+  }
+
+  /** 角色头像 <img>：懒加载 + 失败自动移除（外层占位圆由 noimg 接管） */
+  function tgaLogAv(cid, icon) {
+    const im = tgaEl(TGA_LOG.doc || document, 'img');
+    im.alt = '';
+    im.loading = 'lazy';
+    im.decoding = 'async';
+    im.src = tgaCharaIconUrl(cid, icon);
+    return im;
+  }
+
+  /** 资金日志行的角色头像：有角色 ID 才画图（无 Icon 走 CDN small.jpg）；没 ID 留占位圆 */
+  function tgaLogAvNode(doc, cid, name) {
+    const av = tgaEl(doc, 'span', 'tgtk-logav' + (cid ? ' link' : ''));
+    if (!cid) { av.classList.add('noimg'); return { av, need: false }; }
+    const ic = TGA_LOG.iconCache[cid];
+    const im = tgaLogAv(cid, ic && ic.icon);
+    im.addEventListener('error', () => { av.classList.add('noimg'); if (im.parentNode) im.parentNode.removeChild(im); });
+    av.appendChild(im);
+    av.title = (name ? name + '（#' + cid + '）' : '#' + cid);
+    av.addEventListener('click', (e) => { e.stopPropagation(); tgaLogOpenChar(cid); });
+    return { av, need: !ic && !TGA_LOG.metaBusy.has(cid) };
+  }
+
+  /** 描述里的小头像（多角色条目：放在 #ID 和「角色名」之间），点击也能开角色浮窗 */
+  function tgaLogMini(doc, cid, name) {
+    const box = tgaEl(doc, 'span', 'tgtk-logmini' + (cid ? ' link' : ''));
+    if (!cid) { box.classList.add('noimg'); return box; }
+    const ic = TGA_LOG.iconCache[cid];
+    const im = tgaLogAv(cid, ic && ic.icon);
+    im.addEventListener('error', () => { box.classList.add('noimg'); if (im.parentNode) im.parentNode.removeChild(im); });
+    box.appendChild(im);
+    box.title = name ? (name + '（#' + cid + '）') : ('#' + cid);
+    box.addEventListener('click', (e) => { e.stopPropagation(); tgaLogOpenChar(cid); });
+    return box;
+  }
+
+  /** 可点击的角色 ID / 角色名片段 */
+  function tgaLogChara(doc, cid, label, name, cls) {
+    const ch = tgaEl(doc, 'span', cls || 'tgtk-logchara');
+    ch.textContent = label;
+    ch.title = name ? (name + '（#' + cid + '）') : ('#' + cid);
+    ch.setAttribute('data-cid', cid);
+    ch.addEventListener('click', (e) => { e.stopPropagation(); tgaLogOpenChar(cid); });
+    return ch;
+  }
+
+  function tgaLogRow(doc, it, pend) {
+    const li = tgaEl(doc, 'li', 'tgtk-bidrow tgtk-logrow');
+    const lt = tgaLogText(it);
+    const text = lt.text || '';
+    const nameOf = (cid) => {
+      const ic = TGA_LOG.iconCache[cid];
+      const nm = (ic && ic.name) || ((typeof nameCache !== 'undefined') ? nameCache[cid] : '');
+      return nm || '';
+    };
+    const ids = [];
+    { const re0 = /#(\d+)/g; let m0; while ((m0 = re0.exec(text)) !== null) ids.push(m0[1]); }
+    // 精炼条目（Type 20）描述里通常没有 #ID（如「精炼「猫猫」消耗 …」），角色取 RelatedId
+    const ridUse = (!ids.length && lt.refine && lt.rid > 0) ? String(lt.rid) : '';
+    const avId = ids[0] || ridUse;
+    // 左侧 32px 大头像只在「单角色」条目显示：
+    //  · 多角色条目（≥2 个 #ID）靠描述里的迷你头像，不再放大图
+    //  · 读不到角色的条目（个人所得税 / 圣殿购票 / 红包 …）不显示占位圆点
+    const avn = (avId && ids.length < 2) ? tgaLogAvNode(doc, avId, nameOf(avId)) : null;
+    if (avn) li.appendChild(avn.av);
+    const missing = (avn && avn.need) ? [avId] : [];
+    const needMeta = (cid) => {
+      if (!cid) return;
+      if (!TGA_LOG.iconCache[cid] && !TGA_LOG.metaBusy.has(cid) && missing.indexOf(cid) < 0) missing.push(cid);
+    };
+    const main = tgaEl(doc, 'div', 'tgtk-logmain');
+    const l1 = tgaEl(doc, 'div', 'tgtk-logline1');
+    const bal = num(it.Balance);
+    l1.appendChild(tgaEl(doc, 'span', 'tgtk-logbal',
+      '₵' + bal.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })));
+    if (it.LogTime) {
+      const tm = tgaEl(doc, 'span', 'tgtk-logtime', tgaAgo(it.LogTime));
+      tm.title = tgaTimeText(it.LogTime);
+      l1.appendChild(tm);
+    }
+    main.appendChild(l1);
+    const desc = tgaEl(doc, 'div', 'tgtk-logdesc');
+    if (!text) {
+      desc.textContent = '—';
+    } else if (!ids.length && ridUse) {
+      // 精炼行：没有 #ID，把描述里的第一个「角色名」变成可点 + 前加小头像
+      const mm = /「([^」]{1,40})」/.exec(text);
+      if (mm) {
+        if (mm.index > 0) desc.appendChild(doc.createTextNode(text.slice(0, mm.index)));
+        desc.appendChild(tgaLogChara(doc, ridUse, mm[0], nameOf(ridUse) || mm[1], 'tgtk-logname'));
+        if (mm.index + mm[0].length < text.length) desc.appendChild(doc.createTextNode(text.slice(mm.index + mm[0].length)));
+      } else {
+        desc.appendChild(doc.createTextNode(text));
+      }
+      needMeta(ridUse);
+    } else {
+      const multi = ids.length >= 2; // 一个条目提到多个角色时，在 #ID 与「角色名」之间加小头像
+      const re = /#(\d+)/g;
+      let last = 0;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > last) desc.appendChild(doc.createTextNode(text.slice(last, m.index)));
+        const cid = m[1];
+        const known = nameOf(cid);
+        if (lt.duel && known) {
+          if (multi) desc.appendChild(tgaLogMini(doc, cid, known));
+          desc.appendChild(tgaLogChara(doc, cid, '「' + known + '」', known));
+        } else {
+          desc.appendChild(tgaLogChara(doc, cid, '#' + cid, known));
+        }
+        last = re.lastIndex;
+        // 紧随其后的「角色名」：其它分类也能点击；多角色条目在 #ID 与「角色名」之间插小头像
+        const nm = /^(\s*)「([^」]{1,40})」/.exec(text.slice(last));
+        if (nm && !(lt.duel && known)) {
+          if (nm[1]) desc.appendChild(doc.createTextNode(nm[1]));
+          if (multi) desc.appendChild(tgaLogMini(doc, cid, known || nm[2]));
+          desc.appendChild(tgaLogChara(doc, cid, '「' + nm[2] + '」', known || nm[2], 'tgtk-logname'));
+          last += nm[0].length;
+          re.lastIndex = last;
+        }
+        needMeta(cid);
+      }
+      if (last < text.length) desc.appendChild(doc.createTextNode(text.slice(last)));
+    }
+    if (missing.length) {
+      if (pend) { for (let i = 0; i < missing.length; i++) pend.push(missing[i]); }
+      else tgaLogLoadMeta(missing);
+    }
+    main.appendChild(desc);
+    li.appendChild(main);
+    const ch = num(it.Change);
+    const amt = num(it.Amount);
+    if (ch !== 0 || amt !== 0) {
+      const pills = tgaEl(doc, 'div', 'tgtk-logpills');
+      if (ch !== 0) {
+        const p = tgaEl(doc, 'span', 'tgtk-logpill', (ch > 0 ? '+' : '-') + tgaMoney(Math.abs(ch)));
+        p.style.backgroundColor = ch > 0 ? '#ff658d' : '#65bcff';
+        pills.appendChild(p);
+      }
+      if (amt !== 0) {
+        const p = tgaEl(doc, 'span', 'tgtk-logpill', (amt > 0 ? '+' : '') + fmt(amt));
+        p.style.backgroundColor = amt > 0 ? '#45d216' : '#d2d2d2';
+        pills.appendChild(p);
+      }
+      li.appendChild(pills);
+    }
+    return li;
+  }
+
+  function tgaLogRenderChrome() {
+    const ui = TGA_LOG.ui;
+    if (!ui) return;
+    TGA_LOG_TABS.forEach(([k]) => {
+      const b = ui.catBtns[k];
+      if (!b) return;
+      b.className = TGA_LOG.cat === k ? 'on' : '';
+      b.disabled = TGA_LOG.loading && !TGA_LOG.items.length;
+    });
+    ui.refresh.disabled = TGA_LOG.loading;
+  }
+
+  function tgaLogRenderList() {
+    const ui = TGA_LOG.ui;
+    if (!ui) return;
+    const doc = TGA_LOG.doc;
+    ui.list.textContent = '';
+    ui.pager.textContent = '';
+    if (TGA_LOG.loading && !TGA_LOG.items.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty', '读取中…'));
+      const txt = TGA_LOG.pagesTotal > 1
+        ? ('读取中…（第 ' + TGA_LOG.pagesRead + ' / ' + Math.min(TGA_LOG.pagesTotal, TGA_LOG_MAX) + ' 页）')
+        : '读取中…';
+      ui.pager.appendChild(tgaEl(doc, 'span', 'tgtk-bidpginfo', txt));
+      return;
+    }
+    if (TGA_LOG.error && !TGA_LOG.items.length) {
+      const box = tgaEl(doc, 'li', 'tgtk-bidempty err');
+      box.appendChild(doc.createTextNode(TGA_LOG.error));
+      const btn = tgaEl(doc, 'button', 'tgtk-bidretry', '重试');
+      btn.type = 'button';
+      btn.addEventListener('click', () => { TGA_LOG.error = ''; tgaLogLoad(true); });
+      box.appendChild(btn);
+      ui.list.appendChild(box);
+      return;
+    }
+    const cat = TGA_LOG.cat || 'all';
+    const rows = cat === 'all' ? TGA_LOG.items : TGA_LOG.items.filter((x) => tgaLogCat(x) === cat);
+    if (!rows.length) {
+      ui.list.appendChild(tgaEl(doc, 'li', 'tgtk-bidempty',
+        TGA_LOG.items.length ? '这个分类没有记录' : TGA_LOG.empty));
+      return;
+    }
+    const pages = Math.max(1, Math.ceil(rows.length / TGA_LOG_SHOW));
+    if (TGA_LOG.page > pages) TGA_LOG.page = pages;
+    if (TGA_LOG.page < 1) TGA_LOG.page = 1;
+    const start = (TGA_LOG.page - 1) * TGA_LOG_SHOW;
+    const pend = [];
+    rows.slice(start, start + TGA_LOG_SHOW).forEach((x) => ui.list.appendChild(tgaLogRow(doc, x, pend)));
+    if (pend.length) tgaLogLoadMeta(pend);
+    const prev = tgaEl(doc, 'button', 'tgtk-bidpg', '‹');
+    prev.type = 'button';
+    prev.setAttribute('aria-label', '上一页');
+    prev.disabled = TGA_LOG.page <= 1;
+    prev.addEventListener('click', () => { if (TGA_LOG.page > 1) { TGA_LOG.page--; tgaLogRenderList(); } });
+    const next = tgaEl(doc, 'button', 'tgtk-bidpg', '›');
+    next.type = 'button';
+    next.setAttribute('aria-label', '下一页');
+    next.disabled = TGA_LOG.page >= pages;
+    next.addEventListener('click', () => { if (TGA_LOG.page < pages) { TGA_LOG.page++; tgaLogRenderList(); } });
+    ui.pager.appendChild(prev);
+    let pinfo = '第 ' + TGA_LOG.page + ' / ' + pages + ' 页';
+    if (TGA_LOG.truncated) pinfo += ' · 只读取了最近 ' + fmt(TGA_LOG.items.length) + ' 条';
+    if (TGA_LOG.loading) {
+      pinfo += TGA_LOG.pagesTotal > 1
+        ? (' · 更新中（第 ' + TGA_LOG.pagesRead + ' / ' + Math.min(TGA_LOG.pagesTotal, TGA_LOG_MAX) + ' 页）')
+        : ' · 更新中…';
+    }
+    if (TGA_LOG.error) {
+      const pe = tgaEl(doc, 'span', 'tgtk-bidpginfo', ' · 更新失败（显示的是存档）');
+      pe.title = TGA_LOG.error;
+      pe.style.color = '#b33b42';
+      ui.pager.appendChild(pe);
+    }
+    ui.pager.appendChild(tgaEl(doc, 'span', 'tgtk-bidpginfo', pinfo));
+    ui.pager.appendChild(next);
+  }
+
+  function tgaLogRenderAll() {
+    tgaLogRenderChrome();
+    tgaLogRenderList();
+  }
+
+  function tgaLogUser() {
+    try { return String((typeof selfKeyCache !== 'undefined' && selfKeyCache) || guessedUsername() || '').toLowerCase(); } catch (e) { return ''; }
+  }
+
+  function tgaLogSaveCache() {
+    if (!TGA_LOG.items.length || !TGA_LOG.complete) return;
+    try {
+      const who = TGA_LOG.user || tgaLogUser();
+      tlogArchiveSave(who, TGA_LOG.items, {
+        full: true,
+        truncated: !!TGA_LOG.truncated,
+        coveredFrom: TGA_LOG.truncated ? tlogOldestTs(TGA_LOG.items) : 0,
+        pages: TGA_LOG.pagesTotal || 0,
+        at: TGA_LOG.at || Date.now(),
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
+  /** 全量读所有页（第一次 / 无存档 / 存档太旧） */
+  async function tgaLogReadAll(seq) {
+    const items = [];
+    const v1 = await api('chara/user/balance/1/' + TGA_LOG_PAGE, { timeout: 30000 });
+    if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return null;
+    items.push.apply(items, (v1 && v1.Items) || []);
+    const totalPages = Math.max(1, num(v1 && v1.TotalPages) || 1);
+    const lastPage = Math.min(totalPages, TGA_LOG_MAX);
+    TGA_LOG.pagesTotal = totalPages;
+    TGA_LOG.pagesRead = 1;
+    tgaLogRenderList();
+    let next = 2;
+    let partial = false;
+    while (next <= lastPage) {
+      const block = [];
+      for (let p = next; p < next + 5 && p <= lastPage; p++) block.push(p);
+      const got = new Array(block.length);
+      await mapLimit(block, 5, async (p, idx) => {
+        try { got[idx] = await api('chara/user/balance/' + p + '/' + TGA_LOG_PAGE, { timeout: 30000 }); }
+        catch (e) { got[idx] = null; }
+      });
+      if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return null;
+      for (let i = 0; i < got.length; i++) {
+        if (got[i] && Array.isArray(got[i].Items)) items.push.apply(items, got[i].Items);
+        else if (!got[i]) partial = true;
+      }
+      next += block.length;
+      TGA_LOG.pagesRead = Math.min(next - 1, lastPage);
+      tgaLogRenderList();
+    }
+    // 按服务端 id / 内容指纹去重（翻页期间有新日志会导致页偏移重复）
+    const seen = new Set();
+    const uniq = [];
+    for (let i = 0; i < items.length; i++) {
+      const k = tgaLogKey(items[i]);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      uniq.push(items[i]);
+    }
+    return { items: uniq, truncated: lastPage < totalPages, partial };
+  }
+
+  async function tgaLogLoad(force) {
+    if (!TGA_LOG.panel || TGA_LOG.loading) return;
+    // 手动刷新时把「上次没补到名字 / 头像」的角色清掉，给它们再试一次的机会
+    if (force && TGA_LOG.metaBusy.size) {
+      Array.from(TGA_LOG.metaBusy).forEach((id) => { if (!TGA_LOG.iconCache[id]) TGA_LOG.metaBusy.delete(id); });
+    }
+    const me = tgaLogUser();
+    const age = Date.now() - (TGA_LOG.at || 0);
+    if (!force && TGA_LOG.complete && TGA_LOG.items.length && age < 60000 && (!me || !TGA_LOG.user || TGA_LOG.user === me)) {
+      TGA_LOG.error = '';
+      tgaLogRenderAll();
+      return;
+    }
+    const seq = ++TGA_LOG.seq;
+    TGA_LOG.error = '';
+    let base = null;
+    if (TGA_LOG.complete && TGA_LOG.items.length && (!me || !TGA_LOG.user || TGA_LOG.user === me)) {
+      // 本轮已读过：内存里的就是完整存档
+      base = { items: TGA_LOG.items, truncated: !!TGA_LOG.truncated };
+    } else {
+      // 刷新页面 / 第一次打开：先取 IndexedDB 存档，拿到就先画出来，再去补新日志
+      TGA_LOG.loading = true;
+      TGA_LOG.pagesRead = 0;
+      TGA_LOG.pagesTotal = 0;
+      if (!TGA_LOG.items.length) tgaLogRenderAll();
+      let cached = null;
+      try { cached = await tlogArchiveGet(me); } catch (e) {}
+      if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
+      const cachedFull = !!(cached && (cached.full !== undefined ? cached.full : cached.complete !== false));
+      if (cached && Array.isArray(cached.items) && cached.items.length && cachedFull &&
+          (!me || !cached.user || String(cached.user).toLowerCase() === me)) {
+        const oldSeen = new Set();
+        const citems = [];
+        for (let i = 0; i < cached.items.length; i++) {
+          const k = tgaLogKey(cached.items[i]);
+          if (!k || oldSeen.has(k)) continue;
+          oldSeen.add(k);
+          citems.push(cached.items[i]);
+        }
+        base = { items: citems, truncated: !!cached.truncated };
+        TGA_LOG.items = citems.slice();
+        TGA_LOG.complete = true;
+        TGA_LOG.truncated = !!cached.truncated;
+        TGA_LOG.at = num(cached.at) || 0;
+        TGA_LOG.user = me || String(cached.user || '').toLowerCase();
+        TGA_LOG.page = 1;
+      }
+    }
+    TGA_LOG.loading = true;
+    TGA_LOG.pagesRead = 0;
+    TGA_LOG.pagesTotal = 0;
+    tgaLogRenderAll();
+    try {
+      let result = null;
+      let hadFresh = false;
+      if (base && base.items && base.items.length) {
+        /* ---------- 增量：从第 1 页往后翻，撞上存档最新一条（anchor）就停 ---------- */
+        const anchor = tgaLogKey(base.items[0]);
+        const seen = new Set();
+        for (let i = 0; i < base.items.length; i++) {
+          const k = tgaLogKey(base.items[i]);
+          if (k) seen.add(k);
+        }
+        const fresh = [];
+        let reachedAnchor = false;
+        const scanItems = (items) => {
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const k = tgaLogKey(it);
+            if (!k) continue;
+            if (k === anchor) { reachedAnchor = true; return; }
+            if (seen.has(k)) continue;
+            seen.add(k);
+            fresh.push(it);
+          }
+        };
+        const headMax = 10; // 新日志超过 10 页才回退整份重读
+        const v1 = await api('chara/user/balance/1/' + TGA_LOG_PAGE, { timeout: 30000 });
+        if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
+        const totalPages = Math.max(1, num(v1 && v1.TotalPages) || 1);
+        TGA_LOG.pagesTotal = totalPages;
+        TGA_LOG.pagesRead = 1;
+        scanItems((v1 && v1.Items) || []);
+        tgaLogRenderList();
+        for (let p = 2; p <= Math.min(totalPages, headMax) && !reachedAnchor; p++) {
+          const v = await api('chara/user/balance/' + p + '/' + TGA_LOG_PAGE, { timeout: 30000 });
+          if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
+          TGA_LOG.pagesRead = p;
+          scanItems((v && v.Items) || []);
+          tgaLogRenderList();
+        }
+        if (reachedAnchor) {
+          hadFresh = fresh.length > 0;
+          result = { items: fresh.concat(base.items), truncated: !!base.truncated, partial: false };
+        } else {
+          // 存档太旧（新日志超过 10 页）或对不上：丢掉旧存档整份重读
+          base = null; // 重读结果照常写回存档（以前 base 还在，误判「沿用旧存档」跳过保存）
+          TGA_LOG.items = [];
+          TGA_LOG.complete = false;
+          TGA_LOG.pagesRead = 0;
+          TGA_LOG.pagesTotal = 0;
+          tgaLogRenderAll();
+        }
+      }
+      if (!result) result = await tgaLogReadAll(seq);
+      if (seq !== TGA_LOG.seq || !TGA_LOG.panel || !result) return;
+      TGA_LOG.items = result.items;
+      TGA_LOG.truncated = !!result.truncated;
+      TGA_LOG.complete = !result.partial;
+      if (TGA_LOG.items.length > 40000) TGA_LOG.items = TGA_LOG.items.slice(0, 40000);
+      TGA_LOG.at = Date.now();
+      if (me) TGA_LOG.user = me;
+      TGA_LOG.loading = false;
+      TGA_LOG.partial = false;
+      TGA_LOG.page = 1;
+      TGA_LOG.error = '';
+      tgaLogRenderAll();
+      // 有变化才写存档（没新日志时省掉一次几 MB 的 IndexedDB 写入）
+      if (TGA_LOG.complete && (!base || hadFresh)) tgaLogSaveCache();
+    } catch (e) {
+      if (seq !== TGA_LOG.seq) return;
+      TGA_LOG.loading = false;
+      TGA_LOG.error = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      tgaLogRenderAll();
+    }
+  }
+
+  function tgaLogTeardown(keepCache) {
+    TGA_LOG.seq++;
+    TGA_LOG.loading = false;
+    TGA_LOG.doc = null;
+    TGA_LOG.dlg = null;
+    TGA_LOG.host = null;
+    TGA_LOG.panel = null;
+    TGA_LOG.ui = null;
+    if (!keepCache) {
+      TGA_LOG.items = [];
+      TGA_LOG.complete = false;
+      TGA_LOG.error = '';
+      TGA_LOG.at = 0;
+      TGA_LOG.user = '';
+    }
+  }
+
+  function tgaLogBuild(info, host) {
+    const doc = info.doc;
+    tgaStyle(doc);
+    host.setAttribute('data-tgtk-orders', '1');
+    const panel = tgaEl(doc, 'div', 'tgtk-bidpanel');
+    panel.id = 'tgtk-bidpanel';
+    panel.dataset.side = 'log';
+    if (info.nav) tgaApplyVars(panel, info.nav);
+
+    const bar = tgaEl(doc, 'div');
+    bar.id = 'tgtk-bidbar';
+    const r1 = tgaEl(doc, 'div', 'tgtk-bidbar-r1');
+    const cats = tgaEl(doc, 'div', 'tgtk-bidseg tgtk-logcats');
+    const catBtns = {};
+    TGA_LOG_TABS.forEach(([k, label]) => {
+      const b = tgaEl(doc, 'button', '', label);
+      b.type = 'button';
+      b.id = 'tgtk-logcat-' + k;
+      b.dataset.cat = k;
+      b.addEventListener('click', () => {
+        if (TGA_LOG.loading || TGA_LOG.cat === k) return;
+        TGA_LOG.cat = k;
+        TGA_LOG.page = 1;
+        tgaLogRenderAll();
+      });
+      catBtns[k] = b;
+      cats.appendChild(b);
+    });
+    const sp = tgaEl(doc, 'span', 'tgtk-bidsp');
+    const refresh = tgaEl(doc, 'button', 'tgtk-bidbtn', '↻');
+    refresh.type = 'button';
+    refresh.id = 'tgtk-logrefresh';
+    refresh.title = '刷新';
+    refresh.setAttribute('aria-label', '刷新');
+    refresh.addEventListener('click', () => { if (!TGA_LOG.loading) tgaLogLoad(true); });
+    r1.appendChild(cats);
+    r1.appendChild(sp);
+    r1.appendChild(refresh);
+    bar.appendChild(r1);
+    panel.appendChild(bar);
+
+    const list = tgaEl(doc, 'ul', 'tgtk-bidlist');
+    list.id = 'tgtk-loglist';
+    panel.appendChild(list);
+    const pager = tgaEl(doc, 'div', 'tgtk-bidpager');
+    pager.id = 'tgtk-logpager';
+    panel.appendChild(pager);
+    host.appendChild(panel);
+
+    TGA_LOG.doc = doc;
+    TGA_LOG.dlg = info.dlg;
+    TGA_LOG.host = host;
+    TGA_LOG.panel = panel;
+    TGA_LOG.ui = { panel, bar, cats, catBtns, refresh, list, pager };
+    TGA_LOG.error = '';
+    TGA_LOG.cat = 'all';
+    TGA_LOG.page = 1;
+    // 让通用清理 / 关闭对话框时的移除逻辑复用 TGA 的宿主跟踪
+    TGA.doc = doc;
+    TGA.dlg = info.dlg;
+    TGA.host = host;
+    TGA.side = 'log';
+    TGA.panel = panel;
+    tgaLogRenderAll();
+    tgaLogLoad(false);
+  }
+
+  /* ==== 首页个人功能面板（与独立组件「小圣杯首页助手 v1.0.2」同一实现；油猴版单文件内置） ==== */
   try {
     (function () {
       'use strict';
     
       if (window.__TGH__) return;
       window.__TGH__ = true;
-      const TGH_VERSION = '1.0.1';
+      const TGH_VERSION = '1.0.2';
     
       /** 组件可能被塞进 iframe：优先挂到同源最外层页面，跨域就退回当前文档 */
       const HOST = (() => {
@@ -22311,6 +26764,36 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         x: '<path d="M18 6l-12 12" /><path d="M6 6l12 12" />',
         receipt: '<path d="M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2m4 -14h6m-6 4h6m-2 4h2" />',
       };
+    
+      const TGH_WEALTH_CSS = `
+    /* ---- 「我的资产 / 番市首富」资产面板（#tg-home-wealth 的 shadow DOM 内 #mine）收起 / 展开 ---- */
+    #mine{touch-action:manipulation}
+    #mine.tgh-wfold-off{display:none!important}
+    #mine > .tgh-wfold{position:absolute;top:12px;right:14px;z-index:3}
+    /* 右上角给胶囊按钮让出位置：否则会压住「查看股息 / 计算明细」那一排按钮 */
+    #mine .line{padding-right:74px!important}
+    .tgh-wfold{
+      display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:3px!important;
+      height:26px!important;min-height:0!important;min-width:0!important;width:auto!important;padding:0 9px 0 10px!important;
+      border-radius:999px!important;box-sizing:border-box!important;
+      border:1px solid rgba(255,255,255,.32)!important;background:rgba(255,255,255,.12)!important;color:#fff!important;
+      font:600 11px/1 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif!important;letter-spacing:.01em!important;
+      white-space:nowrap!important;cursor:pointer!important;box-shadow:none!important;text-shadow:none!important;
+      transition:background .15s,border-color .15s!important;
+    }
+    .tgh-wfold:hover{background:rgba(255,255,255,.22)!important;border-color:rgba(255,255,255,.48)!important}
+    .tgh-wfold svg{width:11px!important;height:11px!important;flex:none!important;color:inherit!important;transition:transform .2s ease!important}
+    .tgh-wfold[data-open="1"] svg{transform:rotate(180deg)!important}
+    #mine .tgh-wsum{display:none!important;align-items:center!important;gap:6px!important;flex-wrap:wrap!important}
+    #mine.tgh-wfold-off .tgh-wsum{display:flex!important;padding-right:66px!important}
+    #mine.tgh-wfold-off .tgh-wsum > *{min-width:0}
+    #mine.tgh-wfold-off .tgh-wsum span:first-child{overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;max-width:100%!important}
+    #mine.tgh-wfold-off{padding:14px 16px!important;min-height:0!important;display:block!important}
+    #mine.tgh-wfold-off .tgh-wsum b{font-size:15px!important;font-weight:650!important;letter-spacing:-.2px!important;margin:0!important}
+    #mine.tgh-wfold-off .tgh-wsum span{color:#ced4f7!important;font-size:12px!important}
+    #mine.tgh-wfold-off > .trophy,
+    #mine.tgh-wfold-off > div:not(.tgh-wsum){display:none!important}
+    `;
     
       const TG_HOME_CSS = `
     
@@ -22842,6 +27325,131 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         }
       }
     
+    
+      /* ------------------------------ 「我的资产 / 番市首富」资产面板收起 / 展开 ------------------------------
+         站点 #tg-home-wealth（createWealth）是 shadow DOM：<section id="mine"> 里是「我的总资产 · 名字 / 金额 / 资产排名」。
+         这个面板在「我的资产」和「番市首富」两页共用（同一个 shadow host）。每 600ms 的 tghTick 里调一次
+         tghWealthTick：host.shadowRoot 存在且 #mine 有内容 → 注入样式 + 加右上角胶囊按钮 + 维护 data 属性。
+         折叠态存 localStorage['tgtk:wealthfold:v1']（'1' = 收起）。按钮挂在 #mine 内，站点 overview() 重写 innerHTML 时会清掉，
+         由 shadow root 的 MutationObserver（20ms 防抖）立即补回，轮询只作兜底。 */
+      const TGH_WFOLD_LS = 'tgtk:wealthfold:v1';
+      function tghWealthFold() {
+        try { return HWIN.localStorage.getItem(TGH_WFOLD_LS) === '1'; } catch (e) { return false; }
+      }
+      function tghWealthSave(v) {
+        try { HWIN.localStorage.setItem(TGH_WFOLD_LS, v ? '1' : '0'); } catch (e) {}
+      }
+      function tghWealthSvg(doc, name) {
+        const wrap = doc.createElement('span');
+        wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (TG_HOME_ICO[name] || '') + '</svg>';
+        return wrap.firstChild;
+      }
+      function tghWealthApply(doc, mine, folded) {
+        try {
+          const fold = !!folded;   // true = 收起
+          const open = !fold;      // 展开态
+          const v = fold ? '0' : '1';
+          if (mine.getAttribute('data-tgh-open') !== v) mine.setAttribute('data-tgh-open', v);
+          // 用 class 控制显隐（不能用 [hidden]，站点 overview() 每次重写 innerHTML 后 #mine 的 hidden 由 React 维护）
+          if (mine.classList.contains('tgh-wfold-off') !== fold) mine.classList.toggle('tgh-wfold-off', fold);
+          const b = mine.querySelector(':scope > .tgh-wfold');
+          if (b) {
+            const t = b.querySelector('.tgh-wtxt');
+            const label = open ? '收起' : '展开';
+            if (t && t.textContent !== label) t.textContent = label;
+            if (b.getAttribute('data-open') !== v) b.setAttribute('data-open', v);
+            const aria = open ? 'true' : 'false';
+            if (b.getAttribute('aria-expanded') !== aria) b.setAttribute('aria-expanded', aria);
+          }
+          // 收起时的单行摘要：同步「我的总资产 · 名字  ₵金额」
+          const sum = mine.querySelector(':scope > .tgh-wsum');
+          if (sum) {
+            const tagEl = mine.querySelector('.tag');
+            const totEl = mine.querySelector('.total');
+            const tag = tagEl ? String(tagEl.textContent || '').trim() : '';
+            const tot = totEl ? String(totEl.textContent || '').trim() : '';
+            const sig = tag + '|' + tot;
+            if (sum.dataset.sig !== sig) {
+              sum.dataset.sig = sig;
+              sum.textContent = '';
+              const b1 = doc.createElement('span');
+              b1.textContent = tag;
+              const b2 = doc.createElement('b');
+              b2.textContent = tot;
+              sum.appendChild(b1); sum.appendChild(b2);
+            }
+          }
+        } catch (e) {}
+      }
+      let tghWealthMo = null, tghWealthMoRoot = null, tghWealthTimer = 0;
+      function tghWealthTick() {
+        let host = null, doc = null;
+        for (const d of allDocs()) {
+          try {
+            const h = d.getElementById('tg-home-wealth');
+            if (h && h.shadowRoot) { host = h; doc = d; break; }
+          } catch (e) {}
+        }
+        if (!host) return;
+        const root = host.shadowRoot;
+        // 盯住 shadow root：站点 overview() 每次 load / 切换「查看股息」都会重写 #mine.innerHTML 把按钮冲掉，
+        // 用 observer 在同一个微任务里补回来（不等 600ms 轮询 → 收起状态不会闪一下展开）
+        try {
+          const MO = (doc.defaultView && doc.defaultView.MutationObserver) || window.MutationObserver;
+          if (MO && tghWealthMoRoot !== root) {
+            if (tghWealthMo) { try { tghWealthMo.disconnect(); } catch (e) {} }
+            tghWealthMoRoot = root;
+            tghWealthMo = new MO(() => {
+              if (tghWealthTimer) return;
+              tghWealthTimer = setTimeout(() => { tghWealthTimer = 0; try { tghWealthTick(); } catch (e) {} }, 20);
+            });
+            try { tghWealthMo.observe(root, { childList: true, subtree: true }); } catch (e) { tghWealthMo = null; tghWealthMoRoot = null; }
+          }
+        } catch (e) {}
+        try {
+          if (!root.getElementById('tgh-wealth-style')) {
+            const st = doc.createElement('style');
+            st.id = 'tgh-wealth-style';
+            st.textContent = TGH_WEALTH_CSS;
+            (root.head || root).appendChild(st);
+          }
+        } catch (e) {}
+        const mine = root.getElementById('mine');
+        if (!mine) return;
+        // 还没数据（隐藏或空）：不干活
+        if (!mine.querySelector('.total')) return;
+        // 右上角按钮
+        let btn = mine.querySelector(':scope > .tgh-wfold');
+        if (!btn) {
+          btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'tgh-wfold';
+          btn.title = '收起 / 展开「我的资产」面板';
+          const txt = doc.createElement('span');
+          txt.className = 'tgh-wtxt';
+          txt.textContent = '收起';
+          btn.appendChild(txt);
+          const ic = tghWealthSvg(doc, 'chev');
+          if (ic) btn.appendChild(ic);
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const nv = !tghWealthFold();
+            tghWealthSave(nv);
+            const ms = host.shadowRoot ? host.shadowRoot.getElementById('mine') : null;
+            if (ms) tghWealthApply(doc, ms, nv);
+          });
+          mine.appendChild(btn);
+        }
+        // 收起时摘要行
+        if (!mine.querySelector(':scope > .tgh-wsum')) {
+          const sum = doc.createElement('div');
+          sum.className = 'tgh-wsum';
+          mine.appendChild(sum);
+        }
+        tghWealthApply(doc, mine, tghWealthFold());
+      }
+    
       /* ------------------------------ 首页面板主循环 ------------------------------ */
       let tghMo = null, tghMoTarget = null, tghMoTimer = 0;
       function tghTick() {
@@ -22854,6 +27462,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         }
         if (!box) {
           if (tghMo) { try { tghMo.disconnect(); } catch (e) {} tghMo = null; tghMoTarget = null; }
+          try { tghWealthTick(); } catch (e) {}
           return;
         }
         tghStyle(doc);
@@ -22876,6 +27485,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
           }
         } catch (e) {}
         try { tghAssetTick(); } catch (e) {}
+        try { tghWealthTick(); } catch (e) {}
       }
     
       // 测试钩子（仅 file:// 或 ?tgh-test=1 时挂出，正常使用不暴露）
@@ -22888,12 +27498,16 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
             assetKindOf: tghAssetKindOf,
             openAsset: tghAssetOpen,
             hooks: TGH_ASSET_HOOKS,
+            wealthFold: tghWealthFold,
+            wealthTick: tghWealthTick,
           };
         }
       } catch (e) {}
     
       tghTick();
-      setInterval(tghTick, 1200);
+      // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
+      // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
+      setInterval(tghTick, 600);
     })();
     
   } catch (e) {}

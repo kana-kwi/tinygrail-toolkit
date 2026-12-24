@@ -12,6 +12,8 @@
  *   3) 「买单 / 卖单 / 竞拍」按钮打开站点原生「资产记录」弹窗，并自动切到
  *      我的买单 / 我的卖单 / 我的拍卖 分页（不用再去猜要点余额）
  *      弹窗内容、竞拍撤单、资金日志全部沿用站点自己的；本组件不直接请求接口
+ *   4) 「我的资产 / 番市首富」页的站点资产面板（shadow DOM 内 #mine）：右上角加「收起 / 展开」，
+ *      收起时只留一行「我的总资产 · 名字  ₵xxx」；状态存 localStorage['tgtk:wealthfold:v1']
  *
  * 本机存储：localStorage['tgtk:homefold:v1']（展开 / 收起状态）
  * 图标：Tabler Icons v3.26.0（MIT）内联 SVG（check / swords / wand / arrow-down-circle /
@@ -24,7 +26,7 @@
 
   if (window.__TGH__) return;
   window.__TGH__ = true;
-  const TGH_VERSION = '1.0.1';
+  const TGH_VERSION = '1.0.2';
 
   /** 组件可能被塞进 iframe：优先挂到同源最外层页面，跨域就退回当前文档 */
   const HOST = (() => {
@@ -70,6 +72,36 @@ const TG_HOME_ICO = {
     x: '<path d="M18 6l-12 12" /><path d="M6 6l12 12" />',
     receipt: '<path d="M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2m4 -14h6m-6 4h6m-2 4h2" />',
   };
+
+  const TGH_WEALTH_CSS = `
+/* ---- 「我的资产 / 番市首富」资产面板（#tg-home-wealth 的 shadow DOM 内 #mine）收起 / 展开 ---- */
+#mine{touch-action:manipulation}
+#mine.tgh-wfold-off{display:none!important}
+#mine > .tgh-wfold{position:absolute;top:12px;right:14px;z-index:3}
+/* 右上角给胶囊按钮让出位置：否则会压住「查看股息 / 计算明细」那一排按钮 */
+#mine .line{padding-right:74px!important}
+.tgh-wfold{
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:3px!important;
+  height:26px!important;min-height:0!important;min-width:0!important;width:auto!important;padding:0 9px 0 10px!important;
+  border-radius:999px!important;box-sizing:border-box!important;
+  border:1px solid rgba(255,255,255,.32)!important;background:rgba(255,255,255,.12)!important;color:#fff!important;
+  font:600 11px/1 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif!important;letter-spacing:.01em!important;
+  white-space:nowrap!important;cursor:pointer!important;box-shadow:none!important;text-shadow:none!important;
+  transition:background .15s,border-color .15s!important;
+}
+.tgh-wfold:hover{background:rgba(255,255,255,.22)!important;border-color:rgba(255,255,255,.48)!important}
+.tgh-wfold svg{width:11px!important;height:11px!important;flex:none!important;color:inherit!important;transition:transform .2s ease!important}
+.tgh-wfold[data-open="1"] svg{transform:rotate(180deg)!important}
+#mine .tgh-wsum{display:none!important;align-items:center!important;gap:6px!important;flex-wrap:wrap!important}
+#mine.tgh-wfold-off .tgh-wsum{display:flex!important;padding-right:66px!important}
+#mine.tgh-wfold-off .tgh-wsum > *{min-width:0}
+#mine.tgh-wfold-off .tgh-wsum span:first-child{overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;max-width:100%!important}
+#mine.tgh-wfold-off{padding:14px 16px!important;min-height:0!important;display:block!important}
+#mine.tgh-wfold-off .tgh-wsum b{font-size:15px!important;font-weight:650!important;letter-spacing:-.2px!important;margin:0!important}
+#mine.tgh-wfold-off .tgh-wsum span{color:#ced4f7!important;font-size:12px!important}
+#mine.tgh-wfold-off > .trophy,
+#mine.tgh-wfold-off > div:not(.tgh-wsum){display:none!important}
+`;
 
   const TG_HOME_CSS = `
 
@@ -601,6 +633,131 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     }
   }
 
+
+  /* ------------------------------ 「我的资产 / 番市首富」资产面板收起 / 展开 ------------------------------
+     站点 #tg-home-wealth（createWealth）是 shadow DOM：<section id="mine"> 里是「我的总资产 · 名字 / 金额 / 资产排名」。
+     这个面板在「我的资产」和「番市首富」两页共用（同一个 shadow host）。每 600ms 的 tghTick 里调一次
+     tghWealthTick：host.shadowRoot 存在且 #mine 有内容 → 注入样式 + 加右上角胶囊按钮 + 维护 data 属性。
+     折叠态存 localStorage['tgtk:wealthfold:v1']（'1' = 收起）。按钮挂在 #mine 内，站点 overview() 重写 innerHTML 时会清掉，
+     由 shadow root 的 MutationObserver（20ms 防抖）立即补回，轮询只作兜底。 */
+  const TGH_WFOLD_LS = 'tgtk:wealthfold:v1';
+  function tghWealthFold() {
+    try { return HWIN.localStorage.getItem(TGH_WFOLD_LS) === '1'; } catch (e) { return false; }
+  }
+  function tghWealthSave(v) {
+    try { HWIN.localStorage.setItem(TGH_WFOLD_LS, v ? '1' : '0'); } catch (e) {}
+  }
+  function tghWealthSvg(doc, name) {
+    const wrap = doc.createElement('span');
+    wrap.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (TG_HOME_ICO[name] || '') + '</svg>';
+    return wrap.firstChild;
+  }
+  function tghWealthApply(doc, mine, folded) {
+    try {
+      const fold = !!folded;   // true = 收起
+      const open = !fold;      // 展开态
+      const v = fold ? '0' : '1';
+      if (mine.getAttribute('data-tgh-open') !== v) mine.setAttribute('data-tgh-open', v);
+      // 用 class 控制显隐（不能用 [hidden]，站点 overview() 每次重写 innerHTML 后 #mine 的 hidden 由 React 维护）
+      if (mine.classList.contains('tgh-wfold-off') !== fold) mine.classList.toggle('tgh-wfold-off', fold);
+      const b = mine.querySelector(':scope > .tgh-wfold');
+      if (b) {
+        const t = b.querySelector('.tgh-wtxt');
+        const label = open ? '收起' : '展开';
+        if (t && t.textContent !== label) t.textContent = label;
+        if (b.getAttribute('data-open') !== v) b.setAttribute('data-open', v);
+        const aria = open ? 'true' : 'false';
+        if (b.getAttribute('aria-expanded') !== aria) b.setAttribute('aria-expanded', aria);
+      }
+      // 收起时的单行摘要：同步「我的总资产 · 名字  ₵金额」
+      const sum = mine.querySelector(':scope > .tgh-wsum');
+      if (sum) {
+        const tagEl = mine.querySelector('.tag');
+        const totEl = mine.querySelector('.total');
+        const tag = tagEl ? String(tagEl.textContent || '').trim() : '';
+        const tot = totEl ? String(totEl.textContent || '').trim() : '';
+        const sig = tag + '|' + tot;
+        if (sum.dataset.sig !== sig) {
+          sum.dataset.sig = sig;
+          sum.textContent = '';
+          const b1 = doc.createElement('span');
+          b1.textContent = tag;
+          const b2 = doc.createElement('b');
+          b2.textContent = tot;
+          sum.appendChild(b1); sum.appendChild(b2);
+        }
+      }
+    } catch (e) {}
+  }
+  let tghWealthMo = null, tghWealthMoRoot = null, tghWealthTimer = 0;
+  function tghWealthTick() {
+    let host = null, doc = null;
+    for (const d of allDocs()) {
+      try {
+        const h = d.getElementById('tg-home-wealth');
+        if (h && h.shadowRoot) { host = h; doc = d; break; }
+      } catch (e) {}
+    }
+    if (!host) return;
+    const root = host.shadowRoot;
+    // 盯住 shadow root：站点 overview() 每次 load / 切换「查看股息」都会重写 #mine.innerHTML 把按钮冲掉，
+    // 用 observer 在同一个微任务里补回来（不等 600ms 轮询 → 收起状态不会闪一下展开）
+    try {
+      const MO = (doc.defaultView && doc.defaultView.MutationObserver) || window.MutationObserver;
+      if (MO && tghWealthMoRoot !== root) {
+        if (tghWealthMo) { try { tghWealthMo.disconnect(); } catch (e) {} }
+        tghWealthMoRoot = root;
+        tghWealthMo = new MO(() => {
+          if (tghWealthTimer) return;
+          tghWealthTimer = setTimeout(() => { tghWealthTimer = 0; try { tghWealthTick(); } catch (e) {} }, 20);
+        });
+        try { tghWealthMo.observe(root, { childList: true, subtree: true }); } catch (e) { tghWealthMo = null; tghWealthMoRoot = null; }
+      }
+    } catch (e) {}
+    try {
+      if (!root.getElementById('tgh-wealth-style')) {
+        const st = doc.createElement('style');
+        st.id = 'tgh-wealth-style';
+        st.textContent = TGH_WEALTH_CSS;
+        (root.head || root).appendChild(st);
+      }
+    } catch (e) {}
+    const mine = root.getElementById('mine');
+    if (!mine) return;
+    // 还没数据（隐藏或空）：不干活
+    if (!mine.querySelector('.total')) return;
+    // 右上角按钮
+    let btn = mine.querySelector(':scope > .tgh-wfold');
+    if (!btn) {
+      btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tgh-wfold';
+      btn.title = '收起 / 展开「我的资产」面板';
+      const txt = doc.createElement('span');
+      txt.className = 'tgh-wtxt';
+      txt.textContent = '收起';
+      btn.appendChild(txt);
+      const ic = tghWealthSvg(doc, 'chev');
+      if (ic) btn.appendChild(ic);
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const nv = !tghWealthFold();
+        tghWealthSave(nv);
+        const ms = host.shadowRoot ? host.shadowRoot.getElementById('mine') : null;
+        if (ms) tghWealthApply(doc, ms, nv);
+      });
+      mine.appendChild(btn);
+    }
+    // 收起时摘要行
+    if (!mine.querySelector(':scope > .tgh-wsum')) {
+      const sum = doc.createElement('div');
+      sum.className = 'tgh-wsum';
+      mine.appendChild(sum);
+    }
+    tghWealthApply(doc, mine, tghWealthFold());
+  }
+
   /* ------------------------------ 首页面板主循环 ------------------------------ */
   let tghMo = null, tghMoTarget = null, tghMoTimer = 0;
   function tghTick() {
@@ -613,6 +770,7 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     }
     if (!box) {
       if (tghMo) { try { tghMo.disconnect(); } catch (e) {} tghMo = null; tghMoTarget = null; }
+      try { tghWealthTick(); } catch (e) {}
       return;
     }
     tghStyle(doc);
@@ -635,6 +793,7 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
       }
     } catch (e) {}
     try { tghAssetTick(); } catch (e) {}
+    try { tghWealthTick(); } catch (e) {}
   }
 
   // 测试钩子（仅 file:// 或 ?tgh-test=1 时挂出，正常使用不暴露）
@@ -647,10 +806,14 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
         assetKindOf: tghAssetKindOf,
         openAsset: tghAssetOpen,
         hooks: TGH_ASSET_HOOKS,
+        wealthFold: tghWealthFold,
+        wealthTick: tghWealthTick,
       };
     }
   } catch (e) {}
 
   tghTick();
-  setInterval(tghTick, 1200);
+  // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
+  // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
+  setInterval(tghTick, 600);
 })();
