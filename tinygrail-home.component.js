@@ -26,7 +26,7 @@
 
   if (window.__TGH__) return;
   window.__TGH__ = true;
-  const TGH_VERSION = '1.0.2';
+  const TGH_VERSION = '1.0.3';
 
   /** 组件可能被塞进 iframe：优先挂到同源最外层页面，跨域就退回当前文档 */
   const HOST = (() => {
@@ -812,8 +812,57 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     }
   } catch (e) {}
 
-  tghTick();
-  // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
-  // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
-  setInterval(tghTick, 600);
+  /* ---- 启停控制（油猴版内嵌时给工具箱「设置 → 首页优化 → 首页个人面板优化」开关用；
+     独立组件自己不会调，照旧一直开着） ---- */
+  let tghRunning = false;
+  let tghTimer = 0;
+  function tghStop() {
+    tghRunning = false;
+    if (tghTimer) { try { clearInterval(tghTimer); } catch (e) {} tghTimer = 0; }
+    if (tghMoTimer) { try { clearTimeout(tghMoTimer); } catch (e) {} tghMoTimer = 0; }
+    if (tghAssetTimer) { try { clearTimeout(tghAssetTimer); } catch (e) {} tghAssetTimer = 0; }
+    if (tghWealthTimer) { try { clearTimeout(tghWealthTimer); } catch (e) {} tghWealthTimer = 0; }
+    try { if (tghMo) tghMo.disconnect(); } catch (e) {}
+    try { if (tghAssetMo) tghAssetMo.disconnect(); } catch (e) {}
+    try { if (tghWealthMo) tghWealthMo.disconnect(); } catch (e) {}
+    tghMo = null; tghMoTarget = null;
+    tghAssetMo = null; tghAssetRoot = null;
+    tghWealthMo = null; tghWealthMoRoot = null;
+    // 撤掉加过的东西：样式 / 折叠按钮 / 按钮条 / 托管属性 / 资产面板的收起按钮与摘要
+    for (const d of allDocs()) {
+      try { const st = d.getElementById('tgtk-home-style'); if (st) st.remove(); } catch (e) {}
+      try { const st = d.getElementById('tgh-wealth-style'); if (st) st.remove(); } catch (e) {}
+      try { d.querySelectorAll('#tgtk-home-toggle, #tgtk-home-bar').forEach((n) => n.remove()); } catch (e) {}
+      try {
+        const b = d.getElementById('tg-rakuen-home-user-info-box');
+        if (b) b.removeAttribute('data-tgh-open');
+      } catch (e) {}
+      try {
+        const tb = d.querySelector('#tg-rakuen-home-test-button');
+        if (tb && String(tb.textContent || '').trim() === '股息预测') tb.textContent = '[股息预测]';
+      } catch (e) {}
+      try {
+        const h = d.getElementById('tg-home-wealth');
+        const root = h && h.shadowRoot;
+        const mine = root && root.getElementById('mine');
+        if (mine) {
+          mine.classList.remove('tgh-wfold-off');
+          mine.removeAttribute('data-tgh-open');
+          mine.querySelectorAll(':scope > .tgh-wfold, :scope > .tgh-wsum').forEach((n) => n.remove());
+        }
+      } catch (e) {}
+    }
+  }
+  function tghStart() {
+    if (tghRunning) return;
+    tghRunning = true;
+    tghTick();
+    // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
+    // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
+    if (!tghTimer) tghTimer = setInterval(tghTick, 600);
+  }
+  try {
+    window.__TGH_CTL__ = { version: TGH_VERSION, start: tghStart, stop: tghStop, running: () => tghRunning };
+  } catch (e) {}
+  tghStart();
 })();

@@ -1,12 +1,12 @@
 /**
- * 小圣杯首页助手 · Bangumi 超合金组件 v1.0.2
+ * 小圣杯首页助手 · Bangumi 超合金组件 v1.0.3
  * 只负责首页个人功能面板：折叠 + 换肤 + 买单 / 卖单 / 竞拍打开站点原生「资产记录」对应分页
  */
 (function () {
   'use strict';
   if (window.__TGH__) return;
   window.__TGH__ = true;
-  const TGH_VERSION = '1.0.2';
+  const TGH_VERSION = '1.0.3';
   const HOST = (() => {
     try {
       const t = window.top;
@@ -726,6 +726,52 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
       };
     }
   } catch (e) {}
-  tghTick();
-  setInterval(tghTick, 600);
+  let tghRunning = false;
+  let tghTimer = 0;
+  function tghStop() {
+    tghRunning = false;
+    if (tghTimer) { try { clearInterval(tghTimer); } catch (e) {} tghTimer = 0; }
+    if (tghMoTimer) { try { clearTimeout(tghMoTimer); } catch (e) {} tghMoTimer = 0; }
+    if (tghAssetTimer) { try { clearTimeout(tghAssetTimer); } catch (e) {} tghAssetTimer = 0; }
+    if (tghWealthTimer) { try { clearTimeout(tghWealthTimer); } catch (e) {} tghWealthTimer = 0; }
+    try { if (tghMo) tghMo.disconnect(); } catch (e) {}
+    try { if (tghAssetMo) tghAssetMo.disconnect(); } catch (e) {}
+    try { if (tghWealthMo) tghWealthMo.disconnect(); } catch (e) {}
+    tghMo = null; tghMoTarget = null;
+    tghAssetMo = null; tghAssetRoot = null;
+    tghWealthMo = null; tghWealthMoRoot = null;
+    for (const d of allDocs()) {
+      try { const st = d.getElementById('tgtk-home-style'); if (st) st.remove(); } catch (e) {}
+      try { const st = d.getElementById('tgh-wealth-style'); if (st) st.remove(); } catch (e) {}
+      try { d.querySelectorAll('#tgtk-home-toggle, #tgtk-home-bar').forEach((n) => n.remove()); } catch (e) {}
+      try {
+        const b = d.getElementById('tg-rakuen-home-user-info-box');
+        if (b) b.removeAttribute('data-tgh-open');
+      } catch (e) {}
+      try {
+        const tb = d.querySelector('#tg-rakuen-home-test-button');
+        if (tb && String(tb.textContent || '').trim() === '股息预测') tb.textContent = '[股息预测]';
+      } catch (e) {}
+      try {
+        const h = d.getElementById('tg-home-wealth');
+        const root = h && h.shadowRoot;
+        const mine = root && root.getElementById('mine');
+        if (mine) {
+          mine.classList.remove('tgh-wfold-off');
+          mine.removeAttribute('data-tgh-open');
+          mine.querySelectorAll(':scope > .tgh-wfold, :scope > .tgh-wsum').forEach((n) => n.remove());
+        }
+      } catch (e) {}
+    }
+  }
+  function tghStart() {
+    if (tghRunning) return;
+    tghRunning = true;
+    tghTick();
+    if (!tghTimer) tghTimer = setInterval(tghTick, 600);
+  }
+  try {
+    window.__TGH_CTL__ = { version: TGH_VERSION, start: tghStart, stop: tghStop, running: () => tghRunning };
+  } catch (e) {}
+  tghStart();
 })();
