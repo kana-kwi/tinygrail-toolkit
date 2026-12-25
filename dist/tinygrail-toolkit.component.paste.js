@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.1
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.3
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.1';
+  const TGTK_VERSION = '2.10.3';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -2072,7 +2072,7 @@
         class: 'tgtk-sug',
         'data-theme': S.theme === 'light' ? 'light' : 'dark',
       });
-      HDOC.body.appendChild(sugBox);
+      tgOverlayHost(HDOC).appendChild(sugBox);
     }
     sugBox.textContent = '';
     const templeMode = !!(sugInput && sugInput._tgtkSugOpts && sugInput._tgtkSugOpts.temple);
@@ -2525,7 +2525,7 @@
     pop.appendChild(search);
     pop.appendChild(list);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     render();
     ensureFavLevels(() => {
       if (favPop === pop) render();
@@ -2632,6 +2632,24 @@
     } finally {
       clearTimeout(timer);
     }
+  }
+  function tgOverlayDlg(doc) {
+    try {
+      const dlgs = (doc || HDOC).querySelectorAll('dialog[open].modal');
+      for (let i = dlgs.length - 1; i >= 0; i--) {
+        const d = dlgs[i];
+        if (!d || !d.isConnected) continue;
+        try { if (d.matches && !d.matches(':modal')) continue; } catch (e) {}
+        try { if (d.matches && d.matches('.tgtk-crop, .tgtk-div')) continue; } catch (e) {}
+        if ((d.id || '').indexOf('tgtk-') === 0) continue;
+        return d;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function tgOverlayHost(doc) {
+    const d0 = doc || HDOC;
+    return tgOverlayDlg(d0) || d0.body;
   }
   function allDocs() {
     const out = [];
@@ -6851,7 +6869,7 @@
       pop.appendChild(box);
     }
     pop._anchor = anchor;
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     movePop = pop;
     const r = anchor.getBoundingClientRect();
     const w = pop.offsetWidth || 186;
@@ -12233,12 +12251,12 @@
       bodyEl,
       noteView
     );
-    HDOC.body.appendChild(panel);
+    tgOverlayHost(HDOC).appendChild(panel);
     const holdSac = h('div', {
       id: 'tgtk-holdsac', class: 'tgtk-sacside', hidden: 'hidden',
       'data-theme': S.theme === 'light' ? 'light' : 'dark',
     });
-    HDOC.body.appendChild(holdSac);
+    tgOverlayHost(HDOC).appendChild(holdSac);
     const resetPanelPos = makeDraggable(panel, panel.querySelector('.tgtk-head'), {
       key: 'panelPos',
       ignore: 'button',
@@ -14306,7 +14324,7 @@
     pop.appendChild(sum);
     pop.appendChild(list);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     if (!nameCache[cid]) {
       api(`chara/${cid}`)
         .then((c) => {
@@ -14502,7 +14520,7 @@
     pop.appendChild(list);
     pop.appendChild(createRow);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     positionStarPop(pop, btn);
   }
   function startStarBadge() {
@@ -15279,7 +15297,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       right
     );
     pop.appendChild(head);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     if (!opt.center && !opt.centerCompact) {
       try {
         positionHistPop(pop, anchor);
@@ -24763,6 +24781,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 #tgtk-fab.tgtk-dragging{cursor:grabbing;opacity:1}
 #tgtk-fab:hover{transform:translateY(-2px);opacity:1}
 #tgtk-fab[hidden]{display:none!important}
+#tgtk-fab,#tgtk-panel,.tgtk-sug,.tgtk-favpop,.tgtk-movepop,.tgtk-histpop,.tgtk-starpop,#tgtk-gxpop,.tgtk-rfpop,#tgtk-holdsac{pointer-events:auto}
 #tgtk-panel{position:fixed;right:18px;bottom:132px;z-index:2147483001;width:430px;max-width:calc(100vw - 24px);
   max-height:76vh;display:flex;flex-direction:column;background:var(--tg-bg);color:var(--tg-fg);border-radius:12px;
   box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -25473,6 +25492,98 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-featdesc{margin:0;padding:4px 8px}
 .tgtk-feat-off .tgtk-featrow{opacity:.45}
 `;
+  const TG_SKIN_GUARD_CSS = `@layer tgtk-skin-guard {
+#tgtk-panel,#tgtk-fab,#tgtk-star,.tgtk-sug,.tgtk-favpop,.tgtk-sacside,.tgtk-starpop,.tgtk-histpop,.tgtk-movepop,.tgtk-pintoast,#tgtk-gxpop,#tgtk-holdsac{scrollbar-color:auto!important;accent-color:auto!important}
+.tgtk-starlog{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-crop .tgtk-crop-box{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-panel input[type=text],#tgtk-panel input[type=search],#tgtk-panel input[type=number],#tgtk-panel input[type=password],#tgtk-panel input[type=date],#tgtk-panel select,#tgtk-panel textarea{background-color:var(--tg-sunken)!important;color:var(--tg-fg)!important;border-color:var(--tg-line)!important}
+#tgtk-panel .tgtk-inline input{background-color:var(--tg-sunken2)!important}
+#tgtk-panel input:focus,#tgtk-panel select:focus,#tgtk-panel textarea:focus{border-color:var(--tg-accent)!important}
+html body .tgtk-favpop input[type=text],html body .tgtk-starpop input[type=text],html body .tgtk-starpop select,#tgtk-gxpop .tgtk-gxrow input{background-color:var(--tg-sunken)!important;color:var(--tg-fg)!important;border-color:var(--tg-line)!important}
+#tgtk-gxpop .tgtk-gxrow input{background-color:var(--tg-surface)!important}
+html body .tgtk-favpop input[type=text]:focus,html body .tgtk-starpop input[type=text]:focus,html body .tgtk-starpop select:focus,#tgtk-gxpop .tgtk-gxrow input:focus{border-color:var(--tg-accent)!important}
+#tgtk-crop .tgtk-crop-row input[type="text"],#tgtk-crop .tgtk-crop-sel{background-color:#f8f3f6!important;border-color:#d9cbd4!important;color:#332b31!important}
+html[data-theme="dark"] #tgtk-crop .tgtk-crop-sel{background-color:#2a2f3b!important;border-color:#4a5162!important;color:#e6e8ee!important}
+#tgtk-bidpanel,#tgtk-aufavpop,#tgtk-aucsug{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-bidpanel .tgtk-bidsearch,#tgtk-bidpanel .tgtk-bidsort{background:#fff!important;border-color:rgba(17,24,39,.14)!important;color:#1f2130!important}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsearch,html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsort{background:#2a2f3b!important;border-color:rgba(255,255,255,.14)!important;color:#e6e8f0!important}
+html:not([data-theme="dark"]) #tgtk-bidpanel .tgtk-bidsearch:focus{border-color:rgba(168,72,122,.55)!important}
+#tgtk-aufavpop .tgtk-aufavsearch,#tgtk-aufavpop .tgtk-aufavfolder{background:#fff!important;border-color:rgba(17,24,39,.14)!important;color:#1f2130!important}
+html[data-theme="dark"] #tgtk-aufavpop .tgtk-aufavsearch,html[data-theme="dark"] #tgtk-aufavpop .tgtk-aufavfolder{background:#2a2f3b!important;border-color:rgba(255,255,255,.14)!important;color:#e6e8f0!important}
+html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavfolder:focus{border-color:var(--tga-accent)!important}
+html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-color:rgba(124,92,224,.55)!important}
+}`;
+  function tgBoostCss(css) {
+    const B = ':is(#tgtk-panel,#tgtk-fab,html,body) ';
+    const splitSel = (pre) => {
+      const parts = [];
+      let cur = '', depth = 0;
+      for (let i = 0; i < pre.length; i++) {
+        const c = pre[i];
+        if (c === '/' && pre[i + 1] === '*') {
+          const e = pre.indexOf('*/', i + 2);
+          const end = e < 0 ? pre.length : e + 2;
+          cur += pre.slice(i, end);
+          i = end - 1;
+          continue;
+        }
+        if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+        if (c === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      parts.push(cur);
+      return parts;
+    };
+    const boostSel = (pre) => {
+      const m = /^(\s|\/\*[\s\S]*?\*\/)*/.exec(pre);
+      const lead = m ? m[0] : '';
+      const rest = pre.slice(lead.length);
+      const tm = /\s*$/.exec(rest);
+      const tail = tm ? tm[0] : '';
+      const body = tail ? rest.slice(0, rest.length - tail.length) : rest;
+      const out = splitSel(body).map((s) => {
+        const t = s.trim();
+        if (!t) return s;
+        if (/::backdrop\b/.test(t)) return s;
+        return B + t;
+      }).join(', ');
+      return lead + out + tail;
+    };
+    const run = (src) => {
+      let i = 0, out = '';
+      while (i < src.length) {
+        let j = i;
+        while (j < src.length) {
+          if (src[j] === '/' && src[j + 1] === '*') {
+            const e = src.indexOf('*/', j + 2);
+            j = e < 0 ? src.length : e + 2;
+            continue;
+          }
+          if (src[j] === '{' || src[j] === ';' || src[j] === '}') break;
+          j++;
+        }
+        if (j >= src.length) { out += src.slice(i); break; }
+        const pre = src.slice(i, j);
+        if (src[j] === ';') { out += pre + ';'; i = j + 1; continue; }
+        let d = 1, k = j + 1;
+        while (k < src.length && d > 0) {
+          if (src[k] === '{') d++;
+          else if (src[k] === '}') d--;
+          if (d > 0) k++;
+        }
+        const body = src.slice(j + 1, k);
+        const head = pre.replace(/^\s+/, '');
+        if (/^@keyframes\b/i.test(head)) out += pre + '{' + body + '}';
+        else if (/^@(?:media|supports|layer|container)\b/i.test(head)) out += pre + '{' + run(body) + '}';
+        else if (/^@/.test(head)) out += pre + '{' + body + '}';
+        else out += boostSel(pre) + '{' + body + '}';
+        i = k + 1;
+      }
+      return out;
+    };
+    try { return run(css); } catch (e) { return css; }
+  }
   function hostAlive() {
     try {
       return !!(HWIN.__TGTK_HOST__ && Date.now() - num0(HWIN.__TGTK_BEAT__) < 6000);
@@ -25616,18 +25727,35 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   let beatStarted = false;
   let fabEl = null;
   let styleEl = null;
+  function mountSkinGuard() {
+    try {
+      if (HDOC.getElementById('tgtk-skin-guard')) return;
+      const gs = HDOC.createElement('style');
+      gs.id = 'tgtk-skin-guard';
+      gs.textContent = TG_SKIN_GUARD_CSS;
+      const hd = HDOC.head || HDOC.documentElement;
+      hd.insertBefore(gs, hd.firstChild);
+    } catch (e) {}
+  }
   function ensureFabMounted() {
     try {
       if (!fabEl || !HDOC.body) return false;
       let changed = false;
-      if (!HDOC.body.contains(fabEl)) { HDOC.body.appendChild(fabEl); changed = true; }
       if (!HDOC.getElementById('tgtk-style') && styleEl) {
         (HDOC.head || HDOC.documentElement).appendChild(styleEl); changed = true;
       }
+      mountSkinGuard();
+      const host = tgOverlayHost(HDOC);
+      const put = (el) => {
+        if (!el) return;
+        try { if (el.parentElement !== host) { host.appendChild(el); changed = true; } } catch (e) {}
+      };
+      put(fabEl);
+      try { if (els && els.panel) put(els.panel); } catch (e) {}
+      try { put(HDOC.getElementById('tgtk-holdsac')); } catch (e) {}
       try {
-        if (els && els.panel && !els.panel.hidden && els.panel.parentElement !== HDOC.body) {
-          HDOC.body.appendChild(els.panel);
-        }
+        const floats = HDOC.querySelectorAll('.tgtk-sug, .tgtk-favpop, .tgtk-movepop, .tgtk-histpop, .tgtk-starpop, .tgtk-rfpop, #tgtk-gxpop');
+        for (let i = 0; i < floats.length; i++) put(floats[i]);
       } catch (e) {}
       return changed;
     } catch (e) { return false; }
@@ -29596,8 +29724,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     if (!beatStarted) { beatStarted = true; startBeat(); }
     const style = HDOC.createElement('style');
     style.id = 'tgtk-style';
-    style.textContent = CSS;
+    style.textContent = tgBoostCss(CSS);
     (HDOC.head || HDOC.documentElement).appendChild(style);
+    mountSkinGuard();
     styleEl = style;
     try { applySeamlessClass(); } catch (e) {} // 优先可见：样式一注入就挂无缝类，不等 tick
     const fab = h(
@@ -29613,7 +29742,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       if (!els) buildUI();
       togglePanel();
     });
-    HDOC.body.appendChild(fab);
+    tgOverlayHost(HDOC).appendChild(fab);
     fabEl = fab;
     makeDraggable(fab, fab, {
       key: 'fabPos',
@@ -30644,6 +30773,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, ms);
     });
   } catch (e) {}
+  try { HDOC.addEventListener('close', () => { try { ensureFabMounted(); } catch (e) {} }, true); } catch (e) {}
+  try { HDOC.addEventListener('cancel', () => { setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, 0); }, true); } catch (e) {}
+  setInterval(() => { try { ensureFabMounted(); } catch (e) {} }, 300);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {

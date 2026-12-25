@@ -654,7 +654,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.1（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.3（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -732,7 +732,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.1';
+  const TGTK_VERSION = '2.10.3';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -3145,7 +3145,7 @@
         class: 'tgtk-sug',
         'data-theme': S.theme === 'light' ? 'light' : 'dark',
       });
-      HDOC.body.appendChild(sugBox);
+      tgOverlayHost(HDOC).appendChild(sugBox);
     }
     sugBox.textContent = '';
     // 圣殿置顶 / 置底：候选已经只含「我建过塔」的角色，不需要标「无塔」。
@@ -3655,7 +3655,7 @@
     pop.appendChild(search);
     pop.appendChild(list);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     render();
     // 没在收藏页点过「刷新全部」时，收藏项只有名字没有等级：开浮层时补一次 chara/list
     ensureFavLevels(() => {
@@ -3793,6 +3793,27 @@
   }
 
   /** 顶层页面 + 所有同源 iframe 的 document（点开角色常会换 iframe，要动态找） */
+  /** 站点弹窗（原生 dialog.showModal，如个人页浮窗 / 角色浮窗）在浏览器 top layer：
+   *  外面任何 z-index 都压不过、popover 也会被 modal 挡成不可点，只能把我们的 FAB / 面板 / 浮层
+   *  挂进最上层那个 dialog 里（同文档）。关掉后再搬回 body。只认站点的 .modal 对话框，跳过工具箱自己的 dialog。 */
+  function tgOverlayDlg(doc) {
+    try {
+      const dlgs = (doc || HDOC).querySelectorAll('dialog[open].modal');
+      for (let i = dlgs.length - 1; i >= 0; i--) {
+        const d = dlgs[i];
+        if (!d || !d.isConnected) continue;
+        try { if (d.matches && !d.matches(':modal')) continue; } catch (e) {}
+        try { if (d.matches && d.matches('.tgtk-crop, .tgtk-div')) continue; } catch (e) {}
+        if ((d.id || '').indexOf('tgtk-') === 0) continue;
+        return d;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function tgOverlayHost(doc) {
+    const d0 = doc || HDOC;
+    return tgOverlayDlg(d0) || d0.body;
+  }
   function allDocs() {
     const out = [];
     const push = (d) => { if (d && !out.includes(d)) out.push(d); };
@@ -8712,7 +8733,7 @@
       pop.appendChild(box);
     }
     pop._anchor = anchor;
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     movePop = pop;
     // 贴标签下方，下面实在放不下才翻到上方；左右别出屏幕
     const r = anchor.getBoundingClientRect();
@@ -15032,13 +15053,13 @@
       noteView
     );
 
-    HDOC.body.appendChild(panel);
+    tgOverlayHost(HDOC).appendChild(panel);
     // 批量献祭预览面板：独立挂 body，向左展开在工具箱面板左边，随面板拖动
     const holdSac = h('div', {
       id: 'tgtk-holdsac', class: 'tgtk-sacside', hidden: 'hidden',
       'data-theme': S.theme === 'light' ? 'light' : 'dark',
     });
-    HDOC.body.appendChild(holdSac);
+    tgOverlayHost(HDOC).appendChild(holdSac);
     const resetPanelPos = makeDraggable(panel, panel.querySelector('.tgtk-head'), {
       key: 'panelPos',
       ignore: 'button',
@@ -17365,7 +17386,7 @@
     pop.appendChild(sum);
     pop.appendChild(list);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     // 居中模式由 CSS 定位，不再按「$」按钮贴边展开
     // 名字缓存里没有就顺手拉一次，标题能直接显示角色名而不是 #ID
     if (!nameCache[cid]) {
@@ -17575,7 +17596,7 @@
     pop.appendChild(list);
     pop.appendChild(createRow);
     pop.appendChild(foot);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     positionStarPop(pop, btn);
   }
 
@@ -18569,7 +18590,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       right
     );
     pop.appendChild(head);
-    HDOC.body.appendChild(pop);
+    tgOverlayHost(HDOC).appendChild(pop);
     // 两种居中模式都靠 CSS 定位，不用贴按钮的 positionHistPop
     if (!opt.center && !opt.centerCompact) {
       try {
@@ -29633,6 +29654,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 #tgtk-fab:hover{transform:translateY(-2px);opacity:1}
 /* 收起来时靠 !important 压过上面的 opacity / transition，别留个半透明的影子 */
 #tgtk-fab[hidden]{display:none!important}
+/* 被搬进站点 dialog（.tinygrail 的 .modal 是 pointer-events:none）后仍要能点 */
+#tgtk-fab,#tgtk-panel,.tgtk-sug,.tgtk-favpop,.tgtk-movepop,.tgtk-histpop,.tgtk-starpop,#tgtk-gxpop,.tgtk-rfpop,#tgtk-holdsac{pointer-events:auto}
 #tgtk-panel{position:fixed;right:18px;bottom:132px;z-index:2147483001;width:430px;max-width:calc(100vw - 24px);
   max-height:76vh;display:flex;flex-direction:column;background:var(--tg-bg);color:var(--tg-fg);border-radius:12px;
   box-shadow:0 18px 50px rgba(0,0,0,.45);font:13px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -30484,6 +30507,112 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-feat-off .tgtk-featrow{opacity:.45}
 `;
 
+  /* 站点个性皮肤隔离样式（独立 <style id="tgtk-skin-guard">，插在 <head> 最前面，见 mountSkinGuard） */
+  const TG_SKIN_GUARD_CSS = `@layer tgtk-skin-guard {
+/* 站点个性皮肤隔离：由 mountSkinGuard() 插到 <head> 最前面，让本层的声明排在站点皮肤 @layer matrix 之前。
+   层叠层规则：important 声明「越早的层越优先」，所以即使皮肤把规则写在 html[data-skin] body.tg-home *
+   上并带 !important（或 unlayered 的自定义皮肤 CSS），也压不过这里；工具箱保持自己的配色。
+   ① 继承属性（scrollbar-color / accent-color）：在工具箱各根节点显式声明即可挡住继承。
+   ② 输入控件：锁定工具箱自己的配色（只限输入框 / 下拉 / 文本域，以及带 ID 的 TGA 面板输入框）。 */
+#tgtk-panel,#tgtk-fab,#tgtk-star,.tgtk-sug,.tgtk-favpop,.tgtk-sacside,.tgtk-starpop,.tgtk-histpop,.tgtk-movepop,.tgtk-pintoast,#tgtk-gxpop,#tgtk-holdsac{scrollbar-color:auto!important;accent-color:auto!important}
+.tgtk-starlog{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-crop .tgtk-crop-box{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-panel input[type=text],#tgtk-panel input[type=search],#tgtk-panel input[type=number],#tgtk-panel input[type=password],#tgtk-panel input[type=date],#tgtk-panel select,#tgtk-panel textarea{background-color:var(--tg-sunken)!important;color:var(--tg-fg)!important;border-color:var(--tg-line)!important}
+#tgtk-panel .tgtk-inline input{background-color:var(--tg-sunken2)!important}
+#tgtk-panel input:focus,#tgtk-panel select:focus,#tgtk-panel textarea:focus{border-color:var(--tg-accent)!important}
+html body .tgtk-favpop input[type=text],html body .tgtk-starpop input[type=text],html body .tgtk-starpop select,#tgtk-gxpop .tgtk-gxrow input{background-color:var(--tg-sunken)!important;color:var(--tg-fg)!important;border-color:var(--tg-line)!important}
+#tgtk-gxpop .tgtk-gxrow input{background-color:var(--tg-surface)!important}
+html body .tgtk-favpop input[type=text]:focus,html body .tgtk-starpop input[type=text]:focus,html body .tgtk-starpop select:focus,#tgtk-gxpop .tgtk-gxrow input:focus{border-color:var(--tg-accent)!important}
+#tgtk-crop .tgtk-crop-row input[type="text"],#tgtk-crop .tgtk-crop-sel{background-color:#f8f3f6!important;border-color:#d9cbd4!important;color:#332b31!important}
+html[data-theme="dark"] #tgtk-crop .tgtk-crop-sel{background-color:#2a2f3b!important;border-color:#4a5162!important;color:#e6e8ee!important}
+/* 资产记录面板在站点弹窗里，同样会吃 body.tg-home / .tinygrail 的皮肤规则 */
+#tgtk-bidpanel,#tgtk-aufavpop,#tgtk-aucsug{scrollbar-color:auto!important;accent-color:auto!important}
+#tgtk-bidpanel .tgtk-bidsearch,#tgtk-bidpanel .tgtk-bidsort{background:#fff!important;border-color:rgba(17,24,39,.14)!important;color:#1f2130!important}
+html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsearch,html[data-theme="dark"] #tgtk-bidpanel .tgtk-bidsort{background:#2a2f3b!important;border-color:rgba(255,255,255,.14)!important;color:#e6e8f0!important}
+html:not([data-theme="dark"]) #tgtk-bidpanel .tgtk-bidsearch:focus{border-color:rgba(168,72,122,.55)!important}
+#tgtk-aufavpop .tgtk-aufavsearch,#tgtk-aufavpop .tgtk-aufavfolder{background:#fff!important;border-color:rgba(17,24,39,.14)!important;color:#1f2130!important}
+html[data-theme="dark"] #tgtk-aufavpop .tgtk-aufavsearch,html[data-theme="dark"] #tgtk-aufavpop .tgtk-aufavfolder{background:#2a2f3b!important;border-color:rgba(255,255,255,.14)!important;color:#e6e8f0!important}
+html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavfolder:focus{border-color:var(--tga-accent)!important}
+html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-color:rgba(124,92,224,.55)!important}
+}`;
+
+  /** 独立站把面板搬进站点 dialog（在 .tinygrail 容器内）后会吃到 Tailwind preflight 的
+   *  \`.tinygrail button/input/select/textarea\` 重置（padding:0 / 透明底 / font-size:100%）。给主 CSS 的
+   *  每条普通规则选择器统一加 :is(#tgtk-panel,#tgtk-fab,html,body) 前缀（仍匹配、加权 1 个 ID），
+   *  权重压过站点重置；@media 递归处理，@keyframes 原样保留，::backdrop 不加。 */
+  function tgBoostCss(css) {
+    const B = ':is(#tgtk-panel,#tgtk-fab,html,body) ';
+    const splitSel = (pre) => {
+      const parts = [];
+      let cur = '', depth = 0;
+      for (let i = 0; i < pre.length; i++) {
+        const c = pre[i];
+        if (c === '/' && pre[i + 1] === '*') {
+          const e = pre.indexOf('*/', i + 2);
+          const end = e < 0 ? pre.length : e + 2;
+          cur += pre.slice(i, end);
+          i = end - 1;
+          continue;
+        }
+        if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+        if (c === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      parts.push(cur);
+      return parts;
+    };
+    const boostSel = (pre) => {
+      const m = /^(\s|\/\*[\s\S]*?\*\/)*/.exec(pre);
+      const lead = m ? m[0] : '';
+      const rest = pre.slice(lead.length);
+      const tm = /\s*$/.exec(rest);
+      const tail = tm ? tm[0] : '';
+      const body = tail ? rest.slice(0, rest.length - tail.length) : rest;
+      const out = splitSel(body).map((s) => {
+        const t = s.trim();
+        if (!t) return s;
+        if (/::backdrop\b/.test(t)) return s;
+        return B + t;
+      }).join(', ');
+      return lead + out + tail;
+    };
+    const run = (src) => {
+      let i = 0, out = '';
+      while (i < src.length) {
+        let j = i;
+        while (j < src.length) {
+          if (src[j] === '/' && src[j + 1] === '*') {
+            const e = src.indexOf('*/', j + 2);
+            j = e < 0 ? src.length : e + 2;
+            continue;
+          }
+          if (src[j] === '{' || src[j] === ';' || src[j] === '}') break;
+          j++;
+        }
+        if (j >= src.length) { out += src.slice(i); break; }
+        const pre = src.slice(i, j);
+        if (src[j] === ';') { out += pre + ';'; i = j + 1; continue; }
+        let d = 1, k = j + 1;
+        while (k < src.length && d > 0) {
+          if (src[k] === '{') d++;
+          else if (src[k] === '}') d--;
+          if (d > 0) k++;
+        }
+        const body = src.slice(j + 1, k);
+        const head = pre.replace(/^\s+/, '');
+        if (/^@keyframes\b/i.test(head)) out += pre + '{' + body + '}';
+        else if (/^@(?:media|supports|layer|container)\b/i.test(head)) out += pre + '{' + run(body) + '}';
+        else if (/^@/.test(head)) out += pre + '{' + body + '}';
+        else out += boostSel(pre) + '{' + body + '}';
+        i = k + 1;
+      }
+      return out;
+    };
+    try { return run(css); } catch (e) { return css; }
+  }
+
+
   /* --------------------------- 主实例看门狗 ---------------------------
    * 组件常跑在会被导航销毁的 iframe 里：UI 挂在顶层页面，可事件与状态都在那个
    * iframe 的 JS 上下文。从左侧 DD 列表 / 小圣杯点开角色会重载 iframe，UI 就变成
@@ -30671,18 +30800,39 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   let styleEl = null;
   /** 独立站创意工坊直接加载组件脚本 / 站点重写 body 后，把悬浮球、样式、面板补回去（与油猴版同一实现）。
    *  组件版原本只在 boot 里挂一次：body 被站点重画后 FAB 就消失，再也回不来。 */
+  /** 注入皮肤隔离样式：必须插在 <head> 最前面，让它的 @layer 排在站点皮肤 @layer matrix 之前
+   *  （层叠层里 important 声明越早的层越优先；内置 matrix 皮肤与自定义皮肤都用 !important 直接涂色） */
+  function mountSkinGuard() {
+    try {
+      if (HDOC.getElementById('tgtk-skin-guard')) return;
+      const gs = HDOC.createElement('style');
+      gs.id = 'tgtk-skin-guard';
+      gs.textContent = TG_SKIN_GUARD_CSS;
+      const hd = HDOC.head || HDOC.documentElement;
+      hd.insertBefore(gs, hd.firstChild);
+    } catch (e) {}
+  }
+
   function ensureFabMounted() {
     try {
       if (!fabEl || !HDOC.body) return false;
       let changed = false;
-      if (!HDOC.body.contains(fabEl)) { HDOC.body.appendChild(fabEl); changed = true; }
       if (!HDOC.getElementById('tgtk-style') && styleEl) {
         (HDOC.head || HDOC.documentElement).appendChild(styleEl); changed = true;
       }
+      mountSkinGuard();
+      const host = tgOverlayHost(HDOC);
+      const put = (el) => {
+        if (!el) return;
+        try { if (el.parentElement !== host) { host.appendChild(el); changed = true; } } catch (e) {}
+      };
+      put(fabEl);
+      try { if (els && els.panel) put(els.panel); } catch (e) {}
+      try { put(HDOC.getElementById('tgtk-holdsac')); } catch (e) {}
+      // 面板里的候选/收藏夹浮层与角色页浮层也一起进最上层（否则留在 body 会被模态挡成 inert）
       try {
-        if (els && els.panel && !els.panel.hidden && els.panel.parentElement !== HDOC.body) {
-          HDOC.body.appendChild(els.panel);
-        }
+        const floats = HDOC.querySelectorAll('.tgtk-sug, .tgtk-favpop, .tgtk-movepop, .tgtk-histpop, .tgtk-starpop, .tgtk-rfpop, #tgtk-gxpop');
+        for (let i = 0; i < floats.length; i++) put(floats[i]);
       } catch (e) {}
       return changed;
     } catch (e) { return false; }
@@ -34916,8 +35066,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
 
     const style = HDOC.createElement('style');
     style.id = 'tgtk-style';
-    style.textContent = CSS;
+    style.textContent = tgBoostCss(CSS);
     (HDOC.head || HDOC.documentElement).appendChild(style);
+    mountSkinGuard();
     styleEl = style;
     try { applySeamlessClass(); } catch (e) {} // 优先可见：样式一注入就挂无缝类，不等 tick
 
@@ -34935,7 +35086,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       if (!els) buildUI();
       togglePanel();
     });
-    HDOC.body.appendChild(fab);
+    tgOverlayHost(HDOC).appendChild(fab);
     fabEl = fab;
     makeDraggable(fab, fab, {
       key: 'fabPos',
@@ -36087,6 +36238,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, ms);
     });
   } catch (e) {}
+  try { HDOC.addEventListener('close', () => { try { ensureFabMounted(); } catch (e) {} }, true); } catch (e) {}
+  try { HDOC.addEventListener('cancel', () => { setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, 0); }, true); } catch (e) {}
+  setInterval(() => { try { ensureFabMounted(); } catch (e) {} }, 300);
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
