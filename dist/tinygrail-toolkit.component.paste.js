@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.9.99
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.1
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,8 +21,22 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.9.99';
+  const TGTK_VERSION = '2.10.1';
   const API = 'https://tinygrail.com/api/';
+  function tgAuthHeaders(extra) {
+    const out = { ...(extra || {}) };
+    try {
+      if (!out['x-access-token'] && !out['X-Access-Token']) {
+        for (const w of WINS) {
+          try {
+            const t = w.localStorage && w.localStorage.getItem('tinygrail:access-token');
+            if (t) { out['x-access-token'] = String(t).trim(); break; }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    return out;
+  }
   const LS_KEY = 'tgtk:settings:v1';
   const LS_FAV = 'tgtk:favs:v1';
   const LS_SNAP = 'tgtk:snap:v1';
@@ -835,6 +849,7 @@
         lastSettingsSig = syncSettingsSig();
         try { if (tuiUiRefresh) tuiUiRefresh(); } catch (e) {}
         try { if (pinUiRefresh) pinUiRefresh(); } catch (e) {}
+        try { pinApplyNow(); } catch (e) {}
         try { applySeamless(); } catch (e) {}
         try { applySeamlessClass(); } catch (e) {}
         try { templeColsFor(HDOC); } catch (e) {}
@@ -1150,6 +1165,214 @@
       saveFavs();
     }
     return res;
+  }
+  const SITE_FAV_KEY = 'tinygrail:favorites';
+  const SITE_FAV_ASSETS = 'tinygrail:user-assets';
+  function favSiteTarget() {
+    let fallback = null;
+    for (const d of allDocs()) {
+      let w = null, ls = null;
+      try { w = d.defaultView; ls = w && w.localStorage; } catch (e) { continue; }
+      if (!ls) continue;
+      let raw = '', assets = null;
+      try { raw = ls.getItem(SITE_FAV_KEY) || ''; } catch (e) {}
+      try {
+        const a = JSON.parse(ls.getItem(SITE_FAV_ASSETS) || 'null');
+        if (a && (a.id != null || a.Id != null)) assets = a;
+      } catch (e) {}
+      const cand = { doc: d, win: w, ls, raw, assets };
+      if (raw) return cand;
+      if (!fallback && assets) fallback = cand;
+    }
+    return fallback;
+  }
+  function favSiteUidOf(assets) {
+    if (!assets) return '';
+    const v = assets.id != null ? assets.id : assets.Id;
+    return v == null ? '' : v;
+  }
+  function favSiteRead() {
+    const t = favSiteTarget();
+    if (!t) return { ok: false, error: '没找到新版小圣杯（旧版小圣杯没有站点收藏夹，不能并入）' };
+    const uid = favSiteUidOf(t.assets);
+    if (uid === '') return { ok: false, error: '读不到当前小圣杯账号（未登录或还没加载完），先登录新版小圣杯再试' };
+    let arr = [];
+    if (t.raw) {
+      try { arr = JSON.parse(t.raw); } catch (e) { return { ok: false, error: '小圣杯收藏夹数据解析失败，未做任何修改' }; }
+      if (!Array.isArray(arr)) return { ok: false, error: '小圣杯收藏夹数据格式不对，未做任何修改' };
+    }
+    const nm = t.assets && (t.assets.name || t.assets.Name) ? String(t.assets.name || t.assets.Name) : '';
+    return { ok: true, target: t, arr, uid, uname: nm };
+  }
+  function favTkGroups() {
+    const groups = [];
+    const byName = new Map();
+    const byFid = new Map();
+    for (const f of folders) {
+      if (!f || !f.id) continue;
+      const nm = String(f.name || '').trim() || (f.id === 'root' ? '默认收藏夹' : '');
+      if (!nm) continue;
+      let g = byName.get(nm);
+      if (!g) { g = { name: nm, chars: [] }; byName.set(nm, g); groups.push(g); }
+      byFid.set(String(f.id), g);
+    }
+    for (const it of favs) {
+      if (!it || !/^\d+$/.test(String(it.id))) continue;
+      const g = byFid.get(String(it.folder)) || byFid.get('root');
+      if (g) g.chars.push(Number(it.id));
+    }
+    for (const g of groups) {
+      const seen = new Set();
+      g.chars = g.chars.filter((x) => { const k = String(x); if (seen.has(k)) return false; seen.add(k); return true; });
+    }
+    return groups;
+  }
+  function favSitePlan(arr, uid, mode) {
+    const now = Date.now();
+    const uidS = String(uid);
+    const out = arr.map((f) => (f && typeof f === 'object'
+      ? Object.assign({}, f, { characters: Array.isArray(f.characters) ? f.characters.slice() : [] }) : f));
+    const uniqIds = (list) => {
+      const seen = new Set(); const res = [];
+      for (const x of (list || [])) {
+        const k = String(x);
+        if (!/^\d+$/.test(k) || seen.has(k)) continue;
+        seen.add(k); res.push(Number(k));
+      }
+      return res;
+    };
+    const groups = favTkGroups();
+    const tkByName = new Map();
+    groups.forEach((g) => tkByName.set(g.name, g));
+    const stats = {
+      mode, newFolders: 0, newFolderChars: 0, updatedFolders: 0, addedChars: 0, dupChars: 0,
+      removedChars: 0, deletedFolders: 0, deletedChars: 0,
+      siteOnlyFolders: 0, siteOnlyChars: 0,
+      siteFolders: 0, siteChars: 0, tkFolders: groups.length,
+      tkChars: groups.reduce((n, g) => n + g.chars.length, 0),
+      combinedFolders: 0, combinedChars: 0,
+    };
+    const numId = (x) => { const n = Number(x); return Number.isFinite(n) ? n : x; };
+    const mine = out.filter((f) => f && typeof f === 'object' && !f.deleted && String(f.userId) === uidS)
+      .sort((a, b) => (num0(a.order) - num0(b.order)));
+    const siteByName = new Map();
+    const primary = [];
+    const siteCharSeen = new Set();
+    for (const f of mine) {
+      stats.siteFolders++;
+      const nm = String(f.name == null ? '' : f.name).trim();
+      const cs = uniqIds(f.characters);
+      cs.forEach((x) => siteCharSeen.add(String(x)));
+      if (!siteByName.has(nm)) {
+        siteByName.set(nm, f);
+        primary.push({ f, nm, chars: cs });
+      }
+    }
+    stats.siteChars = siteCharSeen.size;
+    let seed = now;
+    const newId = () => {
+      while (out.some((x) => x && String(x.id) === String(seed))) seed++;
+      const v = numId(seed); seed++;
+      return v;
+    };
+    let nextOrder = mine.reduce((m, f) => Math.max(m, num0(f.order) + 1), 0);
+    for (const g of groups) {
+      const hit = siteByName.get(g.name);
+      if (!hit) {
+        stats.newFolders++;
+        stats.newFolderChars += g.chars.length;
+        out.push({
+          id: newId(), name: g.name, color: 'bg-orange-500', characters: g.chars.slice(), cover: [],
+          order: nextOrder++, createdAt: now, updatedAt: now, userId: uid,
+        });
+        continue;
+      }
+      const cur = uniqIds(hit.characters);
+      const curSet = new Set(cur.map(String));
+      if (mode === 'merge') {
+        const missing = g.chars.filter((x) => !curSet.has(String(x)));
+        stats.dupChars += g.chars.length - missing.length;
+        if (missing.length) {
+          hit.characters = missing.concat(cur);
+          hit.updatedAt = now;
+          stats.updatedFolders++;
+          stats.addedChars += missing.length;
+        }
+      } else {
+        const wanted = g.chars.slice();
+        const wantSet = new Set(wanted.map(String));
+        const added = wanted.filter((x) => !curSet.has(String(x)));
+        const removed = cur.filter((x) => !wantSet.has(String(x)));
+        if (added.length || removed.length || cur.length !== wanted.length) {
+          hit.characters = wanted;
+          hit.cover = [];
+          hit.updatedAt = now;
+          stats.updatedFolders++;
+          stats.addedChars += added.length;
+          stats.removedChars += removed.length;
+        }
+      }
+    }
+    if (mode === 'overwrite') {
+      for (const p of primary) {
+        if (tkByName.has(p.nm)) continue;
+        const idx = out.indexOf(p.f);
+        if (idx >= 0) out[idx] = { id: p.f.id, deleted: true, deletedAt: now, updatedAt: now, userId: p.f.userId };
+        stats.deletedFolders++;
+        stats.deletedChars += p.chars.length;
+      }
+    } else {
+      for (const p of primary) {
+        const g = tkByName.get(p.nm);
+        if (!g) { stats.siteOnlyFolders++; stats.siteOnlyChars += p.chars.length; continue; }
+        const have = new Set(g.chars.map(String));
+        p.chars.forEach((x) => { if (!have.has(String(x))) stats.siteOnlyChars++; });
+      }
+    }
+    const combined = out.filter((f) => f && typeof f === 'object' && !f.deleted && String(f.userId) === uidS);
+    const combChars = new Set();
+    combined.forEach((f) => uniqIds(f.characters).forEach((x) => combChars.add(String(x))));
+    stats.combinedFolders = combined.length;
+    stats.combinedChars = combChars.size;
+    return { out, stats };
+  }
+  function favSiteCloudUpload(t, arr) {
+    try {
+      const now = Date.now();
+      const keep = arr.filter((f) => !f || typeof f !== 'object' || !f.deleted ||
+        now - num0(f.deletedAt || f.updatedAt) < 90 * 24 * 3600 * 1000);
+      const wins = [];
+      try { if (t.win) wins.push(t.win); } catch (e) {}
+      for (const w of WINS) if (w && wins.indexOf(w) < 0) wins.push(w);
+      for (const w of wins) {
+        let app = null;
+        try { app = w.__chiiApp__ || w.chiiApp || null; } catch (e) {}
+        const cs = app && app.cloud_settings;
+        if (!cs || typeof cs.update !== 'function' || typeof cs.save !== 'function') continue;
+        cs.update({ tinygrail_favorites: JSON.stringify(keep) });
+        const r = cs.save();
+        if (r && typeof r.catch === 'function') r.catch(() => {});
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function favSitePreview() {
+    const st = favSiteRead();
+    if (!st.ok) return st;
+    const merge = favSitePlan(st.arr, st.uid, 'merge').stats;
+    const over = favSitePlan(st.arr, st.uid, 'overwrite').stats;
+    return { ok: true, uid: st.uid, uname: st.uname, merge, over };
+  }
+  function favSiteCommit(mode) {
+    const st = favSiteRead();
+    if (!st.ok) return st;
+    const plan = favSitePlan(st.arr, st.uid, mode);
+    const t = st.target;
+    try { t.ls.setItem(SITE_FAV_KEY, JSON.stringify(plan.out)); }
+    catch (e) { return { ok: false, error: '写入小圣杯收藏夹失败：' + ((e && e.message) || e) }; }
+    const cloud = favSiteCloudUpload(t, plan.out);
+    return { ok: true, stats: plan.stats, cloud };
   }
   async function favFilterListed(entries, forceOk) {
     const ids = Array.from(new Set(entries.map((e) => String(e.id))));
@@ -2373,11 +2596,11 @@
           ...opt,
           credentials: 'include',
           signal: ctl.signal,
-          headers: {
+          headers: tgAuthHeaders({
             Accept: 'application/json',
             ...(opt.body ? { 'Content-Type': 'application/json' } : {}),
             ...(opt.headers || {}),
-          },
+          }),
         });
       } finally {
         pinApiDepth--;
@@ -10415,6 +10638,10 @@
       },
       '导入小圣杯收藏'
     );
+    const bFavPush = h('button', {
+      class: 'tgtk-btn', type: 'button',
+      title: '把工具箱的收藏夹和角色写进新版小圣杯的收藏夹（只增不减；也可选以工具箱为准覆盖站点）',
+    }, '并入小圣杯收藏');
     const favImportText = h('textarea', {
       id: 'tgtk-favimport', rows: '3',
       placeholder: '把新版小圣杯收藏夹导出的 JSON，或角色 ID 列表（逗号 / 空格 / 换行分隔）粘贴到这里',
@@ -10456,12 +10683,113 @@
     syncBox.appendChild(syncAutoRow);
     syncBox.appendChild(syncCloudBtns);
     syncBox.appendChild(syncCode);
-    syncBox.appendChild(h('div', { class: 'tgtk-line tgtk-actions' }, bSyncExport, bSyncImport, bFavImport));
+    syncBox.appendChild(h('div', { class: 'tgtk-line tgtk-actions tgtk-syncacts' }, bSyncExport, bSyncImport, bFavImport, bFavPush));
     syncBox.appendChild(favImportBox);
     syncBox.appendChild(h('div', { class: 'tgtk-note' },
       '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
       '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。' +
       '在 Bangumi 组件里，置顶名单与每行个数还会额外自动存进组件云设置（仅组件环境可用，停用组件会一并删除）。'));
+    const favSiteInfo = h('div', { class: 'tgtk-favsiteinfo' });
+    const bFavSiteMerge = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '并入（只增不减）');
+    const bFavSiteOver = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button' }, '以工具箱为准覆盖');
+    const bFavSiteCancel = h('button', { class: 'tgtk-btn', type: 'button' }, '取消');
+    const favSiteBox = h(
+      'div',
+      { class: 'tgtk-importbox tgtk-favsitebox', hidden: 'hidden' },
+      favSiteInfo,
+      h('div', { class: 'tgtk-line tgtk-actions tgtk-allowwrap' }, bFavSiteMerge, bFavSiteOver, bFavSiteCancel)
+    );
+    const favSiteIsOld = () => {
+      for (const d of allDocs()) {
+        try {
+          if (d.getElementById('grailBox') || d.getElementById('grailBox2') ||
+              d.querySelector('.grail_list, #grail, #starForces, #auctionHistoryButton')) return true;   // 不认 #lastTemples：独立站创意工坊的 temple 插件会注入这个隐藏占位
+        } catch (e) {}
+      }
+      return false;
+    };
+    const syncFavSiteRow = () => {
+      try {
+        const old = favSiteIsOld();
+        bFavPush.hidden = old;
+        if (old && !favSiteBox.hidden) favSiteClose();
+      } catch (e) {}
+    };
+    let favSiteOverArm = 0;
+    const favSiteResetBtn = () => {
+      if (favSiteOverArm) { try { clearTimeout(favSiteOverArm); } catch (e) {} favSiteOverArm = 0; }
+      bFavSiteOver.textContent = '以工具箱为准覆盖';
+    };
+    const favSiteClose = () => { favSiteResetBtn(); favSiteBox.hidden = true; };
+    const favSiteShowErr = (msg) => {
+      favSiteResetBtn();
+      favSiteInfo.textContent = msg;
+      bFavSiteMerge.hidden = true;
+      bFavSiteOver.hidden = true;
+      bFavSiteCancel.textContent = '关闭';
+      favSiteBox.hidden = false;
+    };
+    const favSiteShowPreview = () => {
+      const pv = favSitePreview();
+      if (!pv.ok) { favSiteShowErr(pv.error); return; }
+      favSiteResetBtn();
+      const m = pv.merge, o = pv.over;
+      const who = pv.uname ? ('（' + pv.uname + '）') : '';
+      const lines = [];
+      lines.push('小圣杯收藏夹' + who + '：' + m.siteFolders + ' 个夹 / ' + m.siteChars + ' 个角色；工具箱：' + m.tkFolders + ' 个夹 / ' + m.tkChars + ' 个角色');
+      const mergeDirty = m.newFolders > 0 || m.updatedFolders > 0;
+      const siteMisc = (m.siteOnlyFolders || m.siteOnlyChars) ? ('站点独有 ' + m.siteOnlyFolders + ' 个夹 / ' + m.siteOnlyChars + ' 个角色保持不动') : '';
+      if (mergeDirty) {
+        lines.push('并入（只增不减）：新建 ' + m.newFolders + ' 个夹（含 ' + m.newFolderChars + ' 个角色）· 补充 ' + m.addedChars + ' 个角色 · ' + m.dupChars + ' 个已存在' + (siteMisc ? '；' + siteMisc : ''));
+      } else {
+        lines.push('并入（只增不减）：无需写入（工具箱的收藏夹和角色站点都已有）' + (siteMisc ? '；' + siteMisc : ''));
+      }
+      const overDirty = o.newFolders > 0 || o.updatedFolders > 0 || o.deletedFolders > 0;
+      if (overDirty) {
+        lines.push('以工具箱为准覆盖：写入 ' + o.tkFolders + ' 个夹 / ' + o.tkChars + ' 个角色；删除站点独有 ' + o.deletedFolders + ' 个夹（' + o.deletedChars + ' 个角色）· 移出 ' + o.removedChars + ' 个角色');
+      } else {
+        lines.push('以工具箱为准覆盖：无需写入（站点已经和工具箱一致）');
+      }
+      favSiteInfo.textContent = lines.join('\n');
+      bFavSiteMerge.hidden = !mergeDirty;
+      bFavSiteOver.hidden = !overDirty;
+      bFavSiteCancel.textContent = (mergeDirty || overDirty) ? '取消' : '关闭';
+      favSiteBox.hidden = false;
+    };
+    const favSiteShowResult = (mode, r) => {
+      if (!r || !r.ok) { favSiteShowErr((r && r.error) || '写入失败'); return; }
+      const s = r.stats;
+      const cloudNote = r.cloud ? '，已同步到站点云端' : '，只写入本机';
+      let msg;
+      if (mode === 'merge') {
+        msg = '已并入小圣杯收藏夹：新建 ' + s.newFolders + ' 个夹（含 ' + s.newFolderChars + ' 个角色）、补充 ' + s.addedChars + ' 个角色（' + s.dupChars + ' 个已存在）' + cloudNote + '。刷新小圣杯页面后可见。';
+      } else {
+        msg = '已覆盖小圣杯收藏夹（以工具箱为准）：写入 ' + s.tkFolders + ' 个夹 / ' + s.tkChars + ' 个角色，删除站点独有 ' + s.deletedFolders + ' 个夹（' + s.deletedChars + ' 个角色）、移出 ' + s.removedChars + ' 个角色' + cloudNote + '。刷新小圣杯页面后可见。';
+      }
+      favSiteResetBtn();
+      favSiteInfo.textContent = msg;
+      bFavSiteMerge.hidden = true;
+      bFavSiteOver.hidden = true;
+      bFavSiteCancel.textContent = '关闭';
+      favSiteBox.hidden = false;
+      try { panelToast(mode === 'merge' ? '已并入小圣杯收藏夹' : '已覆盖小圣杯收藏夹'); } catch (e) {}
+    };
+    bFavPush.addEventListener('click', () => {
+      if (!favSiteBox.hidden) { favSiteClose(); return; }
+      try { favSiteShowPreview(); } catch (e) { favSiteShowErr('预览失败：' + ((e && e.message) || e)); }
+    });
+    bFavSiteMerge.addEventListener('click', () => {
+      try { favSiteShowResult('merge', favSiteCommit('merge')); } catch (e) { favSiteShowErr('写入失败：' + ((e && e.message) || e)); }
+    });
+    bFavSiteOver.addEventListener('click', () => {
+      if (!favSiteOverArm) {
+        bFavSiteOver.textContent = '再点一次确认覆盖';
+        favSiteOverArm = setTimeout(() => { favSiteOverArm = 0; bFavSiteOver.textContent = '以工具箱为准覆盖'; }, 4000);
+        return;
+      }
+      try { favSiteShowResult('overwrite', favSiteCommit('overwrite')); } catch (e) { favSiteShowErr('写入失败：' + ((e && e.message) || e)); }
+    });
+    bFavSiteCancel.addEventListener('click', favSiteClose);
     const favView = h(
       'div',
       { class: 'tgtk-view tgtk-favtools', 'data-view': 'fav' },
@@ -10480,6 +10808,7 @@
         bFavPrune,
         h('span', { class: 'tgtk-note' }, '移除已退市角色，ST 保留')),
       syncBox,
+      favSiteBox,
       favStat,
       favList
     );
@@ -11029,6 +11358,7 @@
       TUI.botOn = TUI.botOn === false;
       tuiSave();
       renderBotList();
+      try { pinApplyNow(); } catch (e) {}
       templeLiveRefresh(false);
       pinToast(TUI.botOn ? '圣殿置底已开启' : '圣殿置底已关闭');
     });
@@ -11183,6 +11513,7 @@
       tuiSave();
       renderPinList();
       if (TUI.on) pinRefreshSnaps();
+      try { pinApplyNow(); } catch (e) {}
       templeLiveRefresh(false);
       pinToast(TUI.on ? '圣殿置顶已开启' : '圣殿置顶已关闭');
     });
@@ -11818,7 +12149,7 @@
       for (const d of allDocs()) {
         try {
           if (d.getElementById('grailBox') || d.getElementById('grailBox2') ||
-              d.querySelector('.grail_list, #grail, #starForces, #auctionHistoryButton, #lastTemples')) return true;
+              d.querySelector('.grail_list, #grail, #starForces, #auctionHistoryButton')) return true;   // 不认 #lastTemples：独立站创意工坊的 temple 插件会注入这个隐藏占位
         } catch (e) {}
       }
       return false;
@@ -12130,6 +12461,7 @@
       if (S.tab === 'log' && !logAll.length && !busy) scanLogs();
       if (S.tab === 'log') { try { loadLedgerWealth(false); } catch (e) {} }
       if (S.tab === 'setting') { try { featSync(); } catch (e) {} }
+      if (S.tab === 'fav') { try { syncFavSiteRow(); } catch (e) {} }
     };
     applyTabView = () => { if (els) syncTab(); };
     const syncSource = () => {
@@ -14763,11 +15095,11 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         ...opt,
         credentials: 'include',
         signal: ctl.signal,
-        headers: {
+        headers: tgAuthHeaders({
           Accept: 'application/json',
           ...(opt.body ? { 'Content-Type': 'application/json' } : {}),
           ...(opt.headers || {}),
-        },
+        }),
       });
       const ct = res.headers.get('content-type') || '';
       if (!ct.includes('json')) return { state: -1, value: null };
@@ -19916,7 +20248,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   try {
     window.addEventListener('storage', (e) => {
       if (!e || e.key !== LS_TUI) return;
-      if (tuiRead() && tuiUiRefresh) tuiUiRefresh();
+      if (tuiRead()) {
+        if (tuiUiRefresh) tuiUiRefresh();
+        try { pinApplyNow(); } catch (e) {}
+      }
     });
   } catch (e) {}
   const CLD_KEY = 'tgtk_templeui';
@@ -20100,6 +20435,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       if (tuiUiRefresh) tuiUiRefresh();
       if (pinUiRefresh) pinUiRefresh();
       pinRefreshSnaps();
+      try { pinApplyNow(); } catch (e) {}
       cldSetStat(
         `云设置：已从云端同步（${TUI.pins.length} 座置顶` +
           (TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : '') +
@@ -20470,12 +20806,15 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   function applyPinOrderIfNeeded() {
     if (Date.now() > (pinReloadAt || 0)) pinApplyOrder();
   }
+  let pinSoftGuard = { at: 0, n: 0 };
   function pinEnsureSorted() {
     try {
       if (!pinOn()) return;
       const all = pinAllGet();
       if (!all || !all.length) return;
-      if (Date.now() - (pinSoftTryAt || 0) < 3500) return;
+      const now = Date.now();
+      if (now < (pinReloadAt || 0)) return;              // 软刷新还没走完，别叠第二次
+      if (now - (pinSoftTryAt || 0) < 3500) return;
       for (const d of allDocs()) {
         for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
           if (!pinHostIsMine(host)) continue;
@@ -20483,22 +20822,58 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
           if (!grid) continue;
           const nn = grid.children.length;
           if (nn < 2) return;
+          const cards = [];
+          for (let i = 0; i < nn; i++) cards.push(pinCardCid(grid.children[i]) || '');
           let ordered = false;
           for (const p in pinPages) {
             const rec = pinPages[p];
-            if (rec && rec.ordered && rec.items && rec.items.length === nn) { ordered = true; break; }
+            if (!rec || !rec.ordered || !rec.items || !rec.items.length) continue;
+            if (rec.items.length === nn) { ordered = true; break; }
+            let ok = 0, bad = 0;
+            const m = Math.min(nn, rec.items.length);
+            for (let i = 0; i < m; i++) {
+              if (!cards[i]) continue;
+              if (String(rec.items[i] && rec.items[i].CharacterId) === cards[i]) ok++; else bad++;
+            }
+            if (!bad && ok > 0) { ordered = true; break; }
           }
-          if (ordered) return;
-          pinSoftTryAt = Date.now();
+          if (ordered) { pinSoftGuard.n = 0; return; }
+          if (!pinSoftGuard.at || now - pinSoftGuard.at > 30000) { pinSoftGuard.at = now; pinSoftGuard.n = 0; }
+          if (pinSoftGuard.n >= 3) return;
+          pinSoftGuard.n++;
+          pinSoftTryAt = now;
           pinSoftReloadTemple();
           return;
         }
       }
     } catch (e) {}
   }
+  function pinClearOrder() {
+    try {
+      for (const d of allDocs()) {
+        for (const host of d.querySelectorAll('#tg-user-tinygrail, #tg-rakuen-home-assets-tab, #tg-modal')) {
+          if (!pinHostIsMine(host)) continue;
+          for (const g of host.querySelectorAll('div.grid.w-full.gap-4')) {
+            const cards = g.children;
+            for (let i = 0; i < cards.length; i++) {
+              try { if (cards[i].style && cards[i].style.order) cards[i].style.order = ''; } catch (e) {}
+            }
+            try { g.__tgtkPinOrdDone = false; } catch (e) {}
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  function pinApplyNow() {
+    try {
+      if (!pinOn()) { pinClearOrder(); return; }
+      if (pinAllGet()) { pinApplyOrder(); return; }
+      pinClearOrder();
+    } catch (e) {}
+  }
   function pinApplyOrder() {
     try {
-      if (!TUI.on) return;
+      if (!pinOn()) { pinClearOrder(); return; }
       const all = pinAllGet();
       if (!all || !all.length) return;
       const ordered = pinOrdered(all) || [];
@@ -20725,18 +21100,18 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       value.CurrentPage = info.page;
       value.ItemsPerPage = size;
       value.TotalPages = Math.max(1, Math.ceil(ordered.length / size));
-      return true;
+      return 'changed';
     }
     const same =
       pageItems.length === value.Items.length &&
       pageItems.every((x, i) => x && value.Items[i] && x.CharacterId === value.Items[i].CharacterId);
-    if (same) return false;
+    if (same) return 'same';
     value.Items = pageItems;
     value.TotalItems = ordered.length;
     value.CurrentPage = info.page;
     value.ItemsPerPage = size;
     value.TotalPages = Math.max(1, Math.ceil(ordered.length / size));
-    return true;
+    return 'changed';
   }
   function pinRewriteObj(obj, url) {
     try {
@@ -20754,10 +21129,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         pinAllLoad();
         return null;
       }
-      const changed = pinRewriteValue(copy.Value, info, pinOrdered(all));
+      const res = pinRewriteValue(copy.Value, info, pinOrdered(all));
       pinRemember(copy.Value, info);
-      try { if (changed && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
-      return changed ? copy : null;
+      try { if (res && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
+      return res === 'changed' ? copy : null;
     } catch (e) {
       return null;
     }
@@ -20779,10 +21154,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
         pinAllLoad(); // 后台补，下一页就准了；这一页先不动，免得出现空洞
         return null;
       }
-      const changed = pinRewriteValue(data.Value, info, pinOrdered(all));
+      const res = pinRewriteValue(data.Value, info, pinOrdered(all));
       pinRemember(data.Value, info);
-      try { if (changed && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
-      return changed ? JSON.stringify(data) : null;
+      try { if (res && pinPages[info.page]) pinPages[info.page].ordered = true; } catch (e) {}
+      return res === 'changed' ? JSON.stringify(data) : null;
     } catch (e) {
       return null;
     }
@@ -24516,6 +24891,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-importbox[hidden]{display:none}
 .tgtk-importbox textarea{width:100%;box-sizing:border-box;resize:vertical}
 .tgtk-importbox .tgtk-actions{margin:0}
+.tgtk-favsiteinfo{white-space:pre-line;line-height:1.55}
+.tgtk-favsitebox .tgtk-actions{flex-wrap:wrap;gap:6px}
+#tgtk-panel .tgtk-syncacts{gap:5px;flex-wrap:nowrap}
+#tgtk-panel .tgtk-syncacts .tgtk-btn{padding-left:7px;padding-right:7px;white-space:nowrap}
 .tgtk-chk input[type=checkbox]{width:13px;height:13px;accent-color:var(--tg-accent);cursor:pointer;margin:0}
 .tgtk-chkline{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .tgtk-chkline.tgtk-chknear{justify-content:flex-start;gap:18px}
@@ -25235,6 +25614,24 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     return liveJobs[cid];
   }
   let beatStarted = false;
+  let fabEl = null;
+  let styleEl = null;
+  function ensureFabMounted() {
+    try {
+      if (!fabEl || !HDOC.body) return false;
+      let changed = false;
+      if (!HDOC.body.contains(fabEl)) { HDOC.body.appendChild(fabEl); changed = true; }
+      if (!HDOC.getElementById('tgtk-style') && styleEl) {
+        (HDOC.head || HDOC.documentElement).appendChild(styleEl); changed = true;
+      }
+      try {
+        if (els && els.panel && !els.panel.hidden && els.panel.parentElement !== HDOC.body) {
+          HDOC.body.appendChild(els.panel);
+        }
+      } catch (e) {}
+      return changed;
+    } catch (e) { return false; }
+  }
   function startBeat() {
     setInterval(() => {
       try {
@@ -29201,6 +29598,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     style.id = 'tgtk-style';
     style.textContent = CSS;
     (HDOC.head || HDOC.documentElement).appendChild(style);
+    styleEl = style;
     try { applySeamlessClass(); } catch (e) {} // 优先可见：样式一注入就挂无缝类，不等 tick
     const fab = h(
       'button',
@@ -29216,6 +29614,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       togglePanel();
     });
     HDOC.body.appendChild(fab);
+    fabEl = fab;
     makeDraggable(fab, fab, {
       key: 'fabPos',
       onMove: () => {
@@ -29280,7 +29679,10 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
   }
   setInterval(() => {
     try {
-      if (hostAlive()) return;
+      if (hostAlive()) {
+        if (HWIN.__TGTK_HOST__ === HOST_TOKEN) { try { ensureFabMounted(); } catch (e) {} }
+        return;
+      }
       if (!HWIN.__TGTK_HOST__) { boot(); return; }
       cleanupHostUI();
       claimHost();
@@ -30237,6 +30639,11 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     } catch (e) {}
   };
   try { if (featOn('home.panel')) window.__TGTK_HOME_BOOT__(); } catch (e) {}
+  try {
+    [120, 320, 650, 1000, 1500, 2200, 3200, 4600, 6500, 9000].forEach((ms) => {
+      setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, ms);
+    });
+  } catch (e) {}
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
