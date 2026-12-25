@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.4
+// @version      2.10.6
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.4';
+  const TGTK_VERSION = '2.10.6';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -2517,9 +2517,43 @@
     const d0 = doc || HDOC;
     return tgOverlayDlg(d0) || d0.body;
   }
+  const ALL_DOCS_SINGLE = [HDOC];
   function allDocs() {
-    return [HDOC];
+    return ALL_DOCS_SINGLE;
   }
+
+  /* ---- P0：低频轮询统一调度 ----
+     原来 11 个常驻 setInterval 各醒各的；把纯兜底类的轮询（面板对账 / 星标 / 星标补挂 /
+     ICO 倒计时 / 贴图 / 自动填充守卫 / FAB 补挂）并到这里：每 500ms 只醒一次、按各自周期跑；
+     页面不可见整组暂停，可见时立刻补拍。 */
+  const TG_POLL = new Map();
+  let tgPollTimer = 0;
+  function pollRun() {
+    try {
+      if (HDOC.hidden) return;
+      const now = Date.now();
+      TG_POLL.forEach((t) => {
+        if (now < t.at) return;
+        t.at = now + t.ms;
+        try { t.fn(); } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  function pollEvery(key, ms, fn) {
+    try {
+      const old = TG_POLL.get(key);
+      TG_POLL.set(key, { ms, at: old ? old.at : Date.now(), fn });
+      if (!tgPollTimer) {
+        tgPollTimer = setInterval(pollRun, 500);
+        try {
+          HDOC.addEventListener('visibilitychange', () => {
+            if (!HDOC.hidden) TG_POLL.forEach((t) => { t.at = Date.now(); });
+          });
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+  function pollStop(key) { try { TG_POLL.delete(key); } catch (e) {} }
   function tgCharaFromTitle(t, strict) {
     const s = String(t || '').slice(0, 500);
     const m = /#\s*(\d{2,9})\s*[-–—]?\s*[「『"“]/.exec(s) || (strict ? null : /#\s*(\d{2,9})/.exec(s));
@@ -8449,14 +8483,20 @@
   const icoLiveAt = new Map(); // 上一次拉服务端状态的时间：窗口期内最多 5 秒查一次
   function startIcoTicker() {
     if (icoTimer) return;
-    icoTimer = setInterval(() => {
+    icoTimer = 1;
+    pollEvery('ico', 1000, () => {
+      try { if (HDOC.hidden) return; } catch (e) {}
+      let plans = [];
+      try { plans = icoPlans(); } catch (e) {}
       try {
-        HDOC.querySelectorAll('.tgtk-ico-left').forEach((el) => {
-          el.textContent = icoLeftText(el.getAttribute('data-end'));
-        });
+        if (plans.length || HDOC.querySelector('.tgtk-ico-left')) {
+          HDOC.querySelectorAll('.tgtk-ico-left').forEach((el) => {
+            el.textContent = icoLeftText(el.getAttribute('data-end'));
+          });
+        }
       } catch (e) {}
-      icoAutoCheck();
-    }, 1000);
+      if (plans.length) icoAutoCheck();
+    });
     setTimeout(() => icoAutoCheck(), 1200);
     WINS.forEach((w) => {
       try {
@@ -13924,7 +13964,7 @@
     positionStarPop(pop, btn);
   }
   function startStarBadge() {
-    if (starTimer) clearInterval(starTimer);
+    /* P0：轮询改由 pollEvery('star') 接管（同 key 自动覆盖） */
     const ensure = () => {
       if (!isCharacterPage()) {
         starAnchorAfter = null;
@@ -14009,7 +14049,8 @@
     };
     starEnsureNow = ensure;
     ensure();
-    starTimer = setInterval(() => { if (HDOC.hidden) return; ensure(); }, 2000);
+    starTimer = 1;
+    pollEvery('star', 2000, () => { if (HDOC.hidden) return; ensure(); });
     if (!starListenersBound) {
       starListenersBound = true;
       WINS.forEach((w) => {
@@ -14049,7 +14090,7 @@
           } catch (e) {}
         };
         DOCS.forEach(observeDoc);
-        setInterval(() => { if (HDOC.hidden) return; allDocs().forEach(observeDoc); }, 3000);
+        pollEvery('starDocs', 3000, () => { if (HDOC.hidden) return; allDocs().forEach(observeDoc); });
       }
     }
   }
@@ -17027,13 +17068,13 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         } catch (e) {}
       }
     };
-    attach();
-    setInterval(() => {
+    // P0：没有绑定任何贴图时不装全页 MutationObserver、也不每 1.5 秒全文档扫描；有贴图后用轮询兜底
+    pollEvery('gc', 1500, () => {
       try { if (HWIN.__TGTK_HOST__ !== HOST_TOKEN) return; } catch (e) {}
-      try { if (HDOC.hidden) return; } catch (e) {}
+      try { if (!Object.keys(TGGC.binds).length) return; } catch (e) {}
       attach();
       gcApplyAll();
-    }, 1500);
+    });
   }
   function gcSaveBinds() {
     try {
@@ -21891,6 +21932,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     };
     const tick = () => {
       if (gxTickBusy) return;
+      try { if (HDOC.hidden) return; } catch (e) {} // P0：标签页隐藏时不做整条增强链
       gxTickBusy = true;
       try { gxTickRun(); } catch (e) {} finally { gxTickBusy = false; }
     };
@@ -22176,10 +22218,12 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 #tgtk-throp{width:32px!important;max-width:32px!important;padding-left:3px!important;padding-right:1px!important}
 #tgtk-field{max-width:74px!important;padding-left:4px!important;padding-right:2px!important}
 #tgtk-cover{max-width:86px!important}
-#tgtk-tplsort{width:126px!important;max-width:126px!important;min-width:0}
+/* 排序下拉 112px（「固资上限从低到高」刚好放下；原来 126 在 .tgtk-body 出滚动条后第 3 行会换行），
+   用户名输入框同宽：第 1 行左组右边缘与第 3 行对齐 */
+#tgtk-tplsort{width:112px!important;max-width:112px!important;min-width:0}
 #tgtk-tpldmg{width:78px!important;max-width:78px!important;padding-left:4px!important;padding-right:2px!important}
 #tgtk-tplstar{width:62px!important;max-width:62px!important;padding-left:4px!important;padding-right:2px!important}
-#tgtk-user{width:126px!important;min-width:0!important;flex:none!important}
+#tgtk-user{width:112px!important;min-width:0!important;flex:none!important}
 .tgtk-chkend{gap:0;margin-left:-2px}
 #tgtk-favadd{width:96px}
 #tgtk-favadd::-webkit-search-cancel-button,#tgtk-favadd::-webkit-search-decoration{-webkit-appearance:none;display:none}
@@ -22703,12 +22747,14 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 .tgtk-syncbox textarea:focus{border-color:var(--tg-accent)}
 .tgtk-syncbox .tgtk-stat{margin:2px 0 6px}
 .tgtk-syncbox .tgtk-line{margin:3px 0}
-#tgtk-star{position:fixed;right:12px;bottom:12px;z-index:2147483002;width:24px;height:24px;padding:0;
+/* 只管右下角那颗固定圆标：内嵌星标带 .tgtk-star-inline（自己的圆角方形样式）用 :not 排除，
+   否则这里经 tgBoostCss 提权后（2 个 ID）会压过 #tgtk-star.tgtk-star-inline 的 border-radius:5px 把它压成圆形 */
+#tgtk-star:not(.tgtk-star-inline){position:fixed;right:12px;bottom:12px;z-index:2147483002;width:24px;height:24px;padding:0;
   border-radius:50%;border:1px solid var(--tg-line);background:var(--tg-bg);color:var(--tg-mute);
   font-size:14px;line-height:22px;text-align:center;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.22)}
-#tgtk-star:hover{border-color:var(--tg-accent);color:var(--tg-accent)}
-#tgtk-star.tgtk-star-on{color:#f5b73d;border-color:#e6a72c;background:#3a2c14;text-shadow:0 0 8px rgba(245,183,61,.6)}
-#tgtk-star[data-theme="light"].tgtk-star-on{background:#fff3d6;color:#b8790d;border-color:#e0a938}
+#tgtk-star:not(.tgtk-star-inline):hover{border-color:var(--tg-accent);color:var(--tg-accent)}
+#tgtk-star:not(.tgtk-star-inline).tgtk-star-on{color:#f5b73d;border-color:#e6a72c;background:#3a2c14;text-shadow:0 0 8px rgba(245,183,61,.6)}
+#tgtk-star:not(.tgtk-star-inline)[data-theme="light"].tgtk-star-on{background:#fff3d6;color:#b8790d;border-color:#e0a938}
 .tgtk-starpop{position:fixed;z-index:2147483007;width:240px;max-width:calc(100vw - 12px);box-sizing:border-box;
   padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--tg-bg);color:var(--tg-fg);
   border:1px solid var(--tg-line);border-radius:9px;box-shadow:0 12px 36px rgba(0,0,0,.5);
@@ -23031,15 +23077,18 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
     } catch (e) {}
   }
 
+  let fabLastHost = null;
   function ensureFabMounted() {
     try {
       if (!fabEl || !HDOC.body) return false;
+      try { if (HDOC.hidden) return false; } catch (e) {}
       let changed = false;
       if (!HDOC.getElementById('tgtk-style') && styleEl) {
         (HDOC.head || HDOC.documentElement).appendChild(styleEl); changed = true;
       }
       mountSkinGuard();
-      const host = tgOverlayHost(HDOC);
+      const dlg = tgOverlayDlg(HDOC);
+      const host = dlg || HDOC.body;
       const put = (el) => {
         if (!el) return;
         try { if (el.parentElement !== host) { host.appendChild(el); changed = true; } } catch (e) {}
@@ -23047,11 +23096,15 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
       put(fabEl);
       try { if (els && els.panel) put(els.panel); } catch (e) {}
       try { put(HDOC.getElementById('tgtk-holdsac')); } catch (e) {}
-      // 面板里的候选/收藏夹浮层与角色页浮层也一起进最上层（否则留在 body 会被模态挡成 inert）
-      try {
-        const floats = HDOC.querySelectorAll('.tgtk-sug, .tgtk-favpop, .tgtk-movepop, .tgtk-histpop, .tgtk-starpop, .tgtk-rfpop, #tgtk-gxpop');
-        for (let i = 0; i < floats.length; i++) put(floats[i]);
-      } catch (e) {}
+      // P0：只有「宿主是弹窗」或「宿主刚切换」时才全文档扫 7 种浮层（新建浮层本来就挂到当前宿主）。
+      // 平时宿主一直是 body 时不再每拍 querySelectorAll 7 个选择器。
+      if (dlg || fabLastHost !== host) {
+        try {
+          const floats = HDOC.querySelectorAll('.tgtk-sug, .tgtk-favpop, .tgtk-movepop, .tgtk-histpop, .tgtk-starpop, .tgtk-rfpop, #tgtk-gxpop');
+          for (let i = 0; i < floats.length; i++) put(floats[i]);
+        } catch (e) {}
+      }
+      fabLastHost = host;
       return changed;
     } catch (e) { return false; }
   }
@@ -23113,7 +23166,7 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
     };
     if (!HWIN.__TGTK_AUTOFILL_GUARD__) {
       HWIN.__TGTK_AUTOFILL_GUARD__ = true;
-      setInterval(guardFn, 1500);
+      pollEvery('autofill', 1500, guardFn);
       const sweep = () => [0, 120, 500, 1500, 3000].forEach((ms) => setTimeout(guardFn, ms));
       sweep();
       try { HWIN.addEventListener('load', sweep); } catch (e) {}
@@ -23154,14 +23207,13 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
     });
     try { HDOC.addEventListener('close', () => { try { ensureFabMounted(); } catch (e) {} }, true); } catch (e) {}
     try { HDOC.addEventListener('cancel', () => { setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, 0); }, true); } catch (e) {}
-    setInterval(() => { try { ensureFabMounted(); } catch (e) {} }, 300);
+    // P0：dialog.showModal() 会派发 toggle 事件（捕获），弹窗打开/关闭立刻搬；1000ms 轮询只作兜底
+    try { HDOC.addEventListener('toggle', () => { try { ensureFabMounted(); } catch (e) {} }, true); } catch (e) {}
+    pollEvery('fab', 1000, () => { try { ensureFabMounted(); } catch (e) {} });
   }
   setInterval(() => {
     try {
-      if (hostAlive()) {
-        if (HWIN.__TGTK_HOST__ === HOST_TOKEN) ensureFabMounted();
-        return;
-      }
+      if (hostAlive()) return; // P0：FAB 补挂交给 pollEvery('fab') 与 dialog 事件，看门狗不再重复调
       if (!HWIN.__TGTK_HOST__) { boot(); return; }
       cleanupHostUI();
       claimHost();
@@ -23629,6 +23681,23 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     sum: null,
   };
 
+  /* 上次结果缓存：重开「资产记录」弹窗时先秒出上次的列表，再后台静默刷新（不用每次先显示 1~2 秒「读取中…」）。
+     只存最近一次成功结果；用户变了 / 超过 10 分钟不用；脚本重载自然清空。 */
+  const TGA_CACHE_TTL = 10 * 60 * 1000;
+  const TGA_CACHE = { bid: null, ask: null };
+  function tgaCacheSave(side, user, page, rows, totalPages, totalItems) {
+    try {
+      TGA_CACHE[side] = { user: String(user || ''), page: page, rows: rows.slice(), totalPages: totalPages, totalItems: totalItems, at: Date.now() };
+    } catch (e) {}
+  }
+  function tgaCacheGet(side, user, page) {
+    const c = TGA_CACHE[side];
+    if (!c || !c.rows || !c.rows.length) return null;
+    if (c.user !== String(user || '') || c.page !== page) return null;
+    if (Date.now() - c.at > TGA_CACHE_TTL) return null;
+    return c;
+  }
+
   function tgaEl(doc, tag, cls, text) {
     const el = doc.createElement(tag);
     if (cls) el.className = cls;
@@ -24005,6 +24074,13 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     TGA.busy = false;
     TGA.error = '';
     tgaExitBatch(false);
+    // 有上次缓存就先画出来（列表不显示「读取中…」），随后 tgaLoad(false) 后台静默刷新
+    const cached = tgaCacheGet(cfg.key, guessedUsername(), 1);
+    if (cached) {
+      TGA.rows = cached.rows.slice();
+      TGA.totalPages = cached.totalPages;
+      TGA.totalItems = cached.totalItems;
+    }
 
     search.addEventListener('input', () => {
       TGA.query = search.value || '';
@@ -24307,10 +24383,11 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     ui.dir.textContent = TGA.sortDir < 0 ? '↓' : '↑';
     ui.dir.title = TGA.sortDir < 0 ? '当前降序，点击切换为升序' : '当前升序，点击切换为降序';
     const view = tgaView();
-    if (TGA.loading) ui.count.textContent = '读取中…';
+    // 有旧数据时后台刷新不把计数换成「读取中…」：照常显示笔数，只在末尾标「刷新中…」
+    if (TGA.loading && !TGA.rows.length) ui.count.textContent = '读取中…';
     else if (TGA.error) ui.count.textContent = '读取失败';
-    else if (TGA.query.trim()) ui.count.textContent = '筛选 ' + view.rowCount + ' / ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只';
-    else ui.count.textContent = '共 ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只';
+    else if (TGA.query.trim()) ui.count.textContent = '筛选 ' + view.rowCount + ' / ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只' + (TGA.loading ? ' · 刷新中…' : '');
+    else ui.count.textContent = '共 ' + view.allRowCount + ' 笔 · ' + view.groups.length + ' 只' + (TGA.loading ? ' · 刷新中…' : '');
     ui.refresh.disabled = TGA.loading || TGA.busy;
     ui.batchBtn.disabled = TGA.loading || TGA.busy || !!TGA.error || !TGA.rows.length;
     ui.sumBtn.disabled = TGA.loading || TGA.busy || !!TGA.error || !TGA.rows.length;
@@ -24505,11 +24582,15 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       if (seq !== TGA.loadSeq) return;
       TGA.rows = tgaBuildRows(items);
       TGA.loading = false;
+      tgaCacheSave(cfg.key, me, TGA.page, TGA.rows, TGA.totalPages, TGA.totalItems);
       tgaRenderAll();
     } catch (e) {
       if (seq !== TGA.loadSeq) return;
       TGA.loading = false;
-      TGA.error = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      const errMsg = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      // 已经显示了上次的结果：保留旧列表，只用提示条说明这次刷新失败（别把列表换成错误框）
+      if (TGA.rows.length) tgaSetNote('刷新失败（显示上次结果）：' + errMsg.replace(/^读取失败：/, ''), true);
+      else TGA.error = errMsg;
       tgaRenderAll();
     }
   }
@@ -24700,6 +24781,8 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     let info = null;
     for (const d of allDocs()) {
       try {
+        // P0：先一个选择器过滤（没打开 dialog 的文档直接跳过），再走完整的 tgaAssetDialog
+        if (!d.querySelector || !d.querySelector('dialog#tg-modal[open]')) continue;
         info = tgaAssetDialog(d);
         if (info) break;
       } catch (e) {}
@@ -24777,6 +24860,29 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     favBusy: false,
     favSeq: 0,
   };
+
+  /* 我的拍卖也有上次结果缓存：重开弹窗先秒出，再后台静默刷新（同 TGA_CACHE） */
+  let TGA_AUC_CACHE = null;
+  function tgaAucCacheSave(user, rows, detail, detailKey, detailAt, histWeek) {
+    try {
+      TGA_AUC_CACHE = {
+        user: String(user || ''),
+        at: Date.now(),
+        items: rows.slice(),
+        detail: new Map(detail || []),
+        detailKey: detailKey || '',
+        detailAt: detailAt || 0,
+        histWeek: histWeek || 0,
+      };
+    } catch (e) {}
+  }
+  function tgaAucCacheGet(user) {
+    const c = TGA_AUC_CACHE;
+    if (!c || !c.items || !c.items.length) return null;
+    if (c.user !== String(user || '')) return null;
+    if (Date.now() - c.at > TGA_CACHE_TTL) return null;
+    return c;
+  }
 
   function tgaAucPad2(n) {
     return String(n).padStart(2, '0');
@@ -25136,12 +25242,16 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         TGA_AUC.detailAt = Date.now();
       }
       TGA_AUC.loading = false;
+      tgaAucCacheSave(guessedUsername(), rows, TGA_AUC.detail, TGA_AUC.detailKey, TGA_AUC.detailAt, TGA_AUC.histWeek);
       tgaAucRenderAll();
       if (TGA_AUC.view === 'watch' && tgaAucWatchList().length) tgaAucLoadWatch(false);
     } catch (e) {
       if (seq !== TGA_AUC.loadSeq) return;
       TGA_AUC.loading = false;
-      TGA_AUC.error = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      const errMsg = (e && e.needLogin) ? '未登录小圣杯或会话已过期，请先登录后再试。' : ('读取失败：' + ((e && e.message) || e));
+      // 已经显示了上次的结果：保留旧列表，只用提示条说明这次刷新失败
+      if (TGA_AUC.items.length) tgaAucSetNote('刷新失败（显示上次结果）：' + errMsg.replace(/^读取失败：/, ''), true);
+      else TGA_AUC.error = errMsg;
       tgaAucRenderAll();
     }
   }
@@ -25706,6 +25816,15 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       tgaAucLoadWatch(true);
     });
 
+    // 有上次缓存就先画出来，随后 tgaAucLoad(false) 后台静默刷新
+    const aucCached = tgaAucCacheGet(guessedUsername());
+    if (aucCached) {
+      TGA_AUC.items = aucCached.items.slice();
+      TGA_AUC.detail = new Map(aucCached.detail);
+      TGA_AUC.detailKey = aucCached.detailKey;
+      TGA_AUC.detailAt = aucCached.detailAt;
+      TGA_AUC.histWeek = aucCached.histWeek;
+    }
     tgaAucRenderAll();
     tgaAucLoad(false);
     if (TGA_AUC.view === 'watch' && tgaAucWatchList().length) tgaAucLoadWatch(false);
@@ -25763,6 +25882,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         tgaAucSumSet(ui.liveSum, [
           '竞拍中 ', { text: String(s.chars), bold: true }, ' 只 · 出价合计 ',
           { text: tgaMoney(s.money), bold: true }, ' · 股数合计 ', { text: fmt(s.shares), bold: true },
+          ...(TGA_AUC.loading ? [' · 刷新中…'] : []),
         ]);
       }
       ui.batchBtn.disabled = TGA_AUC.loading || TGA_AUC.busy || !!TGA_AUC.error || !data.all.length;
@@ -25813,6 +25933,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
           '汇总 ' + s.rangeText + '：竞拍 ', { text: String(s.chars), bold: true }, ' 只 · 出价合计 ',
           { text: tgaMoney(s.money), bold: true }, ' · 股数合计 ', { text: fmt(s.shares), bold: true },
           '；成功 ', { text: String(s.ok), bold: true }, ' / 失败 ', { text: String(s.fail), bold: true },
+          ...(TGA_AUC.loading ? [' · 刷新中…'] : []),
         ]);
       }
       ui.histRefresh.disabled = TGA_AUC.loading || TGA_AUC.busy;
@@ -27539,7 +27660,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     tgaLogLoad(false);
   }
 
-  /* ==== 首页个人功能面板（与独立组件「小圣杯首页助手 v1.0.3」同一实现；工具箱内置） ==== */
+  /* ==== 首页个人功能面板（与独立组件「小圣杯首页助手 v1.0.4」同一实现；工具箱内置） ==== */
   window.__TGTK_HOME_BOOT__ = function () {
     try {
       (function () {
@@ -27547,7 +27668,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       
         if (window.__TGH__) return;
         window.__TGH__ = true;
-        const TGH_VERSION = '1.0.3';
+        const TGH_VERSION = '1.0.4';
       
         /** 组件可能被塞进 iframe：优先挂到同源最外层页面，跨域就退回当前文档 */
         const HOST = (() => {
@@ -28211,13 +28332,20 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
           } catch (e) {}
         }
         let tghWealthMo = null, tghWealthMoRoot = null, tghWealthTimer = 0;
+        /* P0：记住上次命中的宿主节点；isConnected 时不再每拍遍历 allDocs */
+        let tghBoxCache = null, tghBoxDoc = null, tghWealthCache = null, tghWealthDoc = null;
         function tghWealthTick() {
           let host = null, doc = null;
-          for (const d of allDocs()) {
-            try {
-              const h = d.getElementById('tg-home-wealth');
-              if (h && h.shadowRoot) { host = h; doc = d; break; }
-            } catch (e) {}
+          if (tghWealthCache && tghWealthCache.isConnected && tghWealthCache.shadowRoot) {
+            host = tghWealthCache; doc = tghWealthDoc;
+          } else {
+            tghWealthCache = null; tghWealthDoc = null;
+            for (const d of allDocs()) {
+              try {
+                const h = d.getElementById('tg-home-wealth');
+                if (h && h.shadowRoot) { host = h; doc = d; tghWealthCache = h; tghWealthDoc = d; break; }
+              } catch (e) {}
+            }
           }
           if (!host) return;
           const root = host.shadowRoot;
@@ -28283,11 +28411,16 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         let tghMo = null, tghMoTarget = null, tghMoTimer = 0;
         function tghTick() {
           let box = null, doc = null;
-          for (const d of allDocs()) {
-            try {
-              const b = d.getElementById('tg-rakuen-home-user-info-box');
-              if (b) { box = b; doc = d; break; }
-            } catch (e) {}
+          if (tghBoxCache && tghBoxCache.isConnected) {
+            box = tghBoxCache; doc = tghBoxDoc;
+          } else {
+            tghBoxCache = null; tghBoxDoc = null;
+            for (const d of allDocs()) {
+              try {
+                const b = d.getElementById('tg-rakuen-home-user-info-box');
+                if (b) { box = b; doc = d; tghBoxCache = b; tghBoxDoc = d; break; }
+              } catch (e) {}
+            }
           }
           if (!box) {
             if (tghMo) { try { tghMo.disconnect(); } catch (e) {} tghMo = null; tghMoTarget = null; }
@@ -28380,7 +28513,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
           tghTick();
           // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
           // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
-          if (!tghTimer) tghTimer = setInterval(tghTick, 600);
+          if (!tghTimer) tghTimer = setInterval(() => { try { if (!HDOC.hidden) tghTick(); } catch (e) {} }, 1200);
         }
         try {
           window.__TGH_CTL__ = { version: TGH_VERSION, start: tghStart, stop: tghStop, running: () => tghRunning };

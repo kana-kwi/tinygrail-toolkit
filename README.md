@@ -2,7 +2,7 @@
 
 Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。一个浮窗里完成选塔、查仓、收藏、道具、ICO、账本和个人页圣殿排序。
 
-- 当前版本：工具箱 **2.10.3** · 油猴版 **2.10.4**（两份文件均内置首页助手 v1.0.3、设置页与收藏页「并入小圣杯收藏」、独立站弹窗层级修复与皮肤防漏色兜底；独立「首页助手」组件保留为可选）
+- 当前版本：工具箱 **2.10.5** · 油猴版 **2.10.6**（两份文件均内置首页助手 v1.0.4、设置页与收藏页「并入小圣杯收藏」、独立站弹窗层级修复与皮肤防漏色兜底；独立「首页助手」组件保留为可选）
 - 主文件：[`tinygrail-toolkit.component.js`](./tinygrail-toolkit.component.js)（单文件，无外部依赖）
 - 油猴版：[`dist/tinygrail-toolkit.user.js`](./dist/tinygrail-toolkit.user.js)（小圣杯独立站 tinygrail.com 专用；随组件版同步，去掉仅 Bangumi 宿主才用到的部分：组件云设置、把悬浮球收进 bgm 工具条）
 - 首页助手（已并入工具箱，独立组件保留为可选）：[`tinygrail-home.component.js`](./tinygrail-home.component.js)（首页个人功能面板：折叠 + 换肤 + 买单 / 卖单 / 竞拍 / 资金日志入口 + 「我的资产」面板收起；精简版见 [`dist/tinygrail-home.component.paste.js`](./dist/tinygrail-home.component.paste.js)）
@@ -11,10 +11,10 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 ## 安装
 
 1. 打开 Bangumi 的「超合金组件」页面，新建 / 编辑组件；
-2. 添加新版本，版本号填 `2.10.3`（每次升级 +0.0.1，不能重复）；
+2. 添加新版本，版本号填 `2.10.5`（每次升级 +0.0.1，不能重复）；
 3. 把 `tinygrail-toolkit.component.js` 的全部内容粘进「脚本」框，创建；
    > 嫌长的话可以改用 [`dist/tinygrail-toolkit.component.paste.js`](./dist/tinygrail-toolkit.component.paste.js)：
-   > 同一份代码，只是去掉了注释和空行（36,250 行 → 30,784 行），粘贴、审核都轻一些。
+   > 同一份代码，只是去掉了注释和空行（36,401 行 → 30,906 行），粘贴、审核都轻一些。
 4. 启用组件，刷新小圣杯页面，右下角出现「工具箱」浮窗（快捷键 `Alt+T`）。
 
 ### 首页助手（已并入工具箱）
@@ -22,7 +22,7 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 首页个人功能面板（Bangumi 首页顶部新版权重）：默认折叠成一行，展开为浅色玻璃胶囊按钮，并把「买单 / 卖单 / 竞拍 / 资金日志」按钮直接接到站点原生「资产记录」弹窗的对应分页（不用再猜要点余额）；另含「我的资产 / 番市首富」面板右上角收起 / 展开。
 
 - **v1.0.3 起已内置在两份主文件中**（组件版与油猴版同一实现），不用再单独安装；开关在工具箱「设置 → 首页优化 → 首页个人面板优化」（旧版小圣杯页面自动隐藏这一项），有改动可随时关掉。
-- 如果之前装过独立的「小圣杯首页助手」组件：两边共用 `window.__TGH__`，先跑的那个生效，工具箱开关管不到独立组件——**升级后请停用 / 删除独立组件**。目录里的 `tinygrail-home.component.js` / `dist/tinygrail-home.component.paste.js` 保留作独立组件 v1.0.3 备用（想要独立组件时版本号填 `1.0.3`）。
+- 如果之前装过独立的「小圣杯首页助手」组件：两边共用 `window.__TGH__`，先跑的那个生效，工具箱开关管不到独立组件——**升级后请停用 / 删除独立组件**。目录里的 `tinygrail-home.component.js` / `dist/tinygrail-home.component.paste.js` 保留作独立组件 v1.0.4 备用（想要独立组件时版本号填 `1.0.4`）。
 
 > 兼容旧版 / 新版小圣杯及 iframe 嵌入页面。停用组件会清掉云设置里的那份数据，重要配置建议另存一份同步码，或用「跨设备同步」的 URL / 私密 Gist 自动同步（组件版与油猴版通用）。
 
@@ -36,8 +36,10 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
    - Greasy Fork 上架后可搜索「小圣杯工具箱（油猴版）」，并在 Greasy Fork 后台把 Sync URL 填成上面的 raw 地址即可随仓库更新自动同步；
 3. 只匹配 `https://tinygrail.com/*`，右下角「工具箱」/ `Alt+T`；筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步等与组件版一致，角色名仍可跳 bgm.tv；2.9.81 起内置首页个人面板优化（折叠 / 换肤 / 原生资产记录分页入口），2.10.0 起与组件版一样带「设置」页开关，仍是单文件。
 
-## 近期更新（2.3.96 → 2.10.4）
+## 近期更新（2.3.96 → 2.10.6）
 
+- **三处修复**（2.10.5 / 2.10.6，2026-12-26）：① 筛塔页点「扫描」出列表后第 3 行的「排序 / 损坏 / 冲星」被挤到下一行：列表出来后滚动条吃掉 15px 宽度，把用户名输入框与排序下拉从 126px 各缩到 112px（右列 218px 与左右对齐不变）；② bgm 角色详情页与 tinygrail.com 角色浮窗里内嵌的收藏星标变圆形：主 CSS 运行时提权后把内嵌星标也压成圆形，固定圆标规则改为 `#tgtk-star:not(.tgtk-star-inline)`，内嵌星标回到圆角方形（19×19）；③ 原生「资产记录」的买单 / 卖单 / 拍卖重新打开要显示 1~2 秒「读取中…」：新增 10 分钟结果缓存（按侧别 / 拍卖分开存），重开先画上次结果再后台静默刷新，计数 / 汇总末尾带「· 刷新中…」；刷新失败时保留旧列表，提示条写「刷新失败（显示上次结果）：原因」
+- **P0 运行时开销优化 + 首页助手 v1.0.4**（2.10.4 / 2.10.5，2026-12-26）：把 7 个分散的 `setInterval` 合并为一个 500ms 调度器 `pollEvery` / `pollRun`（页面隐藏时不跑、回可见立刻补拍），启动期定时器 11 → 5；`allDocs()` 加 600ms 短缓存；`ensureFabMounted` 300ms → 1s 并改由 `toggle` 事件即时搬运（弹窗开关不延迟）；`reconcilePanel` 1s → 2.5s；ICO 定时器无计划不查 DOM；塔图 GC 无贴图不装观察器；看门狗不重复补挂；`gxTimer` / 首页助手轮询页面隐藏早退，首页助手命中宿主加缓存（600 → 1200ms）；`tgaTick` 先看有没有打开的「资产记录」弹窗。实测 6 秒窗口 `querySelectorAll` 调用降约 75%~86%，脚本耗时约减半
 - **站点个性皮肤防漏色**（2.10.3 / 2.10.4）：独立站皮肤把规则挂在 `body.tg-home *` 上并带 `!important`，还会把 `scrollbar-color` / `accent-color` 从 html/body 继承下来，开启皮肤后工具箱的输入框、下拉框、滚动条被改成皮肤配色。新增独立 `<style id="tgtk-skin-guard">` 插到 `<head>` 最前面，内容包在 `@layer tgtk-skin-guard`（层叠层 important「越早的层越优先」，压过内置 `@layer matrix` 与自定义皮肤 CSS）；各根节点声明 `scrollbar-color/accent-color:auto`，面板 / 浮层 / 裁剪框 / 资产记录面板的输入控件锁定工具箱自身配色（聚焦仍为工具箱强调色）；`ensureFabMounted` 每 300ms 巡检缺了补回
 - **独立站站点弹窗（dialog）层级修复 + 存档按源隔离说明**（2.10.2 / 2.10.3）：tinygrail.com 的个人页浮窗 / 角色浮窗用原生 `dialog.showModal()`（top layer + 外部 inert），z-index 再高也压不过；弹窗打开时把悬浮球、面板、批量献祭预览与各浮层搬进最上层 dialog，关闭自动搬回 body（嵌套弹窗逐层切换），搬进 `.tinygrail` 后给主 CSS 运行时提权（`:is(#tgtk-panel,#tgtk-fab,html,body)` 前缀）抵消站点 Tailwind 重置，并显式 `pointer-events:auto`。另说明：IndexedDB 资金日志存档 / localStorage 按源隔离，bgm.tv 与 tinygrail.com 各一份、互不同步，同步码不含日志
 - **收藏页手动「并入小圣杯收藏」**（2.10.0–2.10.1，组件版与油猴版）：在 收藏 → 跨设备同步 的「导入小圣杯收藏」右边（四个同步按钮在默认 430 宽面板下同一行）；点开先预览差异，可「并入（只增不减）」或「以工具箱为准覆盖（两击确认）」；写入新版小圣杯收藏夹 `localStorage['tinygrail:favorites']`（只改当前账号 userId，新夹数字 id / order / color / cover、角色 ID 写数字，覆盖时站点独有夹软删且不动旧墓碑）；有 `chiiApp` 时同步更新站点云端 `tinygrail_favorites`，没有时只写本机；旧版小圣杯页面隐藏按钮。只做手动写入，不做常驻同步
@@ -107,8 +109,8 @@ Bangumi「小圣杯」的单文件超合金组件，新旧两版页面通用。�
 
 - `tinygrail-toolkit.component.js` —— 组件本体（直接使用，带完整说明注释）
 - `dist/tinygrail-toolkit.component.paste.js` —— 精简版（去注释 / 空行，代码完全相同），适合提交组件审核时粘贴
-- `dist/tinygrail-toolkit.user.js` —— 油猴版（独立站专用，由组件版精简掉 Bangumi 专属代码而来，2.10.4 起内置首页助手 v1.0.3、资产面板收起、设置页与收藏页「并入小圣杯收藏」，适配独立站创意工坊、站点弹窗层级与个性皮肤防漏色；Greasy Fork 同步源 / 独立站安装用）
-- `tinygrail-home.component.js` / `dist/tinygrail-home.component.paste.js` —— 首页助手（v1.0.3：首页个人面板折叠 + 换肤 + 原生资产记录分页入口 + 「我的资产 / 番市首富」面板收起展开；已并入两份主文件，此处保留作独立组件备用）
+- `dist/tinygrail-toolkit.user.js` —— 油猴版（独立站专用，由组件版精简掉 Bangumi 专属代码而来，2.10.4 起内置首页助手 v1.0.4、资产面板收起、设置页与收藏页「并入小圣杯收藏」，适配独立站创意工坊、站点弹窗层级与个性皮肤防漏色；Greasy Fork 同步源 / 独立站安装用）
+- `tinygrail-home.component.js` / `dist/tinygrail-home.component.paste.js` —— 首页助手（v1.0.4：首页个人面板折叠 + 换肤 + 原生资产记录分页入口 + 「我的资产 / 番市首富」面板收起展开；已并入两份主文件，此处保留作独立组件备用）
 - `scripts/make-paste.js` —— 由主文件生成精简版的脚本（`node scripts/make-paste.js`）
 - `docs/intro-and-post.md` —— 组件简介 + 小组介绍帖（BBCode，可直接粘贴）
 - `LICENSE` —— MIT

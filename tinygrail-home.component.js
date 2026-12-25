@@ -26,7 +26,7 @@
 
   if (window.__TGH__) return;
   window.__TGH__ = true;
-  const TGH_VERSION = '1.0.3';
+  const TGH_VERSION = '1.0.4';
 
   /** 组件可能被塞进 iframe：优先挂到同源最外层页面，跨域就退回当前文档 */
   const HOST = (() => {
@@ -690,13 +690,20 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     } catch (e) {}
   }
   let tghWealthMo = null, tghWealthMoRoot = null, tghWealthTimer = 0;
+  /* P0：记住上次命中的宿主节点；isConnected 时不再每拍遍历 allDocs */
+  let tghBoxCache = null, tghBoxDoc = null, tghWealthCache = null, tghWealthDoc = null;
   function tghWealthTick() {
     let host = null, doc = null;
-    for (const d of allDocs()) {
-      try {
-        const h = d.getElementById('tg-home-wealth');
-        if (h && h.shadowRoot) { host = h; doc = d; break; }
-      } catch (e) {}
+    if (tghWealthCache && tghWealthCache.isConnected && tghWealthCache.shadowRoot) {
+      host = tghWealthCache; doc = tghWealthDoc;
+    } else {
+      tghWealthCache = null; tghWealthDoc = null;
+      for (const d of allDocs()) {
+        try {
+          const h = d.getElementById('tg-home-wealth');
+          if (h && h.shadowRoot) { host = h; doc = d; tghWealthCache = h; tghWealthDoc = d; break; }
+        } catch (e) {}
+      }
     }
     if (!host) return;
     const root = host.shadowRoot;
@@ -762,11 +769,16 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
   let tghMo = null, tghMoTarget = null, tghMoTimer = 0;
   function tghTick() {
     let box = null, doc = null;
-    for (const d of allDocs()) {
-      try {
-        const b = d.getElementById('tg-rakuen-home-user-info-box');
-        if (b) { box = b; doc = d; break; }
-      } catch (e) {}
+    if (tghBoxCache && tghBoxCache.isConnected) {
+      box = tghBoxCache; doc = tghBoxDoc;
+    } else {
+      tghBoxCache = null; tghBoxDoc = null;
+      for (const d of allDocs()) {
+        try {
+          const b = d.getElementById('tg-rakuen-home-user-info-box');
+          if (b) { box = b; doc = d; tghBoxCache = b; tghBoxDoc = d; break; }
+        } catch (e) {}
+      }
     }
     if (!box) {
       if (tghMo) { try { tghMo.disconnect(); } catch (e) {} tghMo = null; tghMoTarget = null; }
@@ -859,7 +871,7 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     tghTick();
     // 600ms：只查一个 id（#tg-rakuen-home-user-info-box / #tg-home-wealth），成本极低；
     // 切页或站点 React 重写 #mine.innerHTML 后能更快把收起按钮 / 摘要补回来
-    if (!tghTimer) tghTimer = setInterval(tghTick, 600);
+    if (!tghTimer) tghTimer = setInterval(() => { try { if (!HDOC.hidden) tghTick(); } catch (e) {} }, 1200);
   }
   try {
     window.__TGH_CTL__ = { version: TGH_VERSION, start: tghStart, stop: tghStop, running: () => tghRunning };

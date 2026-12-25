@@ -1,12 +1,12 @@
 /**
- * 小圣杯首页助手 · Bangumi 超合金组件 v1.0.3
+ * 小圣杯首页助手 · Bangumi 超合金组件 v1.0.4
  * 只负责首页个人功能面板：折叠 + 换肤 + 买单 / 卖单 / 竞拍打开站点原生「资产记录」对应分页
  */
 (function () {
   'use strict';
   if (window.__TGH__) return;
   window.__TGH__ = true;
-  const TGH_VERSION = '1.0.3';
+  const TGH_VERSION = '1.0.4';
   const HOST = (() => {
     try {
       const t = window.top;
@@ -616,13 +616,19 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     } catch (e) {}
   }
   let tghWealthMo = null, tghWealthMoRoot = null, tghWealthTimer = 0;
+  let tghBoxCache = null, tghBoxDoc = null, tghWealthCache = null, tghWealthDoc = null;
   function tghWealthTick() {
     let host = null, doc = null;
-    for (const d of allDocs()) {
-      try {
-        const h = d.getElementById('tg-home-wealth');
-        if (h && h.shadowRoot) { host = h; doc = d; break; }
-      } catch (e) {}
+    if (tghWealthCache && tghWealthCache.isConnected && tghWealthCache.shadowRoot) {
+      host = tghWealthCache; doc = tghWealthDoc;
+    } else {
+      tghWealthCache = null; tghWealthDoc = null;
+      for (const d of allDocs()) {
+        try {
+          const h = d.getElementById('tg-home-wealth');
+          if (h && h.shadowRoot) { host = h; doc = d; tghWealthCache = h; tghWealthDoc = d; break; }
+        } catch (e) {}
+      }
     }
     if (!host) return;
     const root = host.shadowRoot;
@@ -681,11 +687,16 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
   let tghMo = null, tghMoTarget = null, tghMoTimer = 0;
   function tghTick() {
     let box = null, doc = null;
-    for (const d of allDocs()) {
-      try {
-        const b = d.getElementById('tg-rakuen-home-user-info-box');
-        if (b) { box = b; doc = d; break; }
-      } catch (e) {}
+    if (tghBoxCache && tghBoxCache.isConnected) {
+      box = tghBoxCache; doc = tghBoxDoc;
+    } else {
+      tghBoxCache = null; tghBoxDoc = null;
+      for (const d of allDocs()) {
+        try {
+          const b = d.getElementById('tg-rakuen-home-user-info-box');
+          if (b) { box = b; doc = d; tghBoxCache = b; tghBoxDoc = d; break; }
+        } catch (e) {}
+      }
     }
     if (!box) {
       if (tghMo) { try { tghMo.disconnect(); } catch (e) {} tghMo = null; tghMoTarget = null; }
@@ -768,7 +779,7 @@ html[data-theme="dark"] #tgtk-home-actions .tgtk-hbtn.pri{background:linear-grad
     if (tghRunning) return;
     tghRunning = true;
     tghTick();
-    if (!tghTimer) tghTimer = setInterval(tghTick, 600);
+    if (!tghTimer) tghTimer = setInterval(() => { try { if (!HDOC.hidden) tghTick(); } catch (e) {} }, 1200);
   }
   try {
     window.__TGH_CTL__ = { version: TGH_VERSION, start: tghStart, stop: tghStop, running: () => tghRunning };
