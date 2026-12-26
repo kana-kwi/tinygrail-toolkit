@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.6
+// @version      2.10.15
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.6';
+  const TGTK_VERSION = '2.10.15';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -331,6 +331,18 @@
     if (i > 0 && !featGroup(s.slice(0, i))) return false;
     return featStored(s);
   }
+  /** 只留合法的布尔开关项（跨设备同步快照用；没存过的项走默认值） */
+  function featClean(src) {
+    const out = {};
+    try {
+      for (const k in src) {
+        if (typeof k !== 'string' || k.length > 48 || !/^(grp:)?[a-z0-9_.-]+$/i.test(k)) continue;
+        if (typeof src[k] === 'boolean') out[k] = src[k];
+      }
+    } catch (e) {}
+    return out;
+  }
+  function featSnapshot() { return featClean(FEAT_ST || featRead()); }
   let featTickNow = null;   // startGrailExtras 里赋值：立刻跑一轮站点增强
   let featStarNow = null;   // startStarBadge 里赋值：立刻重挂 / 移除收藏星标
   let featPanelSync = null; // buildUI 里赋值：设置页复选框同步
@@ -358,6 +370,8 @@
     FEAT_ST = st;
     featApplyNow();
     try { if (featPanelSync) featPanelSync(); } catch (e) {}
+    // 功能开关算「常用设置」的一部分：推进 setAt 并触发同步（Gist / 云设置）
+    try { if (!syncSuppress) persist(); } catch (e) {}
   }
   try {
     WINS.forEach((w) => {
@@ -671,11 +685,11 @@
     } catch (e) {}
     let ui = { cols: 4, on: true, botOn: true };
     try { ui = { cols: TUI.cols, on: TUI.on !== false, botOn: TUI.botOn !== false }; } catch (e) {}
-    return { s: out, ui: ui, at: Number(S.setAt) || 0 };
+    return { s: out, ui: ui, at: Number(S.setAt) || 0, feat: featSnapshot() };
   }
   function syncSettingsSig() {
     const d = syncSettingsData();
-    return JSON.stringify({ s: d.s, ui: d.ui });
+    return JSON.stringify({ s: d.s, ui: d.ui, feat: d.feat });
   }
   function applySyncedSettings(rec) {
     try {
@@ -684,6 +698,7 @@
       if (at && at <= (Number(S.setAt) || 0)) return false;
       const prev = syncSuppress;
       syncSuppress = true;
+      let featChanged = false;
       try {
         for (const k in rec.s) {
           if (SYNC_SKIP_KEYS[k]) continue;
@@ -700,6 +715,13 @@
           TUI.ts = Math.max(Number(TUI.ts) || 0, at || Date.now());
           tuiSave(false);
         }
+        // 功能开关（设置页开关）整包跟随较新的设置快照；旧记录没有 feat 字段就保留本机
+        if (rec.feat && typeof rec.feat === 'object' && !Array.isArray(rec.feat)) {
+          const fm = featClean(rec.feat);
+          try { localStorage.setItem(LS_FEAT, JSON.stringify(fm)); } catch (e) {}
+          FEAT_ST = fm;
+          featChanged = true;
+        }
         S.setAt = Math.max(Number(S.setAt) || 0, at || Date.now());
         try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
         lastSettingsSig = syncSettingsSig();
@@ -710,6 +732,10 @@
         try { applySeamlessClass(); } catch (e) {}
         try { templeColsFor(HDOC); } catch (e) {}
         try { if (typeof templeLiveRefresh === 'function') templeLiveRefresh(false); } catch (e) {}
+        if (featChanged) {
+          try { featApplyNow(); } catch (e) {}
+          try { if (featPanelSync) featPanelSync(); } catch (e) {}
+        }
       } finally { syncSuppress = prev; }
       return true;
     } catch (e) { return false; }
@@ -727,6 +753,18 @@
         gist: S.syncGist || '', auto: !!S.syncAuto,
       };
     }
+    return p;
+  }
+  /** 上传到 Gist / 自定义接口前用的载荷：以本机当前状态为准（Gist 模式以云端记录为主）。
+   *  把收藏夹 / 条目（含墓碑）的 at 统一刷成当前时间再上传 —— 否则别的设备本地如果有更晚的删除墓碑，
+   *  下载时按项 at 取新会把这次上传的收藏全部拒收（只改上传副本，不动本机；手动导出同步码仍用原 at）。 */
+  function syncPayloadForCloud() {
+    const p = syncPayload(false);
+    const now = nowMs();
+    const stamp = (arr) => (Array.isArray(arr) ? arr.map((x) => (x && typeof x === 'object' ? Object.assign({}, x, { at: now }) : x)) : arr);
+    p.ts = now;
+    p.folders = stamp(p.folders);
+    p.items = stamp(p.items);
     return p;
   }
   function exportSyncCode(includeCloud) {
@@ -1323,56 +1361,91 @@
     if (rows) { normalizeFav(); saveFavs(); }
     return { checked: true, removed: bad.size, rows, kept: r.ok.size, ids: Array.from(bad) };
   }
-  function cloudConfigured() {
+  /** 当前实际可用的云同步通道：按所选方式；「仅同步码」方式下若存有 Gist / 接口凭据也照样可用 */
+  function syncChannel() {
     try {
-      if (S.syncMode === 'gist') return !!(S.syncToken && S.syncGist);
-      if (S.syncMode === 'url') return !!S.syncUrl;
+      if (S.syncMode === 'url' && S.syncUrl) return 'url';
+      if (S.syncMode === 'gist' && S.syncToken && S.syncGist) return 'gist';
+      if (S.syncMode === 'code') {
+        if (S.syncToken && S.syncGist) return 'gist';
+        if (S.syncUrl) return 'url';
+      }
     } catch (e) {}
-    return false;
+    return '';
+  }
+  function cloudConfigured() {
+    return !!syncChannel();
+  }
+  /** 云请求：网络层失败（Failed to fetch / 连接被重置等）自动重试一次，最终仍失败给可读提示；
+   *  HTTP 状态错误不在这里处理（调用方按 r.ok 抛具体状态码）。 */
+  async function cloudReq(url, opts, ch) {
+    let lastErr = null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        return await fetch(url, opts);
+      } catch (e) {
+        lastErr = e;
+        if (i === 0) await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    const msg = (lastErr && lastErr.message) || String(lastErr || '');
+    if (lastErr instanceof TypeError || /Failed to fetch|NetworkError|Load failed|ERR_/i.test(msg)) {
+      throw new Error(ch === 'url'
+        ? '无法连接自定义接口（' + msg + '），请稍后重试'
+        : '无法连接 GitHub（' + msg + '）：可能是网络 / 代理不通或连接被重置，请稍后重试；也可改用同步码导入导出');
+    }
+    throw lastErr;
   }
   async function cloudGet() {
-    if (S.syncMode === 'url') {
-      const r = await fetch(S.syncUrl, { method: 'GET', headers: { Accept: 'application/json' } });
+    const ch = syncChannel();
+    if (ch === 'url') {
+      const r = await cloudReq(S.syncUrl, { method: 'GET', headers: { Accept: 'application/json' } }, 'url');
       if (!r.ok) throw new Error('下载失败 HTTP ' + r.status);
       const txt = await r.text();
       return txt ? JSON.parse(txt) : null;
     }
-    if (S.syncMode === 'gist') {
-      const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
+    if (ch === 'gist') {
+      const r = await cloudReq('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
         headers: { Authorization: 'Bearer ' + S.syncToken, Accept: 'application/vnd.github+json' },
-      });
+      }, 'gist');
       if (!r.ok) throw new Error('读取 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效）' : ''));
       const g = await r.json();
       const f = g.files && g.files[SYNC_FILE];
       if (!f) throw new Error('Gist 里没有 ' + SYNC_FILE);
-      const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content;
+      let txt = f.content;
+      if (f.truncated) {
+        const rp = await cloudReq(f.raw_url, {}, 'gist');
+        if (!rp.ok) throw new Error('读取 Gist 原文失败 HTTP ' + rp.status);
+        txt = await rp.text();
+      }
       return JSON.parse(txt);
     }
     throw new Error('还没有配置云同步');
   }
   async function cloudPut(payload) {
     const json = JSON.stringify(payload);
-    if (S.syncMode === 'url') {
-      const r = await fetch(S.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: json });
+    const ch = syncChannel();
+    if (ch === 'url') {
+      const r = await cloudReq(S.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: json }, 'url');
       if (!r.ok) throw new Error('上传失败 HTTP ' + r.status);
       return;
     }
-    if (S.syncMode === 'gist') {
-      const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
+    if (ch === 'gist') {
+      const r = await cloudReq('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
         method: 'PATCH',
         headers: {
           Authorization: 'Bearer ' + S.syncToken, Accept: 'application/vnd.github+json',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ files: { [SYNC_FILE]: { content: json } } }),
-      });
+      }, 'gist');
       if (!r.ok) throw new Error('写入 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效）' : ''));
       return;
     }
     throw new Error('还没有配置云同步');
   }
   async function cloudCreateGist(token) {
-    const r = await fetch('https://api.github.com/gists', {
+    const r = await cloudReq('https://api.github.com/gists', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
@@ -1380,12 +1453,124 @@
       },
       body: JSON.stringify({
         description: 'tinygrail toolkit favorites', public: false,
-        files: { [SYNC_FILE]: { content: JSON.stringify(syncPayload(false)) } },
+        files: { [SYNC_FILE]: { content: JSON.stringify(syncPayloadForCloud()) } },
       }),
-    });
+    }, 'gist');
     if (!r.ok) throw new Error('创建 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效或缺少 gist 权限）' : ''));
     const g = await r.json();
     return g.id;
+  }
+  /* ---- 删除防呆：Gist / 接口的删除墓碑会同步到所有设备 ----
+     被云端删除同步删掉收藏时记下被删快照 + 提示条 +「撤销上次云端删除」；
+     本机 0 个活跃收藏而 Gist / 接口还有角色时：自动上传暂停（手动点「上传」才允许清空）。 */
+  const LS_GSTUNDO = 'tgtk:cldundo:v1';
+  let gstUndoSnap = null;
+  let gstUndoInfo = null;
+  let gstWarnEl = null;
+  let gstUndoBtn = null;
+  let gstUndoRow = null;
+  let gstGuardAt = 0;
+  try {
+    const u = JSON.parse(localStorage.getItem(LS_GSTUNDO) || 'null');
+    if (u && u.snap && Array.isArray(u.snap.folders) && Array.isArray(u.snap.items) && u.info) {
+      gstUndoSnap = u.snap;
+      gstUndoInfo = u.info;
+    }
+  } catch (e) {}
+  function gstUndoSave() {
+    try {
+      if (gstUndoSnap && gstUndoInfo) localStorage.setItem(LS_GSTUNDO, JSON.stringify({ snap: gstUndoSnap, info: gstUndoInfo }));
+      else localStorage.removeItem(LS_GSTUNDO);
+    } catch (e) {}
+  }
+  function gstPaintWarn() {
+    try {
+      const on = !!(gstUndoInfo && (gstUndoInfo.folders || gstUndoInfo.items));
+      if (gstWarnEl) {
+        if (on) {
+          const parts = [];
+          if (gstUndoInfo.folders) parts.push(gstUndoInfo.folders + ' 个收藏夹');
+          if (gstUndoInfo.items) parts.push(gstUndoInfo.items + ' 个角色');
+          gstWarnEl.textContent = '云端删除已同步到本机：' + parts.join(' / ') + '（删除会在所有设备生效）。可点下方「撤销上次云端删除」恢复。';
+        }
+        gstWarnEl.hidden = !on;
+      }
+      if (gstUndoRow) gstUndoRow.hidden = !on;
+      if (gstUndoBtn) gstUndoBtn.hidden = !on;
+    } catch (e) {}
+  }
+  function gstUndoLastDelete() {
+    if (!gstUndoSnap || !gstUndoInfo) return false;
+    const snap = gstUndoSnap;
+    const now = nowMs();
+    let nf = 0;
+    let ni = 0;
+    (snap.folders || []).forEach((f) => {
+      if (!f || !f.id || String(f.id) === 'root' || f.del) return;
+      const cur = rawOf('folders', String(f.id));
+      if (!cur || cur.del) { upsertRaw('folders', { ...f, del: false, parent: '', at: now }); nf++; }
+    });
+    (snap.items || []).forEach((x) => {
+      if (!x || !x.id || x.del) return;
+      const key = x.key || itemKey(x.folder, x.id);
+      const cur = rawOf('items', key);
+      if (!cur || cur.del) { upsertRaw('items', { ...x, key, folder: x.folder || 'root', del: false, at: now }); ni++; }
+    });
+    normalizeFav();
+    saveFavs();
+    gstUndoSnap = null;
+    gstUndoInfo = null;
+    gstUndoSave();
+    gstPaintWarn();
+    try { refreshFolderUI(); } catch (e) {}
+    try {
+      renderFavs(); syncFavPick(); refreshStarBadge();
+      if (els && els.favStat) setFavStatus(favs.length ? favCountText() : '还没有收藏。打开角色页后点上面的「★ 收藏当前角色」');
+    } catch (e) {}
+    try { setSyncStatus(`已撤销上次云端删除：恢复 ${nf} 个收藏夹 / ${ni} 个角色`); } catch (e) {}
+    try { panelToast(`已恢复 ${nf} 个收藏夹 / ${ni} 个角色`); } catch (e) {}
+    // 恢复项 at=now，会压过 Gist 里的旧墓碑：主动回推一次，避免其它设备下次拉到旧删除
+    if (cloudConfigured()) { try { setTimeout(() => { cloudPush(false).catch(() => {}); }, 400); } catch (e) {} }
+    return true;
+  }
+  function gstActiveItems(raw) {
+    const items = Array.isArray(raw && raw.items) ? raw.items : [];
+    let n = 0;
+    for (let i = 0; i < items.length; i++) { const x = items[i]; if (x && x.id && !x.del && /^\d+$/.test(String(x.id))) n++; }
+    return n;
+  }
+  function gstPreFav() {
+    const preF = new Map(); const preI = new Map();
+    try {
+      favRaw.folders.forEach((f) => { if (f && f.id && !f.del && String(f.id) !== 'root') preF.set(String(f.id), Object.assign({}, f)); });
+      favRaw.items.forEach((x) => { if (x && x.id && !x.del) { const k = x.key || itemKey(x.folder, x.id); preI.set(k, Object.assign({ key: k }, x)); } });
+    } catch (e) {}
+    return { preF, preI };
+  }
+  function gstAfterFav(pre) {
+    if (!pre) return;
+    try { normalizeFav(); } catch (e) {}
+    const nowF = new Set(folders.map((f) => String(f.id)));
+    const nowI = new Set(favs.map((x) => x.key || itemKey(x.folder, x.id)));
+    const goneFs = []; pre.preF.forEach((f, id) => { if (!nowF.has(id)) goneFs.push(f); });
+    const goneIs = []; pre.preI.forEach((x, k) => { if (!nowI.has(k)) goneIs.push(x); });
+    if (!goneFs.length && !goneIs.length) return;
+    gstUndoSnap = { folders: goneFs, items: goneIs };
+    gstUndoInfo = { folders: goneFs.length, items: goneIs.length, at: nowMs() };
+    gstUndoSave();
+    gstPaintWarn();
+    const parts = [];
+    if (goneFs.length) parts.push(goneFs.length + ' 个收藏夹');
+    if (goneIs.length) parts.push(goneIs.length + ' 个角色');
+    try { panelToast('云端删除了 ' + parts.join(' / ') + '，可在「跨设备同步」里撤销'); } catch (e) {}
+  }
+  function gstGuardNotice(remoteN) {
+    const t = nowMs();
+    if (t - gstGuardAt < 60000) return;
+    gstGuardAt = t;
+    const msg = '本机当前没有收藏、Gist 云端还有 ' + remoteN + ' 个角色：已暂停自动上传（确认要清空请再点一次「上传」）';
+    try { setSyncStatus(msg); } catch (e) {}
+    try { panelToast(msg); } catch (e) {}
   }
   async function cloudPull(manual) {
     if (syncBusy || !cloudConfigured()) return null;
@@ -1394,10 +1579,12 @@
       const data = await cloudGet();
       if (!data) return null;
       syncSuppress = true;
+      const preFav = gstPreFav();
       const m = mergeFavData(data);
       const pm = mergePinList(data && data.pins);
       const bm = mergeBotList(data && data.bots);
       const sm = applySyncedSettings(data && data.settings);
+      gstAfterFav(preFav);
       favRaw.ts = nowMs();
       try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
       syncSuppress = false;
@@ -1419,21 +1606,110 @@
     if (syncBusy || !cloudConfigured()) return false;
     syncBusy = true;
     try {
-      await cloudPut(syncPayload(false));
-      const prevSup = syncSuppress;
+      // 上传前先拉现有 Gist / 接口快照合并进本机（合并失败/读取失败就中止，别把别的设备刚改的盖掉）
+      const cur = await cloudGet();
+      const remoteAct = cur && typeof cur === 'object' ? gstActiveItems(cur) : 0;
+      if (cur && typeof cur === 'object') {
+        const prevSup = syncSuppress;
+        syncSuppress = true;
+        let touched = false;
+        try {
+          const preFav = gstPreFav();
+          const m = mergeFavData(cur);
+          const pm = mergePinList(cur.pins);
+          const bm = mergeBotList(cur.bots);
+          const sm = applySyncedSettings(cur.settings);
+          gstAfterFav(preFav);
+          touched = !!(m.items || m.folders || pm.added || bm.added || sm);
+          if (touched) {
+            favRaw.ts = nowMs();
+            try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
+          }
+        } finally { syncSuppress = prevSup; }
+        if (touched) {
+          try { if (els) { renderFavs(); syncFavPick(); refreshStarBadge(); } if (pinUiRefresh) pinUiRefresh(); pinRefreshSnaps(); } catch (e) {}
+        }
+      }
+      // 空本机护栏：自动上传时本机 0 个活跃角色而云端还有角色 → 暂停（手动「上传」才允许清空）
+      if (!manual && remoteAct > 0 && gstActiveItems(favRaw) === 0) {
+        gstGuardNotice(remoteAct);
+        return false;
+      }
+      await cloudPut(syncPayloadForCloud());
+      const prevSup2 = syncSuppress;
       syncSuppress = true;
       S.syncLast = nowMs();
       persist();
-      syncSuppress = prevSup;
+      syncSuppress = prevSup2;
       lastSettingsSig = syncSettingsSig();
       if (manual) setSyncStatus('已上传到云端 · ' + new Date().toLocaleTimeString());
+      return true;
+    } finally { syncBusy = false; }
+  }
+  /** 以 Gist 云端为准覆盖本机（丢弃本机独有收藏 / 置顶 / 设置）+ 回写刷时间，调用方负责二次确认 */
+  async function gistOverwriteLocal() {
+    if (!cloudConfigured()) throw new Error('还没有配置云同步');
+    if (syncBusy) throw new Error('正在同步中，请稍后再试');
+    syncBusy = true;
+    try {
+      const data = await cloudGet();
+      if (!data || typeof data !== 'object') throw new Error('云端暂无数据，无法覆盖');
+      const prevSup = syncSuppress;
+      syncSuppress = true;
+      try {
+        const fds = (Array.isArray(data.folders) ? data.folders : [])
+          .filter((f) => f && f.id)
+          .map((f) => ({ id: String(f.id), name: f.name || '', parent: '', at: num0(f.at), ...(f.del ? { del: true } : {}) }));
+        const items = (Array.isArray(data.items) ? data.items : [])
+          .filter((x) => x && x.id && /^\d+$/.test(String(x.id)))
+          .map((x) => ({ ...x, id: String(x.id), name: x.name || '', folder: x.folder || 'root', key: x.key || itemKey(x.folder || 'root', x.id), at: num0(x.at) }));
+        favRaw.folders = fds;
+        favRaw.items = items;
+        ensureItemKeys();
+        normalizeFav();
+        favRaw.ts = nowMs();
+        try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
+        // 置顶 / 置底 / 每行个数：整包按 Gist
+        if (Array.isArray(data.pins)) {
+          TUI.pins = tuiIds(data.pins);
+          TUI.bots = tuiIds(data.bots).filter((x) => TUI.pins.indexOf(x) < 0);
+          const ui = (data.settings && data.settings.ui && typeof data.settings.ui === 'object') ? data.settings.ui : {};
+          if (ui.on !== undefined) TUI.on = !!ui.on;
+          if (ui.botOn !== undefined) TUI.botOn = !!ui.botOn;
+          if (['4', '5', '6'].indexOf(String(ui.cols)) >= 0) TUI.cols = Number(ui.cols);
+          TUI.ts = nowMs();
+          try { tuiSave(false); } catch (e) {}
+        }
+        if (data.settings && data.settings.s) {
+          const prevAt = S.setAt;
+          S.setAt = 0;
+          let ok = false;
+          try { ok = applySyncedSettings(data.settings); } catch (e) { ok = false; }
+          if (ok) {
+            S.setAt = nowMs();
+            lastSettingsSig = syncSettingsSig();
+            try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+          } else S.setAt = prevAt;
+        }
+      } finally { syncSuppress = prevSup; }
+      try { refreshFolderUI(); renderFavs(); syncFavPick(); refreshStarBadge(); } catch (e) {}
+      try { if (tuiUiRefresh) tuiUiRefresh(); if (pinUiRefresh) pinUiRefresh(); pinRefreshSnaps(); pinApplyNow(); } catch (e) {}
+      try { if (els && els.favStat) setFavStatus(favs.length ? favCountText() : '还没有收藏。打开角色页后点上面的「★ 收藏当前角色」'); } catch (e) {}
+      // 回写 Gist（刷成当前时间，作为最新快照）
+      await cloudPut(syncPayloadForCloud());
+      const prevSup2 = syncSuppress;
+      syncSuppress = true;
+      S.syncLast = nowMs();
+      try { persist(); } catch (e) {}
+      lastSettingsSig = syncSettingsSig();
+      syncSuppress = prevSup2;
       return true;
     } finally { syncBusy = false; }
   }
   function scheduleSync() {
     if (!S.syncAuto || !cloudConfigured() || syncSuppress) return;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { cloudPush(false).catch(() => {}); }, 3500);
+    syncTimer = setTimeout(() => { cloudPush(false).catch(() => {}); }, 1000);
   }
   loadFavRaw();
   function h(tag, attrs, ...kids) {
@@ -10360,7 +10636,12 @@
     const syncTokenRow = line('Token', syncTokenInput);
     const syncGistRow = h('div', { class: 'tgtk-line tgtk-actions' }, h('span', { class: 'tgtk-label' }, 'Gist ID'), syncGistInput, bSyncCreate);
     const syncAutoRow = h('div', { class: 'tgtk-line tgtk-chkline' }, h('label', { class: 'tgtk-chk' }, syncAutoChk, ' 自动同步（改动后上传、打开时下载）'));
-    const syncCloudBtns = h('div', { class: 'tgtk-line tgtk-actions' }, bSyncUpload, bSyncDownload);
+    // 以 Gist 为准覆盖本机（丢弃本机独有收藏 / 置顶 / 设置；点两次确认）
+    const bSyncOver = h('button', {
+      class: 'tgtk-btn tgtk-danger', type: 'button',
+      title: '把本机收藏、置顶 / 置底 / 每行个数、常用设置替换成 Gist 云端那一份（本机独有项会被丢弃）；点两次确认',
+    }, '以 Gist 覆盖本机');
+    const syncCloudBtns = h('div', { class: 'tgtk-line tgtk-actions' }, bSyncUpload, bSyncDownload, bSyncOver);
     const refreshSyncFields = () => {
       syncUrlRow.hidden = S.syncMode !== 'url';
       syncTokenRow.hidden = S.syncMode !== 'gist';
@@ -10371,6 +10652,16 @@
     const syncBox = h('details', { class: 'tgtk-syncbox' });
     syncBox.appendChild(h('summary', null, '跨设备同步（同步码 / 云同步）'));
     syncBox.appendChild(syncStat);
+    gstWarnEl = h('div', { class: 'tgtk-warn', hidden: 'hidden' });
+    gstUndoBtn = h('button', {
+      class: 'tgtk-btn', type: 'button', hidden: 'hidden',
+      title: '把上一次被云端删除同步删掉的收藏夹 / 角色以当前时间恢复，并推回 Gist',
+    }, '撤销上次云端删除');
+    gstUndoBtn.addEventListener('click', () => {
+      try { gstUndoLastDelete(); } catch (e) { setSyncStatus('撤销失败：' + ((e && e.message) || e)); }
+    });
+    gstUndoRow = h('div', { class: 'tgtk-line tgtk-actions', hidden: 'hidden' }, gstUndoBtn);
+    gstPaintWarn();
     syncBox.appendChild(line('方式', syncModeSel));
     syncBox.appendChild(syncUrlRow);
     syncBox.appendChild(syncTokenRow);
@@ -10380,9 +10671,15 @@
     syncBox.appendChild(syncCode);
     syncBox.appendChild(h('div', { class: 'tgtk-line tgtk-actions tgtk-syncacts' }, bSyncExport, bSyncImport, bFavImport, bFavPush));
     syncBox.appendChild(favImportBox);
-    syncBox.appendChild(h('div', { class: 'tgtk-note' },
-      '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
-      '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。'));
+    // 云端删除提示条 + 撤销按钮放在「同步说明」上方
+    syncBox.appendChild(gstWarnEl);
+    syncBox.appendChild(gstUndoRow);
+    syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
+      h('summary', null, '同步说明（点开看）'),
+      h('div', { class: 'tgtk-note' },
+        '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        '油猴版没有 Bangumi 云设置，收藏只通过 Gist / 接口同步（或在浏览器里用同步码手动带）：每次上传前先拉该通道合并进本机，再把条目时间刷成当前时间上传（最后上传为准，单边独有保留、只有删除墓碑才删）；打开 / 切回页面时自动下载合并。' +
+        '「以 Gist 覆盖本机」会丢弃本机独有收藏 / 置顶 / 设置，点两次确认后才执行。')));
     /* 并入新版小圣杯收藏夹（工具箱 → 站点）：按钮在「跨设备同步」里「导入小圣杯收藏」右边，点开预览差异再确认；旧版小圣杯隐藏按钮 */
     const favSiteInfo = h('div', { class: 'tgtk-favsiteinfo' });
     const bFavSiteMerge = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '并入（只增不减）');
@@ -13055,6 +13352,31 @@
       if (!cloudConfigured()) return setSyncStatus('先配置云同步');
       setSyncStatus('正在下载…');
       try { await cloudPull(true); } catch (e) { setSyncStatus('下载失败：' + (e && e.message ? e.message : e)); }
+    });
+    let overArmed = false;
+    let overArmTimer = 0;
+    const overReset = () => {
+      overArmed = false;
+      clearTimeout(overArmTimer);
+      bSyncOver.textContent = '以 Gist 覆盖本机';
+    };
+    bSyncOver.addEventListener('click', async () => {
+      readSyncFields();
+      if (!cloudConfigured()) return setSyncStatus('先配置云同步（Gist / 接口）');
+      if (!overArmed) {
+        overArmed = true;
+        bSyncOver.textContent = '再点一次确认覆盖';
+        clearTimeout(overArmTimer);
+        overArmTimer = setTimeout(overReset, 4000);
+        setSyncStatus('将用 Gist 云端覆盖本机收藏 / 置顶 / 常用设置（本机独有项会被丢弃）；再点一次确认');
+        return;
+      }
+      overReset();
+      setSyncStatus('正在以 Gist 覆盖本机…');
+      try {
+        await gistOverwriteLocal();
+        setSyncStatus('已用 Gist 覆盖本机（本机与 Gist 已一致）');
+      } catch (e) { setSyncStatus('覆盖失败：' + (e && e.message ? e.message : e)); }
     });
     favAddInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') favAddBtn.click();
@@ -22746,7 +23068,13 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
   color:var(--tg-fg);font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;outline:none}
 .tgtk-syncbox textarea:focus{border-color:var(--tg-accent)}
 .tgtk-syncbox .tgtk-stat{margin:2px 0 6px}
+.tgtk-syncbox .tgtk-warn{margin:4px 0 2px;padding:5px 8px;border-radius:6px;border:1px solid var(--tg-warn);
+  background:var(--tg-badbg);color:var(--tg-fg);font-size:12px;line-height:1.5}
 .tgtk-syncbox .tgtk-line{margin:3px 0}
+.tgtk-syncnote{margin:6px 0 0}
+.tgtk-syncnote summary{color:var(--tg-mute);font-size:11px;font-weight:400;outline:none}
+.tgtk-syncnote[open] summary{margin-bottom:4px}
+.tgtk-syncnote .tgtk-note{margin:0}
 /* 只管右下角那颗固定圆标：内嵌星标带 .tgtk-star-inline（自己的圆角方形样式）用 :not 排除，
    否则这里经 tgBoostCss 提权后（2 个 ID）会压过 #tgtk-star.tgtk-star-inline 的 border-radius:5px 把它压成圆形 */
 #tgtk-star:not(.tgtk-star-inline){position:fixed;right:12px;bottom:12px;z-index:2147483002;width:24px;height:24px;padding:0;
@@ -23190,18 +23518,38 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
     }
     window.addEventListener('pagehide', releaseHost, { once: true });
     if (S.syncAuto && cloudConfigured()) cloudPull(false).catch(() => {});
-    let lastAutoPullAt = 0;
+    // 切回页面 / 窗口获焦时补拉；页面不可见期间有改动 → 回来立即拉（不再被 15 秒节流挡住）
+    let autoPullDirty = false;
+    let lastAutoPullAt = Date.now();
+    const autoPullOk = () => !!(S.syncAuto && cloudConfigured());
     const autoPullNow = () => {
       try {
-        if (!S.syncAuto || !cloudConfigured()) return;
-        if (document.visibilityState === 'hidden') return;
+        if (!autoPullOk() || document.visibilityState === 'hidden') return;
         const t = Date.now();
-        if (t - lastAutoPullAt < 15000) return;
+        if (t - lastAutoPullAt < (autoPullDirty ? 800 : 15000)) return;
+        autoPullDirty = false;
         lastAutoPullAt = t;
         cloudPull(false).catch(() => {});
       } catch (e) {}
     };
-    try { window.addEventListener('focus', autoPullNow); document.addEventListener('visibilitychange', autoPullNow); } catch (e) {}
+    const onVisibilityPull = () => {
+      try { if (document.visibilityState === 'hidden') autoPullDirty = true; } catch (e) {}
+      autoPullNow();
+    };
+    try {
+      window.addEventListener('focus', () => { autoPullDirty = true; autoPullNow(); });
+      document.addEventListener('visibilitychange', onVisibilityPull);
+    } catch (e) {}
+    // 定时对账（15 秒；页面可见时才查）：组件版 / 另一台设备在 Gist 上的改动，本页一直开着也能自动收到
+    pollEvery('syncPoll', 15000, () => {
+      try {
+        if (document.visibilityState === 'hidden' || !autoPullOk() || syncBusy) return;
+        const t = Date.now();
+        if (t - lastAutoPullAt < 10000) return;
+        lastAutoPullAt = t;
+        cloudPull(false).catch(() => {});
+      } catch (e) {}
+    });
     [120, 320, 650, 1000, 1500, 2200, 3200, 4600, 6500, 9000].forEach((ms) => {
       setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, ms);
     });
@@ -23228,6 +23576,11 @@ html:not([data-theme="dark"]) #tgtk-aufavpop .tgtk-aufavsearch:focus{border-colo
     if (testing) {
       HWIN.__TGTK_T__ = {
         ver: TGTK_VERSION, TGGC, gcOpen, gcFrame, gcClose, gcCoverUrl, gcLinkPair,
+        featSet,
+        featState: () => { const st = FEAT_ST || featRead(); const o = {}; for (const k in st) o[k] = st[k]; return o; },
+        settingsSig: () => syncSettingsSig(),
+        gstUndoLastDelete: () => gstUndoLastDelete(),
+        gstUndoState: () => ({ has: !!(gstUndoSnap && gstUndoInfo), info: gstUndoInfo, warnShown: !!(gstWarnEl && !gstWarnEl.hidden) }),
         gcBind, gcClear, gcApplyAll, gcCoverCount, gcDropCid, tgCropOpen, tgCropClose,
         cropState: () => (TGT.crop && TGT.crop.st) || null,
         starPillPaint, starPillRestore,
@@ -23619,7 +23972,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucwbar-r2{background:rgba(185,166,
 #tgtk-bidpanel .tgtk-logav{flex:none;width:32px;height:32px;border-radius:50%;overflow:hidden;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08);display:inline-flex;align-items:center;justify-content:center}
 #tgtk-bidpanel .tgtk-logav.link{cursor:pointer}
 #tgtk-bidpanel .tgtk-logav.link:hover{border-color:var(--tga-accent)}
-#tgtk-bidpanel .tgtk-logav img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logav img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 #tgtk-bidpanel .tgtk-logav.noimg::after{content:'';width:10px;height:10px;border-radius:50%;background:rgba(17,24,39,.16)}
 #tgtk-bidpanel .tgtk-logmain{flex:1 1 auto;min-width:0}
 #tgtk-bidpanel .tgtk-logline1{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35;white-space:nowrap;overflow:hidden}
@@ -23633,7 +23986,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucwbar-r2{background:rgba(185,166,
 #tgtk-bidpanel .tgtk-logmini{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;overflow:hidden;vertical-align:-5px;margin:0 1px 0 2px;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08)}
 #tgtk-bidpanel .tgtk-logmini.link{cursor:pointer}
 #tgtk-bidpanel .tgtk-logmini.link:hover{border-color:var(--tga-accent)}
-#tgtk-bidpanel .tgtk-logmini img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logmini img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 #tgtk-bidpanel .tgtk-logmini.noimg::after{content:'';width:8px;height:8px;border-radius:50%;background:rgba(17,24,39,.16)}
 #tgtk-bidpanel .tgtk-logpills{flex:none;display:flex;align-items:center;gap:6px}
 #tgtk-bidpanel .tgtk-logpill{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 7px;border-radius:5px;color:#fff;font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -23711,6 +24064,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     const i = a.indexOf(host);
     if (i >= 0 && i <= 8) return 'https://tinygrail.mange.cn/' + a.slice(i + host.length) + '!w120';
     if (a.indexOf('/avatar') === 0) return 'https://tinygrail.mange.cn' + a + '!w120';
+    // 小圣杯源码（TradeBoxHeaderInfo.jsx / IcoBoxHeader.jsx）：角色头像直接用 normalizeAvatar(Icon) 竖版原图，
+    // 靠 CSS 的 bg-cover bg-top（background-size:cover; background-position:top）裁切显示，不是方形 URL；
+    // 所以这里保留原图，日志头像 CSS 用 object-position:center top（见 .tgtk-logav img）。
     return a.startsWith('http://') ? ('//' + a.slice(7)) : a;
   }
   function tgaMoney(v) {
@@ -27141,6 +27497,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     if (!want.length) return;
     want.forEach((id) => TGA_LOG.metaBusy.add(id));
     const seq = TGA_LOG.seq;
+    let failed = false;
     api('chara/list', { method: 'POST', body: JSON.stringify(want.map(Number)) })
       .then((arr) => {
         (arr || []).forEach((c) => {
@@ -27150,8 +27507,10 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
           if (c.Name) { try { nameCache[id] = String(c.Name); nameCacheSave(); } catch (e) {} }
         });
       })
-      .catch(() => {})
+      .catch(() => { failed = true; })
       .then(() => {
+        // 请求失败时释放 metaBusy，下次重画 / 再开面板才会重试，避免一直停在 small.jpg
+        if (failed) { want.forEach((id) => TGA_LOG.metaBusy.delete(id)); return; }
         if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
         tgaLogRenderList();
       });

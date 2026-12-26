@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.5
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.17
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.5';
+  const TGTK_VERSION = '2.10.17';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -320,6 +320,17 @@
     if (i > 0 && !featGroup(s.slice(0, i))) return false;
     return featStored(s);
   }
+  function featClean(src) {
+    const out = {};
+    try {
+      for (const k in src) {
+        if (typeof k !== 'string' || k.length > 48 || !/^(grp:)?[a-z0-9_.-]+$/i.test(k)) continue;
+        if (typeof src[k] === 'boolean') out[k] = src[k];
+      }
+    } catch (e) {}
+    return out;
+  }
+  function featSnapshot() { return featClean(FEAT_ST || featRead()); }
   let featTickNow = null;   // startGrailExtras 里赋值：立刻跑一轮站点增强
   let featStarNow = null;   // startStarBadge 里赋值：立刻重挂 / 移除收藏星标
   let featPanelSync = null; // buildUI 里赋值：设置页复选框同步
@@ -346,6 +357,7 @@
     FEAT_ST = st;
     featApplyNow();
     try { if (featPanelSync) featPanelSync(); } catch (e) {}
+    try { if (!syncSuppress) persist(); } catch (e) {}
   }
   try {
     WINS.forEach((w) => {
@@ -426,9 +438,12 @@
     setTimeout(clearFavAddAutofill, 160);
     setTimeout(clearFavAddAutofill, 700);
     if (!opts || opts.cloud !== false) {
-      if (!cldReady && Date.now() - cldLastTry > 30000) {
+      if (Date.now() - cldPanelAt > 1200) {
         cldTry = 0;
-        setTimeout(() => { cldPull().catch(() => {}); }, 300);
+        cldPanelAt = Date.now();
+        setTimeout(() => {
+          syncAll({ trigger: 'panel', includeGist: syncGistAutoOn() }).catch(() => {});
+        }, 300);
       }
     }
   }
@@ -758,6 +773,7 @@
       localStorage.setItem(LS_FAV2, JSON.stringify(favRaw));
     } catch (e) {}
     scheduleSync();
+    try { cldPushSoon(); } catch (e) {}
   }
   function upsertRaw(kind, obj) {
     const arr = favRaw[kind];
@@ -821,11 +837,11 @@
     } catch (e) {}
     let ui = { cols: 4, on: true, botOn: true };
     try { ui = { cols: TUI.cols, on: TUI.on !== false, botOn: TUI.botOn !== false }; } catch (e) {}
-    return { s: out, ui: ui, at: Number(S.setAt) || 0 };
+    return { s: out, ui: ui, at: Number(S.setAt) || 0, feat: featSnapshot() };
   }
   function syncSettingsSig() {
     const d = syncSettingsData();
-    return JSON.stringify({ s: d.s, ui: d.ui });
+    return JSON.stringify({ s: d.s, ui: d.ui, feat: d.feat });
   }
   function applySyncedSettings(rec) {
     try {
@@ -834,6 +850,7 @@
       if (at && at <= (Number(S.setAt) || 0)) return false;
       const prev = syncSuppress;
       syncSuppress = true;
+      let featChanged = false;
       try {
         for (const k in rec.s) {
           if (SYNC_SKIP_KEYS[k]) continue;
@@ -850,6 +867,12 @@
           TUI.ts = Math.max(Number(TUI.ts) || 0, at || Date.now());
           tuiSave(false);
         }
+        if (rec.feat && typeof rec.feat === 'object' && !Array.isArray(rec.feat)) {
+          const fm = featClean(rec.feat);
+          try { localStorage.setItem(LS_FEAT, JSON.stringify(fm)); } catch (e) {}
+          FEAT_ST = fm;
+          featChanged = true;
+        }
         S.setAt = Math.max(Number(S.setAt) || 0, at || Date.now());
         try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
         lastSettingsSig = syncSettingsSig();
@@ -860,6 +883,10 @@
         try { applySeamlessClass(); } catch (e) {}
         try { templeColsFor(HDOC); } catch (e) {}
         try { if (typeof templeLiveRefresh === 'function') templeLiveRefresh(false); } catch (e) {}
+        if (featChanged) {
+          try { featApplyNow(); } catch (e) {}
+          try { if (featPanelSync) featPanelSync(); } catch (e) {}
+        }
       } finally { syncSuppress = prev; }
       return true;
     } catch (e) { return false; }
@@ -877,6 +904,15 @@
         gist: S.syncGist || '', auto: !!S.syncAuto,
       };
     }
+    return p;
+  }
+  function syncPayloadForCloud() {
+    const p = syncPayload(false);
+    const now = nowMs();
+    const stamp = (arr) => (Array.isArray(arr) ? arr.map((x) => (x && typeof x === 'object' ? Object.assign({}, x, { at: now }) : x)) : arr);
+    p.ts = now;
+    p.folders = stamp(p.folders);
+    p.items = stamp(p.items);
     return p;
   }
   function exportSyncCode(includeCloud) {
@@ -1461,56 +1497,88 @@
     if (rows) { normalizeFav(); saveFavs(); }
     return { checked: true, removed: bad.size, rows, kept: r.ok.size, ids: Array.from(bad) };
   }
-  function cloudConfigured() {
+  function syncChannel() {
     try {
-      if (S.syncMode === 'gist') return !!(S.syncToken && S.syncGist);
-      if (S.syncMode === 'url') return !!S.syncUrl;
+      if (S.syncMode === 'url' && S.syncUrl) return 'url';
+      if (S.syncMode === 'gist' && S.syncToken && S.syncGist) return 'gist';
+      if (S.syncMode === 'code') {
+        if (S.syncToken && S.syncGist) return 'gist';
+        if (S.syncUrl) return 'url';
+      }
     } catch (e) {}
-    return false;
+    return '';
+  }
+  function cloudConfigured() {
+    return !!syncChannel();
+  }
+  async function cloudReq(url, opts, ch) {
+    let lastErr = null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        return await fetch(url, opts);
+      } catch (e) {
+        lastErr = e;
+        if (i === 0) await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    const msg = (lastErr && lastErr.message) || String(lastErr || '');
+    if (lastErr instanceof TypeError || /Failed to fetch|NetworkError|Load failed|ERR_/i.test(msg)) {
+      throw new Error(ch === 'url'
+        ? '无法连接自定义接口（' + msg + '），请稍后重试'
+        : '无法连接 GitHub（' + msg + '）：可能是网络 / 代理不通或连接被重置，请稍后重试；也可改用同步码导入导出');
+    }
+    throw lastErr;
   }
   async function cloudGet() {
-    if (S.syncMode === 'url') {
-      const r = await fetch(S.syncUrl, { method: 'GET', headers: { Accept: 'application/json' } });
+    const ch = syncChannel();
+    if (ch === 'url') {
+      const r = await cloudReq(S.syncUrl, { method: 'GET', headers: { Accept: 'application/json' } }, 'url');
       if (!r.ok) throw new Error('下载失败 HTTP ' + r.status);
       const txt = await r.text();
       return txt ? JSON.parse(txt) : null;
     }
-    if (S.syncMode === 'gist') {
-      const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
+    if (ch === 'gist') {
+      const r = await cloudReq('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
         headers: { Authorization: 'Bearer ' + S.syncToken, Accept: 'application/vnd.github+json' },
-      });
+      }, 'gist');
       if (!r.ok) throw new Error('读取 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效）' : ''));
       const g = await r.json();
       const f = g.files && g.files[SYNC_FILE];
       if (!f) throw new Error('Gist 里没有 ' + SYNC_FILE);
-      const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content;
+      let txt = f.content;
+      if (f.truncated) {
+        const rp = await cloudReq(f.raw_url, {}, 'gist');
+        if (!rp.ok) throw new Error('读取 Gist 原文失败 HTTP ' + rp.status);
+        txt = await rp.text();
+      }
       return JSON.parse(txt);
     }
     throw new Error('还没有配置云同步');
   }
   async function cloudPut(payload) {
     const json = JSON.stringify(payload);
-    if (S.syncMode === 'url') {
-      const r = await fetch(S.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: json });
+    const ch = syncChannel();
+    if (ch === 'url') {
+      const r = await cloudReq(S.syncUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: json }, 'url');
       if (!r.ok) throw new Error('上传失败 HTTP ' + r.status);
       return;
     }
-    if (S.syncMode === 'gist') {
-      const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
+    if (ch === 'gist') {
+      const r = await cloudReq('https://api.github.com/gists/' + encodeURIComponent(S.syncGist), {
         method: 'PATCH',
         headers: {
           Authorization: 'Bearer ' + S.syncToken, Accept: 'application/vnd.github+json',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ files: { [SYNC_FILE]: { content: json } } }),
-      });
+      }, 'gist');
       if (!r.ok) throw new Error('写入 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效）' : ''));
       return;
     }
     throw new Error('还没有配置云同步');
   }
   async function cloudCreateGist(token) {
-    const r = await fetch('https://api.github.com/gists', {
+    const r = await cloudReq('https://api.github.com/gists', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
@@ -1518,60 +1586,30 @@
       },
       body: JSON.stringify({
         description: 'tinygrail toolkit favorites', public: false,
-        files: { [SYNC_FILE]: { content: JSON.stringify(syncPayload(false)) } },
+        files: { [SYNC_FILE]: { content: JSON.stringify(syncPayloadForCloud()) } },
       }),
-    });
+    }, 'gist');
     if (!r.ok) throw new Error('创建 Gist 失败 HTTP ' + r.status + (r.status === 401 ? '（token 无效或缺少 gist 权限）' : ''));
     const g = await r.json();
     return g.id;
   }
   async function cloudPull(manual) {
-    if (syncBusy || !cloudConfigured()) return null;
-    syncBusy = true;
-    try {
-      const data = await cloudGet();
-      if (!data) return null;
-      syncSuppress = true;
-      const m = mergeFavData(data);
-      const pm = mergePinList(data && data.pins);
-      const bm = mergeBotList(data && data.bots);
-      const sm = applySyncedSettings(data && data.settings);
-      favRaw.ts = nowMs();
-      try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
-      syncSuppress = false;
-      if (els) { renderFavs(); syncFavPick(); refreshStarBadge(); }
-      if (pinUiRefresh) pinUiRefresh();
-      if (pm.added || bm.added) pinRefreshSnaps();
-      if (manual) {
-        setSyncStatus(
-          (m.folders + m.items ? `已下载并合并：${m.folders} 个文件夹 / ${m.items} 个角色` : '已下载，收藏数据已是最新') +
-            (pm.added ? ` · 置顶 +${pm.added}` : '') +
-            (bm.added ? ` · 置底 +${bm.added}` : '') +
-            (sm ? ' · 设置已同步' : '')
-        );
-      }
-      return m;
-    } finally { syncBusy = false; syncSuppress = false; }
+    if (!cloudConfigured()) return null;
+    const res = await syncAll({ trigger: 'download', manual: !!manual, includeGist: true });
+    if (res && res.gistErr) throw res.gistErr;
+    if (res && res.gistWriteErr && manual) throw res.gistWriteErr;
+    return res;
   }
   async function cloudPush(manual) {
-    if (syncBusy || !cloudConfigured()) return false;
-    syncBusy = true;
-    try {
-      await cloudPut(syncPayload(false));
-      const prevSup = syncSuppress;
-      syncSuppress = true;
-      S.syncLast = nowMs();
-      persist();
-      syncSuppress = prevSup;
-      lastSettingsSig = syncSettingsSig();
-      if (manual) setSyncStatus('已上传到云端 · ' + new Date().toLocaleTimeString());
-      return true;
-    } finally { syncBusy = false; }
+    if (!cloudConfigured()) return false;
+    const res = await syncAll({ trigger: manual ? 'upload' : 'gistPush', manual: !!manual, includeGist: true, forceGistUpload: true });
+    if (res && res.gistErr) throw res.gistErr;
+    if (res && res.gistWriteErr) throw res.gistWriteErr;
+    return !!(res && res.gistWrote);
   }
   function scheduleSync() {
-    if (!S.syncAuto || !cloudConfigured() || syncSuppress) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { cloudPush(false).catch(() => {}); }, 3500);
+    if (syncSuppress) return;
+    mirrorSoon(700);
   }
   loadFavRaw();
   function h(tag, attrs, ...kids) {
@@ -10726,14 +10764,29 @@
     const syncTokenRow = line('Token', syncTokenInput);
     const syncGistRow = h('div', { class: 'tgtk-line tgtk-actions' }, h('span', { class: 'tgtk-label' }, 'Gist ID'), syncGistInput, bSyncCreate);
     const syncAutoRow = h('div', { class: 'tgtk-line tgtk-chkline' }, h('label', { class: 'tgtk-chk' }, syncAutoChk, ' 自动同步（改动后上传、打开时下载）'));
-    const syncCloudBtns = h('div', { class: 'tgtk-line tgtk-actions' }, bSyncUpload, bSyncDownload);
+    const bSyncOver = h('button', {
+      class: 'tgtk-btn tgtk-danger', type: 'button',
+      title: '把本机收藏、置顶 / 置底 / 每行个数、常用设置替换成 Gist 云端那一份（本机独有项会被丢弃）；点两次确认',
+    }, '以 Gist 覆盖本机');
+    bSyncForceBtn = h('button', {
+      class: 'tgtk-btn tgtk-danger', type: 'button', hidden: 'hidden',
+      title: '本机当前没有收藏，自动回写已暂停；如确认要用本机（空）覆盖云端 / Gist，点两次确认',
+    }, '以本机为准覆盖云端/Gist');
+    const syncCloudBtns = h('div', { class: 'tgtk-line tgtk-actions' }, bSyncUpload, bSyncDownload, bSyncOver, bSyncForceBtn);
     const refreshSyncFields = () => {
       syncUrlRow.hidden = S.syncMode !== 'url';
       syncTokenRow.hidden = S.syncMode !== 'gist';
       syncGistRow.hidden = S.syncMode !== 'gist';
       syncAutoRow.hidden = S.syncMode === 'code';
-      syncCloudBtns.hidden = S.syncMode === 'code';
+      const codeMode = S.syncMode === 'code';
+      const hasG = cloudConfigured();
+      syncCloudBtns.hidden = codeMode && !syncGuardActive;
+      bSyncUpload.hidden = codeMode;
+      bSyncDownload.hidden = codeMode || !hasG;
+      bSyncOver.hidden = codeMode || !hasG;
+      if (bSyncForceBtn) bSyncForceBtn.hidden = !syncGuardActive;
     };
+    syncRefreshFieldsFn = refreshSyncFields;
     const syncBox = h('details', { class: 'tgtk-syncbox' });
     syncBox.appendChild(h('summary', null, '跨设备同步（同步码 / 云同步）'));
     syncBox.appendChild(syncStat);
@@ -10743,6 +10796,16 @@
       cldStatMsg || (cldApi() ? '云设置：连接中…' : '云设置：当前环境不可用（不在 Bangumi 组件里，改动只存本机）')
     );
     syncBox.appendChild(cldStatEl);
+    cldWarnEl = h('div', { class: 'tgtk-warn', hidden: 'hidden' });
+    cldUndoBtn = h('button', {
+      class: 'tgtk-btn', type: 'button', hidden: 'hidden',
+      title: '把上一次被云端删除同步删掉的收藏夹 / 角色以当前时间恢复，并推回云端',
+    }, '撤销上次云端删除');
+    cldUndoBtn.addEventListener('click', () => {
+      try { cldUndoLastDelete(); } catch (e) { setSyncStatus('撤销失败：' + ((e && e.message) || e)); }
+    });
+    cldUndoRow = h('div', { class: 'tgtk-line tgtk-actions', hidden: 'hidden' }, cldUndoBtn);
+    cldPaintWarn();
     syncBox.appendChild(line('方式', syncModeSel));
     syncBox.appendChild(syncUrlRow);
     syncBox.appendChild(syncTokenRow);
@@ -10752,10 +10815,16 @@
     syncBox.appendChild(syncCode);
     syncBox.appendChild(h('div', { class: 'tgtk-line tgtk-actions tgtk-syncacts' }, bSyncExport, bSyncImport, bFavImport, bFavPush));
     syncBox.appendChild(favImportBox);
-    syncBox.appendChild(h('div', { class: 'tgtk-note' },
-      '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist 模式需自备只勾 gist 权限的 GitHub token。' +
-      '自动同步：收藏 / 置顶置底 / 常用设置改动后会上传，打开或切回页面时自动下载合并。' +
-      '在 Bangumi 组件里，置顶名单与每行个数还会额外自动存进组件云设置（仅组件环境可用，停用组件会一并删除）。'));
+    syncBox.appendChild(cldWarnEl);
+    syncBox.appendChild(cldUndoRow);
+    syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
+      h('summary', null, '同步说明（点开看）'),
+      h('div', { class: 'tgtk-note' },
+        '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
+        '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
+        '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
+        '「以 Gist 覆盖本机」会丢弃本机独有收藏 / 置顶 / 设置，点两次确认后才执行；覆盖后会把这份回写到另一端。')));
     const favSiteInfo = h('div', { class: 'tgtk-favsiteinfo' });
     const bFavSiteMerge = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '并入（只增不减）');
     const bFavSiteOver = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button' }, '以工具箱为准覆盖');
@@ -13281,11 +13350,14 @@
       S.syncMode = syncModeSel.value;
       persist();
       refreshSyncFields();
+      try { cldModeRefresh(); } catch (e) {}
     });
     syncAutoChk.addEventListener('change', () => {
       S.syncAuto = syncAutoChk.checked;
       persist();
-      if (S.syncAuto && cloudConfigured()) cloudPull(false).catch(() => {});
+      if (S.syncAuto) {
+        setTimeout(() => { syncAll({ trigger: 'auto', includeGist: true }).catch(() => {}); }, 300);
+      }
     });
     bSyncExport.addEventListener('click', () => {
       readSyncFields();
@@ -13318,6 +13390,8 @@
         try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
         syncSuppress = false;
         persist();
+        try { cldModeRefresh(); } catch (e) {}
+        try { cldPushSoon(); } catch (e) {}
         refreshFolderUI();
         favFolderSel.value = folderOptions(true, false).some(([v]) => v === S.favFolder) ? S.favFolder : 'all';
         renderFavs();
@@ -13408,6 +13482,7 @@
         syncModeSel.value = 'gist';
         persist();
         refreshSyncFields();
+        try { cldModeRefresh(); } catch (e) {}
         setSyncStatus(`已创建 Gist ${S.syncGist} · 导出同步码带到另一台设备即可`);
       } catch (e) { setSyncStatus('创建失败：' + (e && e.message ? e.message : e)); }
     });
@@ -13422,6 +13497,58 @@
       if (!cloudConfigured()) return setSyncStatus('先配置云同步');
       setSyncStatus('正在下载…');
       try { await cloudPull(true); } catch (e) { setSyncStatus('下载失败：' + (e && e.message ? e.message : e)); }
+    });
+    let overArmed = false;
+    let overArmTimer = 0;
+    const overReset = () => {
+      overArmed = false;
+      clearTimeout(overArmTimer);
+      bSyncOver.textContent = '以 Gist 覆盖本机';
+    };
+    bSyncOver.addEventListener('click', async () => {
+      readSyncFields();
+      if (!cloudConfigured()) return setSyncStatus('先配置云同步（Gist / 接口）');
+      if (!overArmed) {
+        overArmed = true;
+        bSyncOver.textContent = '再点一次确认覆盖';
+        clearTimeout(overArmTimer);
+        overArmTimer = setTimeout(overReset, 4000);
+        setSyncStatus('将用 Gist 云端覆盖本机收藏 / 置顶 / 常用设置（本机独有项会被丢弃，云端会回写这份）；再点一次确认');
+        return;
+      }
+      overReset();
+      setSyncStatus('正在以 Gist 覆盖本机…');
+      try {
+        const r = await gistOverwriteLocal();
+        setSyncStatus('已用 Gist 覆盖本机（本机 / 云设置 / Gist 已一致）' + (r && r.cloudOk === false ? ' · 云设置回写失败' : ''));
+      } catch (e) { setSyncStatus('覆盖失败：' + (e && e.message ? e.message : e)); }
+    });
+    let forceArmed = false;
+    let forceArmTimer = 0;
+    const forceReset = () => {
+      forceArmed = false;
+      clearTimeout(forceArmTimer);
+      if (bSyncForceBtn) bSyncForceBtn.textContent = '以本机为准覆盖云端/Gist';
+    };
+    bSyncForceBtn.addEventListener('click', async () => {
+      readSyncFields();
+      if (!forceArmed) {
+        forceArmed = true;
+        bSyncForceBtn.textContent = '再点一次确认覆盖';
+        clearTimeout(forceArmTimer);
+        forceArmTimer = setTimeout(forceReset, 4000);
+        setSyncStatus('将用本机当前收藏（空）覆盖云端 / Gist，其它设备同步后也会被清空；再点一次确认');
+        return;
+      }
+      forceReset();
+      setSyncStatus('正在以本机为准覆盖云端 / Gist…');
+      try {
+        const hasG = cloudConfigured();
+        const r = await syncAll({ trigger: 'upload', manual: true, includeGist: hasG, forceGistUpload: hasG, forceCloudWrite: true });
+        if (r && r.gistErr) throw r.gistErr;
+        if (r && r.gistWriteErr) throw r.gistWriteErr;
+        setSyncStatus('已用本机数据覆盖云端 / Gist' + ((r && (r.gistWrote || r.cloudWrote)) ? '' : ' · 没有可写的通道'));
+      } catch (e) { setSyncStatus('覆盖失败：' + ((e && e.message) || e)); }
     });
     favAddInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') favAddBtn.click();
@@ -20269,7 +20396,9 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   const TUI = { pins: [], bots: [], on: true, botOn: true, cols: 4, ts: 0 };
   let tuiUiRefresh = null; // buildUI 里挂上：名单 / 列数从别处变了就刷新面板
   let cldReady = false; // 拉过一次之后才允许往回写，避免启动时把云端盖成空
+  let cldPanelAt = 0;   // 上次打开面板触发的下拉时间（节流用，和启动时的那次拉取分开算）
   let cldPushTimer = 0;
+  let cldPushRetry = 0; // cldPush 预读失败后的单次重试定时器
   let cldStatEl = null;
   let cldStatMsg = '';
   function tuiIds(list) {
@@ -20321,6 +20450,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     });
   } catch (e) {}
   const CLD_KEY = 'tgtk_templeui';
+  const CLD_FAV_KEY = 'tgtk_favs';
   function cldFrameList() {
     const list = [];
     const push = (w) => {
@@ -20404,60 +20534,591 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     cldStatMsg = text;
     if (cldStatEl) cldStatEl.textContent = text;
   }
-  function cldSnapshot() {
+  let cldUndoSnap = null;   // { folders: [...], items: [...] } 被删掉的本机原始记录
+  let cldUndoInfo = null;   // { folders, items, at }
+  const LS_CLDUNDO = 'tgtk:cldundo:v1';
+  try {
+    const u = JSON.parse(localStorage.getItem(LS_CLDUNDO) || 'null');
+    if (u && u.snap && Array.isArray(u.snap.folders) && Array.isArray(u.snap.items) && u.info) {
+      cldUndoSnap = u.snap;
+      cldUndoInfo = u.info;
+    }
+  } catch (e) {}
+  function cldUndoSave() {
+    try {
+      if (cldUndoSnap && cldUndoInfo) localStorage.setItem(LS_CLDUNDO, JSON.stringify({ snap: cldUndoSnap, info: cldUndoInfo }));
+      else localStorage.removeItem(LS_CLDUNDO);
+    } catch (e) {}
+  }
+  let cldWarnEl = null;
+  let cldUndoBtn = null;
+  let cldUndoRow = null;
+  let syncGuardActive = false;
+  let syncGuardToastAt = 0;
+  let bSyncForceBtn = null;        // 「以本机为准覆盖云端/Gist」（护栏触发时才显示，点两次确认）
+  let syncRefreshFieldsFn = null;  // buildUI 里赋值，护栏状态变化时刷新按钮显隐
+  function syncSetGuard(on) {
+    on = !!on;
+    if (syncGuardActive === on) return;
+    syncGuardActive = on;
+    try { if (syncRefreshFieldsFn) syncRefreshFieldsFn(); } catch (e) {}
+  }
+  function syncGuardNotice(remoteText) {
+    const t = nowMs();
+    if (t - syncGuardToastAt < 60000) return;
+    syncGuardToastAt = t;
+    const msg = '本机当前没有收藏，但' + remoteText + '；已暂停自动回写，避免把空收藏同步过去';
+    try { panelToast(msg); } catch (e) {}
+  }
+  function cldPaintWarn() {
+    try {
+      const on = !!(cldUndoInfo && (cldUndoInfo.folders || cldUndoInfo.items));
+      if (cldWarnEl) {
+        if (on) {
+          const parts = [];
+          if (cldUndoInfo.folders) parts.push(cldUndoInfo.folders + ' 个收藏夹');
+          if (cldUndoInfo.items) parts.push(cldUndoInfo.items + ' 个角色');
+          cldWarnEl.textContent =
+            '云端删除已同步到本机：' + parts.join(' / ') + '（删除会在所有设备生效）。可点下方「撤销上次云端删除」恢复。';
+        }
+        cldWarnEl.hidden = !on;
+      }
+      if (cldUndoRow) cldUndoRow.hidden = !on;
+      if (cldUndoBtn) cldUndoBtn.hidden = !on;
+    } catch (e) {}
+  }
+  function cldUndoLastDelete() {
+    if (!cldUndoSnap || !cldUndoInfo) return false;
+    const snap = cldUndoSnap;
+    const now = nowMs();
+    let nf = 0;
+    let ni = 0;
+    (snap.folders || []).forEach((f) => {
+      if (!f || !f.id || String(f.id) === 'root' || f.del) return;
+      const cur = rawOf('folders', String(f.id));
+      if (!cur || cur.del) {
+        upsertRaw('folders', { ...f, del: false, parent: '', at: now });
+        nf++;
+      }
+    });
+    (snap.items || []).forEach((x) => {
+      if (!x || !x.id || x.del) return;
+      const key = x.key || itemKey(x.folder, x.id);
+      const cur = rawOf('items', key);
+      if (!cur || cur.del) {
+        upsertRaw('items', { ...x, key, folder: x.folder || 'root', del: false, at: now });
+        ni++;
+      }
+    });
+    normalizeFav();
+    saveFavs();
+    cldUndoSnap = null;
+    cldUndoInfo = null;
+    cldUndoSave();
+    cldPaintWarn();
+    try { refreshFolderUI(); } catch (e) {}
+    try {
+      renderFavs();
+      syncFavPick();
+      refreshStarBadge();
+      if (els && els.favStat) setFavStatus(favs.length ? favCountText() : '还没有收藏。打开角色页后点上面的「★ 收藏当前角色」');
+    } catch (e) {}
+    try { setSyncStatus(`已撤销上次云端删除：恢复 ${nf} 个收藏夹 / ${ni} 个角色`); } catch (e) {}
+    try { panelToast(`已恢复 ${nf} 个收藏夹 / ${ni} 个角色`); } catch (e) {}
+    return true;
+  }
+  const CLD_SET_KEY = 'tgtk_settings';
+  function cldSnapshot(ts) {
     return {
-      v: 1, ts: TUI.ts || 0,
+      v: 1, ts: ts || nowMs(),
       pins: TUI.pins.slice(), bots: TUI.bots.slice(),
       on: !!TUI.on, botOn: !!TUI.botOn, cols: TUI.cols,
     };
   }
-  function cldPushSoon() {
-    if (!cldReady || !cldApi()) return;
-    clearTimeout(cldPushTimer);
-    cldPushTimer = setTimeout(() => {
-      cldPush().catch(() => {});
-    }, 700);
+  function cldFavSnapshot(ts) {
+    return { v: 1, ts: ts || nowMs(), folders: favRaw.folders, items: favRaw.items };
+  }
+  function cldFavStatText() {
+    const n = new Set(favs.map((x) => String(x.id))).size;
+    return `${folders.length} 个收藏夹 / ${n} 个角色`;
+  }
+  function cldStatDetail(synced) {
+    const parts = [];
+    if (TUI.pins.length || TUI.bots.length) {
+      parts.push(`${TUI.pins.length} 座置顶` + (TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : ''));
+    }
+    if (synced) parts.push(`每行 ${TUI.cols} 个`);
+    if (folders.length > 1 || favs.length) parts.push(cldFavStatText());
+    return parts.join(' · ');
+  }
+  function syncStableStr(v) {
+    if (Array.isArray(v)) return '[' + v.map(syncStableStr).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + syncStableStr(v[k])).join(',') + '}';
+    }
+    return JSON.stringify(v);
+  }
+  function favContentMap(raw) {
+    const m = new Map();
+    if (!raw || typeof raw !== 'object') return m;
+    (Array.isArray(raw.folders) ? raw.folders : []).forEach((f) => {
+      if (!f || !f.id) return;
+      const id = String(f.id);
+      m.set('F:' + id, f.del ? 'D' : 'A|' + id + '|' + (f.name || ''));
+    });
+    (Array.isArray(raw.items) ? raw.items : []).forEach((x) => {
+      if (!x || !x.id) return;
+      const k = String(x.key || itemKey(x.folder || 'root', x.id));
+      m.set('I:' + k, x.del ? 'D' : 'A|' + k + '|' + String(x.id) + '|' + (x.folder || 'root') + '|' + (x.name || ''));
+    });
+    return m;
+  }
+  function favMapsEqual(a, b) {
+    for (const k of new Set([...a.keys(), ...b.keys()])) {
+      if ((a.get(k) || 'D') !== (b.get(k) || 'D')) return false;
+    }
+    return true;
+  }
+  function favHasActive(raw) {
+    const r = raw || favRaw;
+    const items = Array.isArray(r.items) ? r.items : [];
+    const fds = Array.isArray(r.folders) ? r.folders : [];
+    return items.some((x) => x && x.id && !x.del && /^\d+$/.test(String(x.id))) ||
+      fds.some((f) => f && f.id && !f.del && String(f.id) !== 'root');
+  }
+  function favActiveItemCount(raw) {
+    const r = raw || favRaw;
+    const items = Array.isArray(r.items) ? r.items : [];
+    let n = 0;
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i];
+      if (x && x.id && !x.del && /^\d+$/.test(String(x.id))) n++;
+    }
+    return n;
+  }
+  function tuiPkgLocal() {
+    return {
+      ts: num0(TUI.ts), pins: TUI.pins.slice(), bots: TUI.bots.slice(),
+      on: TUI.on !== false, botOn: TUI.botOn !== false,
+      cols: [4, 5, 6].includes(Number(TUI.cols)) ? Number(TUI.cols) : 4,
+    };
+  }
+  function tuiPkgFromCloud(raw) {
+    if (!raw || !Array.isArray(raw.pins)) return null;
+    const pins = tuiIds(raw.pins);
+    return {
+      ts: num0(raw.ts), pins,
+      bots: tuiIds(raw.bots).filter((x) => pins.indexOf(x) < 0),
+      on: raw.on !== false, botOn: raw.botOn !== false,
+      cols: [4, 5, 6].includes(Number(raw.cols)) ? Number(raw.cols) : 4,
+    };
+  }
+  function tuiPkgFromGist(d) {
+    if (!d || !Array.isArray(d.pins)) return null;
+    const ui = (d.settings && typeof d.settings === 'object' && d.settings.ui) || {};
+    const pins = tuiIds(d.pins);
+    return {
+      ts: num0(d.ts), pins,
+      bots: tuiIds(d.bots).filter((x) => pins.indexOf(x) < 0),
+      on: ui.on !== false, botOn: ui.botOn !== false,
+      cols: [4, 5, 6].includes(Number(ui.cols)) ? Number(ui.cols) : 4,
+    };
+  }
+  function tuiSig(p) {
+    return syncStableStr({ pins: p.pins, bots: p.bots, on: !!p.on, botOn: p.botOn !== false, cols: p.cols });
+  }
+  function tuiLocalNonDefault() {
+    return TUI.pins.length > 0 || TUI.bots.length > 0 || TUI.cols !== 4 || TUI.on === false || TUI.botOn === false;
+  }
+  function tuiApplyPkg(p) {
+    TUI.pins = p.pins.slice();
+    TUI.bots = p.bots.slice();
+    TUI.on = !!p.on;
+    TUI.botOn = p.botOn !== false;
+    TUI.cols = p.cols;
+    TUI.ts = p.ts;
+    tuiSave(false);
+    try { if (tuiUiRefresh) tuiUiRefresh(); } catch (e) {}
+    try { if (pinUiRefresh) pinUiRefresh(); } catch (e) {}
+    try { pinRefreshSnaps(); pinApplyNow(); } catch (e) {}
+  }
+  function syncLocalSetSig() {
+    const d = syncSettingsData();
+    return syncStableStr({ s: d.s, ui: d.ui, feat: d.feat });
+  }
+  function syncSetRecSig(rec) {
+    if (!rec || typeof rec !== 'object' || !rec.s || typeof rec.s !== 'object') return '';
+    const s = {};
+    for (const k in rec.s) {
+      if (SYNC_SKIP_KEYS[k]) continue;
+      if (!(k in S)) continue;
+      s[k] = rec.s[k];
+    }
+    const ui = rec.ui && typeof rec.ui === 'object' ? { cols: rec.ui.cols, on: rec.ui.on, botOn: rec.ui.botOn } : {};
+    const feat = rec.feat && typeof rec.feat === 'object' && !Array.isArray(rec.feat) ? featClean(rec.feat) : {};
+    return syncStableStr({ s, ui, feat });
+  }
+  function cldSetRecOf(rawSet) {
+    if (!rawSet || typeof rawSet !== 'object') return null;
+    if (rawSet.data && typeof rawSet.data === 'object') return rawSet.data;
+    if (rawSet.s && typeof rawSet.s === 'object') return rawSet;
+    return null;
+  }
+  async function cldReadAll(cs) {
+    let raw = null;
+    let rawFav = null;
+    let rawSet = null;
+    if (typeof cs.getAll === 'function') {
+      const all = await Promise.resolve(cs.getAll());
+      const bag = typeof all === 'string' ? JSON.parse(all || '{}') : all || {};
+      raw = bag[CLD_KEY];
+      rawFav = bag[CLD_FAV_KEY];
+      rawSet = bag[CLD_SET_KEY];
+    } else {
+      raw = await Promise.resolve(cs.get(CLD_KEY));
+      try { rawFav = await Promise.resolve(cs.get(CLD_FAV_KEY)); } catch (e) {}
+      try { rawSet = await Promise.resolve(cs.get(CLD_SET_KEY)); } catch (e) {}
+    }
+    const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+    return { raw: parse(raw), rawFav: parse(rawFav), rawSet: parse(rawSet) };
+  }
+  async function cldWriteAll(cs, ts) {
+    const t = ts || nowMs();
+    const patch = {};
+    patch[CLD_KEY] = JSON.stringify(cldSnapshot(t));
+    patch[CLD_FAV_KEY] = JSON.stringify(cldFavSnapshot(t));
+    patch[CLD_SET_KEY] = JSON.stringify({ v: 1, ts: t, data: syncSettingsData() });
+    await Promise.resolve(cs.update(patch));
+    try {
+      if (typeof cs.save === 'function') await Promise.resolve(cs.save());
+    } catch (e) {}
+  }
+  function cldFavAdoptTombs(remote) {
+    let n = 0;
+    (Array.isArray(remote.items) ? remote.items : []).forEach((it) => {
+      if (!it || !it.del || !it.id) return;
+      const key = it.key || itemKey(it.folder || 'root', it.id);
+      if (rawOf('items', key)) return;
+      upsertRaw('items', { id: String(it.id), folder: it.folder || 'root', key, at: num0(it.at), del: true, src: '' });
+      n++;
+    });
+    (Array.isArray(remote.folders) ? remote.folders : []).forEach((f) => {
+      if (!f || !f.del || !f.id || String(f.id) === 'root') return;
+      if (favRaw.folders.some((x) => String(x.id) === String(f.id))) return;
+      upsertRaw('folders', { id: String(f.id), name: f.name || '', parent: '', at: num0(f.at), del: true });
+      n++;
+    });
+    return n;
+  }
+  function syncApplyFavs(remotes) {
+    const stats = { folders: 0, items: 0, adopted: 0, goneFolders: 0, goneItems: 0, touched: false };
+    const preF = new Map();
+    const preI = new Map();
+    favRaw.folders.forEach((f) => {
+      if (!f || !f.id || f.del || String(f.id) === 'root') return;
+      preF.set(String(f.id), Object.assign({}, f));
+    });
+    favRaw.items.forEach((x) => {
+      if (!x || !x.id || x.del) return;
+      const k = x.key || itemKey(x.folder, x.id);
+      preI.set(k, Object.assign({ key: k }, x));
+    });
+    remotes.forEach((r) => {
+      if (!r || typeof r !== 'object') return;
+      if (!Array.isArray(r.items) && !Array.isArray(r.folders)) return;
+      const fm = mergeFavData(r);
+      const ad = cldFavAdoptTombs(r);
+      stats.folders += fm.folders;
+      stats.items += fm.items;
+      stats.adopted += ad;
+      if (fm.folders || fm.items || ad) stats.touched = true;
+    });
+    if (!stats.touched) return stats;
+    normalizeFav();
+    const nowF = new Set(folders.map((f) => String(f.id)));
+    const nowI = new Set(favs.map((x) => x.key || itemKey(x.folder, x.id)));
+    const goneFs = [];
+    const goneIs = [];
+    preF.forEach((f, id) => { if (!nowF.has(id)) goneFs.push(f); });
+    preI.forEach((x, k) => { if (!nowI.has(k)) goneIs.push(x); });
+    favRaw.ts = nowMs();
+    try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
+    stats.goneFolders = goneFs.length;
+    stats.goneItems = goneIs.length;
+    if (goneFs.length || goneIs.length) {
+      cldUndoSnap = { folders: goneFs, items: goneIs };
+      cldUndoInfo = { folders: goneFs.length, items: goneIs.length, at: nowMs() };
+      cldUndoSave();
+      cldPaintWarn();
+      const parts = [];
+      if (goneFs.length) parts.push(goneFs.length + ' 个收藏夹');
+      if (goneIs.length) parts.push(goneIs.length + ' 个角色');
+      try { panelToast('云端删除了 ' + parts.join(' / ') + '，可在「跨设备同步」里撤销'); } catch (e) {}
+    }
+    return stats;
+  }
+  let syncingAll = false;
+  let syncPendingAll = false;
+  let mirrorTimer = 0;
+  async function syncAll(opts) {
+    opts = opts || {};
+    if (syncingAll) { syncPendingAll = true; return null; }
+    const trigger = opts.trigger || 'auto';
+    const manual = !!opts.manual;
+    const cs = cldApi();
+    const hasB = !!cs;
+    const hasG = cloudConfigured();
+    const wantG = hasG && (manual || opts.includeGist === true || trigger === 'mode');
+    const res = {
+      trigger, hasB, hasG, wantG,
+      gistRead: false, cloudRead: false, gistWrote: false, cloudWrote: false,
+      gistErr: null, cloudErr: null, gistWriteErr: null, cloudWriteErr: null,
+      fav: { folders: 0, items: 0, adopted: 0, goneFolders: 0, goneItems: 0, touched: false },
+      tuiApplied: false, setApplied: false,
+    };
+    if (!hasB && !wantG) {
+      if (hasB) return res;
+      try { syncSetGuard(false); } catch (e) {}
+      cldSetStat(
+        HOST.outer
+          ? '云设置：组件里没找到 chiiApp（改动只存本机）'
+          : '云设置：当前不是组件环境，用不了云设置（改动只存本机）'
+      );
+      return res;
+    }
+    syncingAll = true;
+    syncBusy = true;
+    cldPulling = true;
+    try {
+      let gData = null;
+      if (wantG) {
+        try {
+          gData = await cloudGet();
+          res.gistRead = true;
+        } catch (e) { res.gistErr = e; }
+      }
+      let b = null;
+      if (hasB) {
+        try {
+          b = await cldReadAll(cs);
+          res.cloudRead = true;
+        } catch (e) { res.cloudErr = e; }
+      }
+      if (!res.gistRead && !res.cloudRead) {
+        if (hasB) {
+          if (trigger !== 'poll') {
+            cldSetStat('云设置：读取失败，先按本机来（稍后自动重试）');
+            if (!manual && trigger !== 'panel' && trigger !== 'poll') cldRetrySilent();
+          }
+        }
+        return res;
+      }
+      if (res.cloudRead) { cldReady = true; cldPulled = true; cldTry = 0; }
+      const gFav = res.gistRead && gData && (Array.isArray(gData.folders) || Array.isArray(gData.items)) ? gData : null;
+      const bFav = res.cloudRead && b && b.rawFav && (Array.isArray(b.rawFav.folders) || Array.isArray(b.rawFav.items)) ? b.rawFav : null;
+      const gTs = num0(gData && gData.ts);
+      const bTs = num0(bFav && bFav.ts);
+      const gFirst = (S.syncMode === 'gist' || S.syncMode === 'url') ? (gTs >= bTs) : (gTs > bTs);
+      const favSources = gFirst ? [gFav, bFav] : [bFav, gFav];
+      const favStats = syncApplyFavs(favSources);
+      res.fav = favStats;
+      const cloudFavBefore = (res.cloudRead && bFav) ? (() => { const m = favContentMap(bFav); return m; })() : null;
+      let setAppliedCloud = false;
+      let setAppliedGist = false;
+      const bSetRec = res.cloudRead && b ? cldSetRecOf(b.rawSet) : null;
+      if (bSetRec) { try { if (applySyncedSettings(bSetRec)) { res.setApplied = true; setAppliedCloud = true; } } catch (e) {} }
+      if (res.gistRead && gData && gData.settings) {
+        try { if (applySyncedSettings(gData.settings)) { res.setApplied = true; setAppliedGist = true; } } catch (e) {}
+      }
+      const bTuiPkg = res.cloudRead && b ? tuiPkgFromCloud(b.raw) : null;
+      const gTuiPkg = res.gistRead && gData ? tuiPkgFromGist(gData) : null;
+      let tuiAppliedCloud = false;
+      let tuiAppliedGist = false;
+      {
+        const cur = tuiPkgLocal();
+        const cands = [];
+        if (bTuiPkg) cands.push({ p: bTuiPkg, from: 'cloud' });
+        if (gTuiPkg) cands.push({ p: gTuiPkg, from: 'gist' });
+        const best = cands
+          .filter((x) => x.p.ts > cur.ts)
+          .sort((a, b2) => (b2.p.ts - a.p.ts) || ((b2.from === 'gist' ? 1 : 0) - (a.from === 'gist' ? 1 : 0)))[0];
+        if (best) {
+          tuiApplyPkg(best.p);
+          res.tuiApplied = true;
+          if (best.from === 'cloud') tuiAppliedCloud = true;
+          else tuiAppliedGist = true;
+        }
+      }
+      if (favStats.touched) {
+        try { refreshFolderUI(); } catch (e) {}
+        try {
+          renderFavs();
+          syncFavPick();
+          refreshStarBadge();
+          if (els && els.favStat) {
+            setFavStatus(favs.length ? favCountText() : '还没有收藏。打开角色页后点上面的「★ 收藏当前角色」');
+          }
+        } catch (e) {}
+      }
+      const localFavMap = favContentMap(favRaw);
+      const localTui = tuiPkgLocal();
+      const localSetSig = syncLocalSetSig();
+      let needG = false;
+      if (wantG && res.gistRead) {
+        if (opts.forceGistUpload) needG = true;
+        else if (!gData) needG = favHasActive(favRaw) || tuiLocalNonDefault();
+        else {
+          const gFavDiff = gFav ? !favMapsEqual(localFavMap, favContentMap(gFav)) : favHasActive(favRaw);
+          const gTuiDiff = gTuiPkg ? (tuiSig(gTuiPkg) !== tuiSig(localTui)) : tuiLocalNonDefault();
+          const gSetDiff = gData.settings ? (syncSetRecSig(gData.settings) !== localSetSig) : true;
+          needG = gFavDiff || gTuiDiff || gSetDiff;
+        }
+      }
+      let needB = false;
+      if (hasB && res.cloudRead) {
+        if (opts.forceCloudWrite) needB = true;
+        else {
+          const bFavDiff = bFav ? !favMapsEqual(localFavMap, favContentMap(bFav)) : favHasActive(favRaw);
+          const bTuiDiff = bTuiPkg ? (tuiSig(bTuiPkg) !== tuiSig(localTui)) : tuiLocalNonDefault();
+          const bSetDiff = bSetRec ? (syncSetRecSig(bSetRec) !== localSetSig) : true;
+          needB = bFavDiff || bTuiDiff || bSetDiff;
+        }
+      }
+      const localActN = favActiveItemCount(favRaw);
+      const gActN = gFav ? favActiveItemCount(gFav) : 0;
+      const bActN = bFav ? favActiveItemCount(bFav) : 0;
+      if (needG && !opts.forceGistUpload && localActN === 0 && gActN > 0) {
+        needG = false;
+        res.guardG = gActN;
+      }
+      if (needB && !opts.forceCloudWrite && localActN === 0 && bActN > 0) {
+        needB = false;
+        res.guardB = bActN;
+      }
+      syncSetGuard(!!(res.guardG || res.guardB));
+      if (needG) {
+        cldPushing = true;
+        try {
+          await cloudPut(syncPayloadForCloud());
+          res.gistWrote = true;
+          const prevSup = syncSuppress;
+          syncSuppress = true;
+          S.syncLast = nowMs();
+          try { persist(); } catch (e) {}
+          lastSettingsSig = syncSettingsSig();
+          syncSuppress = prevSup;
+        } catch (e) { res.gistWriteErr = e; }
+        cldPushing = false;
+      }
+      if (needB) {
+        cldPushing = true;
+        try {
+          await cldWriteAll(cs, nowMs());
+          res.cloudWrote = true;
+        } catch (e) { res.cloudWriteErr = e; }
+        cldPushing = false;
+      }
+      const changedNow = !!(res.gistWrote || res.cloudWrote || favStats.touched || res.setApplied || res.tuiApplied);
+      if (trigger !== 'poll' || changedNow) {
+        if (hasB) {
+          if (res.cloudErr) {
+            cldSetStat('云设置：读取失败，先按本机来（稍后自动重试）');
+          } else if (res.cloudWriteErr) {
+            cldSetStat('云设置：写入失败（改动已存在本机，本地照常生效）');
+          } else if (res.cloudWrote) {
+            const detail = cldStatDetail(false);
+            cldSetStat('云设置：已同步' + (detail ? `（${detail}）` : ''));
+          } else if (favStats.touched || setAppliedCloud || tuiAppliedCloud) {
+            const detail = cldStatDetail(true);
+            cldSetStat(`云设置：已从云端同步（${detail}）`);
+          } else {
+            const detail = cldStatDetail(false);
+            cldSetStat('云设置：已连接' + (detail ? `（${detail}）` : ''));
+          }
+        } else {
+          cldSetStat(
+            HOST.outer
+              ? '云设置：组件里没找到 chiiApp（改动只存本机）'
+              : '云设置：当前不是组件环境，用不了云设置（改动只存本机）'
+          );
+        }
+      }
+      if (trigger === 'download') {
+        if (res.gistErr) {
+        } else {
+          const cntF = favStats.folders;
+          const cntI = favStats.items;
+          let msg = (cntF + cntI ? `已下载并合并：${cntF} 个文件夹 / ${cntI} 个角色` : '已下载，收藏数据已是最新');
+          if (res.tuiApplied) msg += ' · 置顶/列数已同步';
+          if (res.setApplied) msg += ' · 设置已同步';
+          if (res.gistWrote) msg += ' · 已回传 Gist';
+          try { setSyncStatus(msg); } catch (e) {}
+        }
+      } else if (trigger === 'upload') {
+        if (!res.gistErr && !res.gistWriteErr) {
+          try { setSyncStatus('已上传到云端 · ' + new Date().toLocaleTimeString()); } catch (e) {}
+        }
+      }
+      if (res.guardG || res.guardB) {
+        const gp = [];
+        if (res.guardG) gp.push('Gist 还有 ' + res.guardG + ' 个角色');
+        if (res.guardB) gp.push('云端还有 ' + res.guardB + ' 个角色');
+        const gmsg = '本机当前没有收藏，但' + gp.join('、') + '；已暂停自动回写（确认要清空请点「以本机为准覆盖云端/Gist」）';
+        if (hasB) cldSetStat('云设置：' + gmsg);
+        try { setSyncStatus(gmsg); } catch (e) {}
+        syncGuardNotice(gp.join('、'));
+      }
+      return res;
+    } finally {
+      cldPulling = false;
+      cldPushing = false;
+      cldPulled = cldPulled || !!(res.cloudRead);
+      syncBusy = false;
+      syncingAll = false;
+      if (syncPendingAll) {
+        syncPendingAll = false;
+        try { setTimeout(() => { mirrorSoon(300); }, 300); } catch (e) {}
+      }
+    }
+  }
+  function syncGistAutoOn() {
+    try { return !!cloudConfigured() && (!!S.syncAuto || !!cldApi()); } catch (e) { return false; }
+  }
+  function mirrorSoon(delay) {
+    if (syncSuppress) return;
+    if (!cldApi() && !(S.syncAuto && cloudConfigured())) return;
+    clearTimeout(mirrorTimer);
+    mirrorTimer = setTimeout(() => {
+      syncAll({ trigger: 'auto', includeGist: syncGistAutoOn() }).catch(() => {});
+    }, typeof delay === 'number' ? delay : 700);
+  }
+  function cldPushSoon(tries) {
+    mirrorSoon(700);
   }
   async function cldPush() {
-    const cs = cldApi();
-    if (!cs) return false;
-    if (!TUI.ts) {
-      TUI.ts = Date.now();
-      tuiSave(false);
-    }
-    try {
-      await Promise.resolve(cs.update({ [CLD_KEY]: JSON.stringify(cldSnapshot()) }));
-      try {
-        if (typeof cs.save === 'function') await Promise.resolve(cs.save());
-      } catch (e) {}
-      return true;
-    } catch (e) {
-      cldSetStat('云设置：写入失败（改动已存在本机，本地照常生效）');
-      return false;
-    }
+    if (!cldApi()) return false;
+    const res = await syncAll({ trigger: 'cldPush', includeGist: syncGistAutoOn(), forceCloudWrite: true });
+    return !!(res && res.cloudWrote);
   }
   let cldTry = 0;
   let cldLastTry = 0;
-  let cldPulled = false; // 成功读到过云端就不再重复拉（避免状态行被「已连接」覆盖）
+  let cldPulled = false;
+  let cldPulling = false;
+  let cldPushing = false;
   function cldRetrySilent() {
     if (cldTry >= 3) {
       const d = cldDiag();
-      try {
-        console.log('[小圣杯工具箱] 云设置不可用：', d);
-      } catch (e) {}
+      try { console.log('[小圣杯工具箱] 云设置不可用：', d); } catch (e) {}
       return false;
     }
     cldTry++;
-    setTimeout(() => {
-      cldPull().catch(() => {});
-    }, 1500 * cldTry);
+    setTimeout(() => { cldPull({ force: true }).catch(() => {}); }, 1500 * cldTry);
     return true;
   }
-  async function cldPull() {
-    if (cldPulled) return false;
-    const cs = cldApi();
-    cldLastTry = Date.now();
-    if (!cs) {
+  async function cldPull(opts) {
+    const force = !!(opts && opts.force);
+    if (!force && cldPulled) return false;
+    if (!cldApi()) {
       cldSetStat(
         HOST.outer
           ? '云设置：组件里没找到 chiiApp（改动只存本机）'
@@ -20466,57 +21127,71 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
       cldRetrySilent();
       return false;
     }
-    cldTry = 0;
+    if (force) cldPanelAt = Date.now();
+    const res = await syncAll({ trigger: force ? 'panel' : 'boot', includeGist: syncGistAutoOn() });
+    return !!(res && (res.fav.touched || res.tuiApplied || res.setApplied || res.cloudWrote));
+  }
+  function cldModeRefresh() {
+    setTimeout(() => { syncAll({ trigger: 'mode', includeGist: true }).catch(() => {}); }, 60);
+  }
+  async function gistOverwriteLocal() {
+    if (!cloudConfigured()) throw new Error('还没有配置云同步');
+    if (syncingAll) throw new Error('正在同步中，请稍后再试');
+    syncingAll = true;
+    syncBusy = true;
     try {
-      console.log('[小圣杯工具箱] 云设置已接上：' + cldWhere);
-    } catch (e) {}
-    let raw = null;
-    try {
-      let bag;
-      if (typeof cs.getAll === 'function') {
-        const all = await Promise.resolve(cs.getAll());
-        bag = typeof all === 'string' ? JSON.parse(all || '{}') : all || {};
-        raw = bag[CLD_KEY];
-      } else {
-        raw = await Promise.resolve(cs.get(CLD_KEY));
+      const data = await cloudGet();
+      if (!data || typeof data !== 'object') throw new Error('云端暂无数据，无法覆盖');
+      syncSuppress = true;
+      let setDone = false;
+      try {
+        const fds = (Array.isArray(data.folders) ? data.folders : [])
+          .filter((f) => f && f.id)
+          .map((f) => ({ id: String(f.id), name: f.name || '', parent: '', at: num0(f.at), ...(f.del ? { del: true } : {}) }));
+        const items = (Array.isArray(data.items) ? data.items : [])
+          .filter((x) => x && x.id && /^\d+$/.test(String(x.id)))
+          .map((x) => ({ ...x, id: String(x.id), name: x.name || '', folder: x.folder || 'root', key: x.key || itemKey(x.folder || 'root', x.id), at: num0(x.at) }));
+        favRaw.folders = fds;
+        favRaw.items = items;
+        ensureItemKeys();
+        normalizeFav();
+        favRaw.ts = nowMs();
+        try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
+        const gp = tuiPkgFromGist(data);
+        if (gp) { gp.ts = nowMs(); tuiApplyPkg(gp); }
+        if (data.settings && data.settings.s) {
+          const prevAt = S.setAt;
+          S.setAt = 0;
+          try { setDone = applySyncedSettings(data.settings); } catch (e) { setDone = false; }
+          if (setDone) {
+            S.setAt = nowMs();
+            lastSettingsSig = syncSettingsSig();
+            try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+          } else S.setAt = prevAt;
+        }
+      } finally { syncSuppress = false; }
+      try { refreshFolderUI(); } catch (e) {}
+      try {
+        renderFavs(); syncFavPick(); refreshStarBadge();
+        if (els && els.favStat) setFavStatus(favs.length ? favCountText() : '还没有收藏。打开角色页后点上面的「★ 收藏当前角色」');
+      } catch (e) {}
+      await cloudPut(syncPayloadForCloud());
+      const cs = cldApi();
+      let cloudOk = false;
+      if (cs) {
+        try { await cldWriteAll(cs, nowMs()); cloudOk = true; cldReady = true; cldPulled = true; } catch (e) {}
       }
-      if (typeof raw === 'string') raw = JSON.parse(raw);
-    } catch (e) {
-      cldSetStat('云设置：读取失败，先按本机来（稍后自动重试）');
-      cldRetrySilent();
-      return false;
+      const prevSup = syncSuppress;
+      syncSuppress = true;
+      S.syncLast = nowMs();
+      try { persist(); } catch (e) {}
+      lastSettingsSig = syncSettingsSig();
+      syncSuppress = prevSup;
+      return { cloudOk, setDone };
+    } finally {
+      syncingAll = false;
+      syncBusy = false;
     }
-    cldPulled = true;
-    cldReady = true;
-    const remoteTs = num0(raw && raw.ts);
-    const localTs = num0(TUI.ts);
-    if (raw && Array.isArray(raw.pins) && remoteTs > localTs) {
-      TUI.pins = tuiIds(raw.pins);
-      TUI.bots = tuiIds(raw.bots).filter((x) => TUI.pins.indexOf(x) < 0);
-      TUI.on = raw.on !== false;
-      TUI.botOn = raw.botOn !== false;
-      TUI.cols = [4, 5, 6].includes(Number(raw.cols)) ? Number(raw.cols) : 4;
-      TUI.ts = remoteTs;
-      tuiSave(false);
-      if (tuiUiRefresh) tuiUiRefresh();
-      if (pinUiRefresh) pinUiRefresh();
-      pinRefreshSnaps();
-      try { pinApplyNow(); } catch (e) {}
-      cldSetStat(
-        `云设置：已从云端同步（${TUI.pins.length} 座置顶` +
-          (TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : '') +
-          ` · 每行 ${TUI.cols} 个）`
-      );
-      return true;
-    }
-    cldSetStat(
-      `云设置：已连接` +
-        (TUI.pins.length || TUI.bots.length
-          ? `（${TUI.pins.length} 座置顶${TUI.bots.length ? ` · ${TUI.bots.length} 座置底` : ''}）`
-          : '')
-    );
-    if (!raw || remoteTs < localTs) cldPushSoon();
-    return false;
   }
   let pinSnap = Object.create(null); // { cid: { at, obj } } 置顶塔的快照（工具箱列表显示用）
   let pinNames = Object.create(null); // cid → 角色名（快照里没名字时兜底，刷新后不会退回 #id）
@@ -25405,6 +26080,12 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   color:var(--tg-fg);font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;outline:none}
 .tgtk-syncbox textarea:focus{border-color:var(--tg-accent)}
 .tgtk-syncbox .tgtk-stat{margin:2px 0 6px}
+.tgtk-syncbox .tgtk-warn{margin:4px 0 2px;padding:5px 8px;border-radius:6px;border:1px solid var(--tg-warn);
+  background:var(--tg-badbg);color:var(--tg-fg);font-size:12px;line-height:1.5}
+.tgtk-syncnote{margin:6px 0 0}
+.tgtk-syncnote summary{color:var(--tg-mute);font-size:11px;font-weight:400;outline:none}
+.tgtk-syncnote[open] summary{margin-bottom:4px}
+.tgtk-syncnote .tgtk-note{margin:0}
 .tgtk-syncbox .tgtk-line{margin:3px 0}
 #tgtk-star:not(.tgtk-star-inline){position:fixed;right:12px;bottom:12px;z-index:2147483002;width:24px;height:24px;padding:0;
   border-radius:50%;border:1px solid var(--tg-line);background:var(--tg-bg);color:var(--tg-mute);
@@ -26051,7 +26732,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucwbar-r2{background:rgba(185,166,
 #tgtk-bidpanel .tgtk-logav{flex:none;width:32px;height:32px;border-radius:50%;overflow:hidden;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08);display:inline-flex;align-items:center;justify-content:center}
 #tgtk-bidpanel .tgtk-logav.link{cursor:pointer}
 #tgtk-bidpanel .tgtk-logav.link:hover{border-color:var(--tga-accent)}
-#tgtk-bidpanel .tgtk-logav img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logav img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 #tgtk-bidpanel .tgtk-logav.noimg::after{content:'';width:10px;height:10px;border-radius:50%;background:rgba(17,24,39,.16)}
 #tgtk-bidpanel .tgtk-logmain{flex:1 1 auto;min-width:0}
 #tgtk-bidpanel .tgtk-logline1{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35;white-space:nowrap;overflow:hidden}
@@ -26065,7 +26746,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-aucwbar-r2{background:rgba(185,166,
 #tgtk-bidpanel .tgtk-logmini{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;overflow:hidden;vertical-align:-5px;margin:0 1px 0 2px;background:rgba(17,24,39,.06);border:1px solid rgba(17,24,39,.08)}
 #tgtk-bidpanel .tgtk-logmini.link{cursor:pointer}
 #tgtk-bidpanel .tgtk-logmini.link:hover{border-color:var(--tga-accent)}
-#tgtk-bidpanel .tgtk-logmini img{width:100%;height:100%;object-fit:cover;display:block}
+#tgtk-bidpanel .tgtk-logmini img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 #tgtk-bidpanel .tgtk-logmini.noimg::after{content:'';width:8px;height:8px;border-radius:50%;background:rgba(17,24,39,.16)}
 #tgtk-bidpanel .tgtk-logpills{flex:none;display:flex;align-items:center;gap:6px}
 #tgtk-bidpanel .tgtk-logpill{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 7px;border-radius:5px;color:#fff;font-size:11.5px;font-weight:700;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -29341,6 +30022,7 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
     if (!want.length) return;
     want.forEach((id) => TGA_LOG.metaBusy.add(id));
     const seq = TGA_LOG.seq;
+    let failed = false;
     api('chara/list', { method: 'POST', body: JSON.stringify(want.map(Number)) })
       .then((arr) => {
         (arr || []).forEach((c) => {
@@ -29350,8 +30032,9 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
           if (c.Name) { try { nameCache[id] = String(c.Name); nameCacheSave(); } catch (e) {} }
         });
       })
-      .catch(() => {})
+      .catch(() => { failed = true; })
       .then(() => {
+        if (failed) { want.forEach((id) => TGA_LOG.metaBusy.delete(id)); return; }
         if (seq !== TGA_LOG.seq || !TGA_LOG.panel) return;
         tgaLogRenderList();
       });
@@ -29904,20 +30587,41 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
       S.panelOpen = false;
     }
     window.addEventListener('pagehide', releaseHost, { once: true });
-    if (S.syncAuto && cloudConfigured()) cloudPull(false).catch(() => {});
-    let lastAutoPullAt = 0;
+    let autoPullDirty = false;
+    let lastAutoPullAt = Date.now();
+    const autoPullOk = () => !!(cldApi() || (S.syncAuto && cloudConfigured()));
     const autoPullNow = () => {
       try {
-        if (!S.syncAuto || !cloudConfigured()) return;
-        if (document.visibilityState === 'hidden') return;
+        if (!autoPullOk() || document.visibilityState === 'hidden') return;
         const t = Date.now();
-        if (t - lastAutoPullAt < 15000) return;
+        if (t - lastAutoPullAt < (autoPullDirty ? 800 : 15000)) return;
+        autoPullDirty = false;
         lastAutoPullAt = t;
-        cloudPull(false).catch(() => {});
+        syncAll({ trigger: 'focus', includeGist: syncGistAutoOn() }).catch(() => {});
       } catch (e) {}
     };
-    try { window.addEventListener('focus', autoPullNow); document.addEventListener('visibilitychange', autoPullNow); } catch (e) {}
-    setTimeout(() => { cldPull().catch(() => {}); }, 1200);
+    const onVisibilityPull = () => {
+      try { if (document.visibilityState === 'hidden') { autoPullDirty = true; } } catch (e) {}
+      autoPullNow();
+    };
+    try {
+      window.addEventListener('focus', () => { autoPullDirty = true; autoPullNow(); });
+      document.addEventListener('visibilitychange', onVisibilityPull);
+    } catch (e) {}
+    pollEvery('syncPoll', 15000, () => {
+      try {
+        if (document.visibilityState === 'hidden') return;
+        if (!autoPullOk() || syncingAll || syncBusy) return;
+        const t = Date.now();
+        if (t - lastAutoPullAt < 10000) return;
+        lastAutoPullAt = t;
+        syncAll({ trigger: 'poll', includeGist: syncGistAutoOn() }).catch(() => {});
+      } catch (e) {}
+    });
+    setTimeout(() => {
+      lastAutoPullAt = Date.now();
+      syncAll({ trigger: 'boot', includeGist: syncGistAutoOn() }).catch(() => {});
+    }, 1200);
   }
   setInterval(() => {
     try {
@@ -29996,6 +30700,26 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         favRowsRestore,
         refreshFavs,
         renderFavs,
+        cldPull: (opts) => cldPull(opts),
+        cldPush: () => cldPush(),
+        cldPushSoon: () => cldPushSoon(),
+        cldState: () => ({ ready: cldReady, pulled: cldPulled, pushing: cldPushing, pulling: cldPulling, stat: cldStatMsg }),
+        featSet,
+        featState: () => { const st = FEAT_ST || featRead(); const o = {}; for (const k in st) o[k] = st[k]; return o; },
+        settingsSig: () => syncSettingsSig(),
+        syncGuard: () => syncGuardActive,
+        closePrevCharDlgs: () => tgClosePrevCharDlgs(),
+        cldUndoLastDelete: () => cldUndoLastDelete(),
+        cldUndoState: () => ({ has: !!(cldUndoSnap && cldUndoInfo), info: cldUndoInfo, warnShown: !!(cldWarnEl && !cldWarnEl.hidden) }),
+        removeFav: (id) => removeFav(id),
+        cldFavSnapshot: () => cldFavSnapshot(),
+        favRawState: () => ({
+          ts: favRaw.ts,
+          folders: favRaw.folders.length,
+          items: favRaw.items.length,
+          activeFolders: folders.map((x) => x.id),
+          favs: favs.map((x) => ({ id: String(x.id), folder: x.folder, name: x.name || '' })),
+        }),
         fmode: () => S.fmode,
         bidPriceOf,
         askPriceOf,
@@ -30898,6 +31622,45 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
   try { HDOC.addEventListener('cancel', () => { setTimeout(() => { try { ensureFabMounted(); } catch (e) {} }, 0); }, true); } catch (e) {}
   try { HDOC.addEventListener('toggle', () => { try { ensureFabMounted(); } catch (e) {} }, true); } catch (e) {}
   pollEvery('fab', 1000, () => { try { ensureFabMounted(); } catch (e) {} });
+  let charDlgGuardLock = false;
+  function tgCloseDlgBySite(dlg) {
+    try {
+      const box = dlg.querySelector('.modal-box');
+      const form = box && box.querySelector(':scope > form[method="dialog"]');
+      const btn = form && form.querySelector('button');
+      if (btn) { try { btn.click(); return; } catch (e) {} }
+    } catch (e) {}
+    try { dlg.close(); } catch (e) {}
+    try { setTimeout(() => { if (dlg && dlg.parentNode) dlg.parentNode.removeChild(dlg); }, 0); } catch (e) {}
+  }
+  function tgClosePrevCharDlgs() {
+    if (charDlgGuardLock) return;
+    try {
+      let hidden = HDOC.hidden;
+      try { if (HWIN.document && HWIN.document.hidden === false) hidden = false; } catch (e) {}
+      if (hidden) return;
+      const docs = allDocs();
+      let acted = false;
+      for (let di = 0; di < docs.length; di++) {
+        const d = docs[di];
+        if (!d || !d.querySelectorAll) continue;
+        let dlgs = [];
+        try { dlgs = d.querySelectorAll('dialog[open].modal'); } catch (e) { continue; }
+        const charDlgs = [];
+        for (let i = 0; i < dlgs.length; i++) {
+          const dlg = dlgs[i];
+          if (!dlg || !dlg.isConnected) continue;
+          let box = null;
+          try { box = dlg.querySelector('.modal-box#tg-character-box'); } catch (e) {}
+          if (box) charDlgs.push(dlg);
+        }
+        if (charDlgs.length <= 1) continue;
+        if (!acted) { charDlgGuardLock = true; acted = true; }
+        for (let i = 0; i < charDlgs.length - 1; i++) tgCloseDlgBySite(charDlgs[i]);
+      }
+    } catch (e) {} finally { if (charDlgGuardLock) { try { setTimeout(() => { charDlgGuardLock = false; }, 0); } catch (e) { charDlgGuardLock = false; } } }
+  }
+  pollEvery('charDlg', 250, () => { try { tgClosePrevCharDlgs(); } catch (e) {} });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
