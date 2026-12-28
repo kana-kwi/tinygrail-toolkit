@@ -168,7 +168,7 @@
  *      右侧的「★」按钮，点开浮层可按收藏夹筛选、搜索并单选角色直接填入
  *      （一键冲星 / 幻想乡支持连续点多个）；浮层里的角色等级会自动补拉，不必先去收藏页刷新
  *  10) 跨设备同步：收藏数据默认存本机，可导出 / 导入「同步码」（含收藏夹 / 置顶名单 / 常用设置 / 云同步方式，不含 Token；
- *      ICO 自动注资计划只存本机、不参与任何同步）；
+ *      ICO 自动注资：只同步计划模板（目标等级 / 角色 / 结束时间，无开启状态），导入默认关闭需本机手动启用；执行状态 / 提前分钟只存本机，执行权只归一台设备）；
  *      也可选自动云同步（GitHub 私密 Gist，或任意支持 GET 读 / PUT 写 JSON 的自定义接口）。
  *      两边都能用（Bangumi 组件 + 配了 Gist/接口）时双向镜像：收藏按项 at 取新、单边独有保留、
  *      只有墓碑才删，置顶/每行个数与常用设置按快照时间取新；每次上传先拉目标通道合并，
@@ -658,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.18（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.19（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -741,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.18';
+  const TGTK_VERSION = '2.10.19';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -948,8 +948,9 @@
     sdQuery: '',
     sdSortAsc: false, // 燃料候选排序：false = 持股从多到少，true = 从少到多
     // ICO
-    icoCfg: {}, // { [icoId]: { lv, on, cid, name, end, res, at } } 自动注资计划（含 ICO 元信息，换页面/重启也能独立判断）
-    icoAdvance: 1, // 结束前多少分钟开始自动补款（提前设大一点，关机也不怕）
+    icoCfg: {}, // { [icoId]: { lv, on, cid, name, end, res, at } } 自动注资计划（只存本机，不参与任何同步）
+    icoAdvance: 1, // 结束前多少分钟开始自动补款（只存本机，提前设大一点，关机也不怕）
+    icoOwner: '', // 自动注资执行设备 id：只让一台设备真正补款（计划模板可同步，执行权只归 owner；空 = 兼容旧版/未指定）
     // 旧版小圣杯页面增强
     gxAuction: true, // 角色页显示拍卖底价 / 数量 / 我的出价
     gxTempleCount: true, // 角色页显示各级圣殿数量
@@ -1519,6 +1520,24 @@
   let icoRows = []; // ICO：我参与的、还在募集的 ICO（按剩余时间排序）
   let icoBusy = false;
   let icoLoaded = false;
+  let icoOwnerNoteEl = null;
+  let icoOwnerBtnEl = null;
+  /** 多设备执行权提示：计划模板可以同步，但只有执行设备真正自动补款 */
+  function syncIcoOwnerUI() {
+    try {
+      const owner = String(S.icoOwner || '');
+      const me = icoDeviceId();
+      const other = !!(owner && me && owner !== me);
+      if (icoOwnerNoteEl) {
+        icoOwnerNoteEl.textContent = other
+          ? '自动注资当前由另一台设备执行；本机只保留计划模板（不会自动补款）。'
+          : (owner && me
+            ? '自动注资在本机执行；多设备时只有本机自动补款。'
+            : '自动注资默认在开启它的设备执行；多设备时只有一台设备自动补款。');
+      }
+      if (icoOwnerBtnEl) icoOwnerBtnEl.hidden = !other;
+    } catch (e) {}
+  }
   let favNameLoading = false;
   const favNameTried = new Set();
   const nameCache = Object.create(null);
@@ -1737,11 +1756,12 @@
     } catch (e) {}
     let ui = { cols: 4, on: true, botOn: true };
     try { ui = { cols: TUI.cols, on: TUI.on !== false, botOn: TUI.botOn !== false }; } catch (e) {}
-    return { s: out, ui: ui, at: Number(S.setAt) || 0, feat: featSnapshot() };
+    // icoTpl 仅计划模板（无 on）；icoCfg 仍在 SYNC_SKIP_KEYS 里保持本机专属
+    return { s: out, ui: ui, at: Number(S.setAt) || 0, feat: featSnapshot(), icoTpl: icoTemplates() };
   }
   function syncSettingsSig() {
     const d = syncSettingsData();
-    return JSON.stringify({ s: d.s, ui: d.ui, feat: d.feat });
+    return JSON.stringify({ s: d.s, ui: d.ui, feat: d.feat, icoTpl: d.icoTpl });
   }
   /** 应用对方同步来的设置：只在对方的 at 比本机新时整包覆盖（不逐项混合，避免半新半旧）。
    *  不触碰同步配置、面板位置、当前标签等设备项。返回是否应用。 */
@@ -1758,6 +1778,7 @@
           if (SYNC_SKIP_KEYS[k]) continue;
           if (!(k in S)) continue;
           const v = rec.s[k];
+          if (k === 'icoOwner' && !v) continue; // 空值别把已有的执行设备抹掉
           if (v === undefined) continue;
           S[k] = v;
         }
@@ -1776,6 +1797,26 @@
           FEAT_ST = fm;
           featChanged = true;
         }
+        // ICO 计划模板：只合入为「未开启」计划（绝不打开 on），执行仍需本机手动点「自动注资」
+        let icoTplChanged = false;
+        if (rec.icoTpl && typeof rec.icoTpl === 'object' && !Array.isArray(rec.icoTpl)) {
+          try { icoTplChanged = icoApplyTemplates(rec.icoTpl); } catch (e) {}
+        }
+        // 多设备互斥：执行设备切到别处时，本机所有自动注资立即关闭
+        let icoOff = false;
+        if (S.icoOwner) {
+          const me = icoDeviceId();
+          if (me && S.icoOwner !== me) {
+            const cfg = S.icoCfg || {};
+            Object.keys(cfg).forEach((id) => {
+              const c = cfg[id];
+              if (c && c.on) {
+                cfg[id] = Object.assign({}, c, { on: false, claimAt: 0, res: '自动注资已切换到另一台设备执行' });
+                icoOff = true;
+              }
+            });
+          }
+        }
         S.setAt = Math.max(Number(S.setAt) || 0, at || Date.now());
         try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
         lastSettingsSig = syncSettingsSig();
@@ -1789,6 +1830,10 @@
         if (featChanged) {
           try { featApplyNow(); } catch (e) {}
           try { if (featPanelSync) featPanelSync(); } catch (e) {}
+        }
+        if (icoTplChanged || icoOff || rec.s.icoOwner !== undefined) {
+          try { syncIcoOwnerUI(); } catch (e) {}
+          try { if (icoLoaded || (S.tab === 'ico')) renderIco(); } catch (e) {}
         }
       } finally { syncSuppress = prev; }
       return true;
@@ -11021,6 +11066,75 @@
     const c = (S.icoCfg || {})[String(id)];
     return c && typeof c === 'object' ? c : null;
   }
+  /** 当前浏览器 profile + 源 的设备标识（自动注资只让一台设备真正执行用；不参与同步、不发给站点） */
+  const ICO_DEV_KEY = 'tgtk:device:v1';
+  function icoDeviceId() {
+    try {
+      let id = localStorage.getItem(ICO_DEV_KEY) || '';
+      if (!/^[a-z0-9-]{6,48}$/i.test(id)) {
+        id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem(ICO_DEV_KEY, id);
+      }
+      return id;
+    } catch (e) { return ''; }
+  }
+  /** 可同步的 ICO 计划「模板」：只含目标等级 / 角色 / 名字 / 结束时间 / 定义时间。
+   *  绝不含 on / res / claimAt / doneAt —— 导入后只会变成关闭的计划，必须本机手动点「自动注资」才会执行。 */
+  function icoTplClean(src) {
+    const out = {};
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+    Object.keys(src).forEach((id) => {
+      if (!/^\d+$/.test(String(id))) return;
+      const c = src[id];
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return;
+      const lv = Math.max(1, Math.min(20, Math.floor(Number(c.lv) || 1)));
+      const cid = String(c.cid || '').slice(0, 24);
+      const name = String(c.name || '').slice(0, 80);
+      const end = String(c.end || '').slice(0, 40);
+      const at = Number(c.at) || 0;
+      if (!cid && !end && !name) return;
+      out[String(id)] = { lv: lv, cid: cid, name: name, end: end, at: at };
+    });
+    return out;
+  }
+  function icoTemplates() {
+    const src = {};
+    const cfg = (S && S.icoCfg) || {};
+    Object.keys(cfg).forEach((id) => { if (cfg[id] && typeof cfg[id] === 'object') src[String(id)] = cfg[id]; });
+    return icoTplClean(src);
+  }
+  /** 把同步来的模板合进本机 icoCfg：只新增 / 更新「未开启」的模板，绝不把 on 设为 true；
+   *  本机已在执行的计划保持原样（要改由另一台设备执行请走执行设备/切换）。 */
+  function icoApplyTemplates(raw) {
+    const tpl = icoTplClean(raw);
+    const ids = Object.keys(tpl);
+    if (!ids.length) return false;
+    const cfg = (S.icoCfg = (S.icoCfg && typeof S.icoCfg === 'object' && !Array.isArray(S.icoCfg)) ? S.icoCfg : {});
+    let changed = false;
+    ids.forEach((id) => {
+      const t = tpl[id];
+      const cur = cfg[id];
+      if (!cur || typeof cur !== 'object') {
+        cfg[id] = { lv: t.lv, on: false, cid: t.cid, name: t.name, end: t.end, res: '同步来的计划模板（未开启，点「自动注资」手动启用）', at: t.at };
+        changed = true;
+        return;
+      }
+      if (cur.on) return; // 本机已开启的计划不被模板改动
+      const curAt = Number(cur.at) || 0;
+      if (t.at && t.at < curAt) return; // 别用旧模板覆盖本机较新的定义
+      if (Number(cur.lv) === t.lv && String(cur.cid || '') === t.cid && String(cur.name || '') === t.name && String(cur.end || '') === t.end) return;
+      cfg[id] = Object.assign({}, cur, { lv: t.lv, cid: t.cid, name: t.name, end: t.end, at: t.at || curAt, on: false });
+      changed = true;
+    });
+    return changed;
+  }
+  /** 本机是否允许真正执行自动注资：只有被指定的执行设备（或尚未指定 owner 的旧数据）可以 */
+  function icoCanExec() {
+    const owner = String(S.icoOwner || '');
+    if (!owner) return true;
+    const me = icoDeviceId();
+    return !me || owner === me;
+  }
 
   function setIcoStatus(msg) {
     if (els && els.icoStat) els.icoStat.textContent = msg;
@@ -11045,11 +11159,10 @@
     }
     if (!silent) setIcoStatus('正在读取你参与注资的 ICO…');
     try {
-      let arr = [];
-      try {
-        const a = await api('chara/user/assets/0/true');
-        arr = (a && a.Initials) || [];
-      } catch (e) {}
+      // 两个接口互不依赖：资产接口（我参与的 ICO）与公开「即将结束」榜单同时发，不再串行等两份时间
+      const pAssets = api('chara/user/assets/0/true').then((a) => (a && a.Initials) || []).catch(() => []);
+      const pMarket = api('chara/mri/1/200').then((mv) => (mv && (mv.Items || mv)) || []).catch(() => []);
+      let arr = await pAssets;
       if (!arr.length) {
         try {
           const key = await selfKey();
@@ -11059,32 +11172,38 @@
           }
         } catch (e) {}
       }
-      // 募集额 / 人数以公开的「即将结束」ICO 榜单为准：资产接口里不保证带全这两个字段
-      let market = [];
-      try {
-        const mv = await api('chara/mri/1/200');
-        market = (mv && (mv.Items || mv)) || [];
-      } catch (e) {}
-      const byId = new Map();
-      market.forEach((x) => {
-        if (x && x.Id !== undefined && x.Id !== null) byId.set(String(x.Id), x);
-      });
-      const now = Date.now();
-      icoRows = arr
-        .map((x) => {
-          const m = byId.get(String(x.Id)) || {};
-          return {
-            icoId: String(x.Id || m.Id || ''),
-            cid: String(x.CharacterId || m.CharacterId || ''),
-            name: x.Name || m.Name || '',
-            end: x.End || m.End || '',
-            total: num(m.Total) || num(x.Total),
-            users: num(m.Users) || num(x.Users),
-            mine: num(x.Amount || x.UserAmount || 0),
-          };
-        })
-        .filter((r) => r.icoId && r.cid && icoEndMs(r) > now)
-        .sort((a, b) => icoEndMs(a) - icoEndMs(b));
+      const buildRows = (market) => {
+        const byId = new Map();
+        market.forEach((x) => {
+          if (x && x.Id !== undefined && x.Id !== null) byId.set(String(x.Id), x);
+        });
+        const now = Date.now();
+        return arr
+          .map((x) => {
+            const m = byId.get(String(x.Id)) || {};
+            return {
+              icoId: String(x.Id || m.Id || ''),
+              cid: String(x.CharacterId || m.CharacterId || ''),
+              name: x.Name || m.Name || '',
+              end: x.End || m.End || '',
+              total: num(m.Total) || num(x.Total),
+              users: num(m.Users) || num(x.Users),
+              mine: num(x.Amount || x.UserAmount || 0),
+            };
+          })
+          .filter((r) => r.icoId && r.cid && icoEndMs(r) > now)
+          .sort((a, b) => icoEndMs(a) - icoEndMs(b));
+      };
+      // 资产接口先回来就先画（不等 200 条榜单）：募集额 / 人数先用手上的，榜单回来再校准
+      const early = buildRows([]);
+      if (early.length) {
+        icoRows = early;
+        icoLoaded = true;
+        renderIco();
+        if (!silent) setIcoStatus('已读到 ' + early.length + ' 个进行中的 ICO，正在校准募集额 / 人数…');
+      }
+      const market = await pMarket;
+      icoRows = buildRows(market);
       icoLoaded = true;
       // 老版本的计划只存了 { lv, on }，顺手把 cid / 结束时间 / 名字补进去，
       // 之后即使不打开 ICO 页也能独立判断该不该补款。
@@ -11094,7 +11213,7 @@
         const r = icoRows.find((x) => x.icoId === String(id));
         if (!r) return;
         if (c.cid === r.cid && c.end === r.end && c.name === (r.name || c.name)) return;
-        S.icoCfg[id] = Object.assign({}, c, { cid: r.cid, end: r.end, name: r.name || c.name || '' });
+        S.icoCfg[id] = Object.assign({}, c, { cid: r.cid, end: r.end, name: r.name || c.name || '', at: Date.now() });
         patched = true;
       });
       if (patched) persist();
@@ -11114,8 +11233,8 @@
       }
     }
   }
-
   function renderIco() {
+    try { syncIcoOwnerUI(); } catch (e) {}
     if (!els || !els.icoList) return;
     const list = els.icoList;
     list.textContent = '';
@@ -11186,6 +11305,7 @@
    *  所以关掉小圣杯页、切到别的 bgm 页面、重开浏览器之后都还能继续执行。 */
   function icoPlans() {
     const out = [];
+    if (!icoCanExec()) return out;
     const cfg = S.icoCfg || {};
     Object.keys(cfg).forEach((id) => {
       const c = cfg[id];
@@ -11232,6 +11352,12 @@
     const lv = Math.max(1, Math.min(20, num(sel && sel.value) || fallback));
     // 把角色 id / 结束时间一起存下来：之后不管是停在别的 bgm 页面，还是重开浏览器，
     // 这条计划都能独立判断「是不是该补款了」，不依赖 ICO 列表有没有被读出来。
+    // 多设备只让一台执行：在本机点开启，执行权切到本机（另一台同步后会自动关它的计划）
+    const me = icoDeviceId();
+    if (me && S.icoOwner !== me) {
+      S.icoOwner = me;
+      pushIcoLog('info', '自动注资执行已切换到本机；另一台设备同步后会自动停止');
+    }
     S.icoCfg[String(id)] = {
       lv: lv,
       on: true,
@@ -11349,6 +11475,11 @@
     if (icoAutoRunning) return;
     const plans = icoPlans();
     if (!plans.length) return;
+    // 旧数据没有指定执行设备：第一次真要执行时由当前设备认领（会随设置同步，另一台收到后自动关闭它的计划）
+    if (!S.icoOwner) {
+      const me = icoDeviceId();
+      if (me) { S.icoOwner = me; try { persist(); } catch (e) {} }
+    }
     const now = Date.now();
     const adv = icoAdvMs();
     const due = [];
@@ -11385,7 +11516,7 @@
           continue;
         }
         const cfg = icoCfgOf(p.id) || {};
-        S.icoCfg[p.id] = Object.assign({}, cfg, { end: v.end });
+        S.icoCfg[p.id] = Object.assign({}, cfg, { end: v.end, at: Date.now() });
         persist();
         if (icoEndMs({ end: v.end }) - Date.now() <= adv) {
           const i = due.findIndex((x) => x.id === p.id);
@@ -13527,7 +13658,7 @@
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
         '同步码含收藏、置顶/置底名单、常用设置与云同步方式（不含 GitHub Token / 凭据，换设备后请重新填写 Token；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
-        'ICO 自动注资计划（含「提前多少分钟」）只保存在本机，不随同步码 / 云设置 / Gist 导出或导入，也不会被同步打开。' +
+        'ICO 自动注资：只同步「目标等级 / 角色 / 结束时间」的计划模板（不含开启状态），导入后默认关闭，必须在本机手动点「自动注资」才会执行；「结束前多少分钟」只存本机。多设备时只有一台执行设备真正补款（可在 ICO 页切换），另一台同步后自动停用本机计划。' +
         '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
         '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
         '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
@@ -14000,6 +14131,11 @@
       title: 'ICO 结束前多少分钟开始补款；设大一点，到点前关机也来得及',
       style: 'width:52px',
     });
+    const icoOwnerNoteEl2 = h('div', { class: 'tgtk-note' }, '');
+    const icoOwnerBtnEl2 = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button' }, '让本机执行自动注资');
+    icoOwnerNoteEl = icoOwnerNoteEl2;
+    icoOwnerBtnEl = icoOwnerBtnEl2;
+    const icoOwnerRow = h('div', { class: 'tgtk-line' }, icoOwnerNoteEl2, icoOwnerBtnEl2);
     const icoStat = h('div', { class: 'tgtk-stat' }, '读取你参与注资的 ICO，按剩余时间从少到多排列');
     const icoList = h('div', { class: 'tgtk-icolist' });
     const icoLog = h('div', { class: 'tgtk-logbox' });
@@ -14013,6 +14149,7 @@
         h('span', { class: 'tgtk-inline' }, h('i', null, '结束前'), icoAdv, h('i', null, '分钟')),
         icoLoad
       ),
+      icoOwnerRow,
       icoStat,
       icoList,
       h('div', { class: 'tgtk-note' }, [
@@ -15461,7 +15598,7 @@
         }
       }
       // ICO 页第一次打开时自动读一次，省得每次都要点按钮
-      if (S.tab === 'ico' && !icoLoaded) loadIco();
+      if (S.tab === 'ico') { try { syncIcoOwnerUI(); } catch (e) {} if (!icoLoaded) loadIco(); }
       // 买卖页同理：第一次进去自动读一次挂单（之后靠「读取挂单」手动刷）
       if (S.tab === 'trade' && !tradeRows.length && !tradeBusy) loadTrades();
       // 账本页同样：第一次进去自动读一次（先用持久存档秒出，再补头部新日志）
@@ -16805,6 +16942,15 @@
 
     /* ---- ICO 交互 ---- */
     icoLoad.addEventListener('click', () => loadIco());
+    icoOwnerBtnEl2.addEventListener('click', () => {
+      const me = icoDeviceId();
+      if (!me) return;
+      S.icoOwner = me;
+      persist();
+      pushIcoLog('ok', '自动注资执行已切换到本机；另一台设备同步后会自动停止（计划需在本机手动开启）');
+      syncIcoOwnerUI();
+      renderIco();
+    });
     icoAdv.addEventListener('input', () => {
       S.icoAdvance = Math.max(1, Math.min(180, Math.floor(num(icoAdv.value) || 1)));
       persist();
@@ -16823,8 +16969,8 @@
       const id = String(sel.getAttribute('data-ico'));
       const cfg = icoCfgOf(id) || {};
       const lv = Math.max(1, Math.min(20, num(sel.value) || 1));
-      // 用展开保留 cid / end / name，否则改一次目标等级就把计划元信息抹掉了
-      S.icoCfg[id] = Object.assign({}, cfg, { lv: lv });
+      // 用展开保留 cid / end / name，否则改一次目标等级就把计划元信息抹掉了；at 更新让模板同步传播
+      S.icoCfg[id] = Object.assign({}, cfg, { lv: lv, at: Date.now() });
       persist();
       if (cfg.on) {
         pushIcoLog('info', `目标等级改为 Lv${lv}`);
@@ -25048,7 +25194,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
   }
   function syncLocalSetSig() {
     const d = syncSettingsData();
-    return syncStableStr({ s: d.s, ui: d.ui, feat: d.feat });
+    return syncStableStr({ s: d.s, ui: d.ui, feat: d.feat, icoTpl: d.icoTpl });
   }
   function syncSetRecSig(rec) {
     if (!rec || typeof rec !== 'object' || !rec.s || typeof rec.s !== 'object') return '';
@@ -25060,7 +25206,8 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
     }
     const ui = rec.ui && typeof rec.ui === 'object' ? { cols: rec.ui.cols, on: rec.ui.on, botOn: rec.ui.botOn } : {};
     const feat = rec.feat && typeof rec.feat === 'object' && !Array.isArray(rec.feat) ? featClean(rec.feat) : {};
-    return syncStableStr({ s, ui, feat });
+    const icoTpl = icoTplClean(rec.icoTpl);
+    return syncStableStr({ s, ui, feat, icoTpl });
   }
   function cldSetRecOf(rawSet) {
     if (!rawSet || typeof rawSet !== 'object') return null;
