@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.17
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.18
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.17';
+  const TGTK_VERSION = '2.10.18';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -824,6 +824,7 @@
     syncMode: 1, syncUrl: 1, syncToken: 1, syncGist: 1, syncAuto: 1, syncLast: 1, setAt: 1,
     panelPos: 1, fabPos: 1, fabHidden: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
     templePins: 1, templePinOn: 1, templeCols: 1,
+    icoCfg: 1, icoAdvance: 1,
   };
   function syncSettingsData() {
     const out = {};
@@ -900,7 +901,7 @@
     };
     if (includeCloud) {
       p.sync = {
-        mode: S.syncMode || 'code', url: S.syncUrl || '', token: S.syncToken || '',
+        mode: S.syncMode || 'code', url: S.syncUrl || '',
         gist: S.syncGist || '', auto: !!S.syncAuto,
       };
     }
@@ -10820,7 +10821,8 @@
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
-        '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        '同步码含收藏、置顶/置底名单、常用设置与云同步方式（不含 GitHub Token / 凭据，换设备后请重新填写 Token；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        'ICO 自动注资计划（含「提前多少分钟」）只保存在本机，不随同步码 / 云设置 / Gist 导出或导入，也不会被同步打开。' +
         '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
         '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
         '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
@@ -13363,11 +13365,12 @@
       readSyncFields();
       const code = exportSyncCode(true);
       syncCode.value = code;
-      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制，粘到另一台设备点「导入」`));
+      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制（不含 Token，换设备后需重新填写）`));
     });
     bSyncImport.addEventListener('click', () => {
       try {
         const data = parseSyncCode(syncCode.value);
+        const ignoredToken = !!(data.sync && data.sync.token);
         syncSuppress = true;
         const mg = mergeFavData(data);
         const pm = mergePinList(data.pins);
@@ -13376,7 +13379,6 @@
         if (data.sync) {
           if (data.sync.mode) S.syncMode = data.sync.mode;
           if (data.sync.url) S.syncUrl = data.sync.url;
-          if (data.sync.token) S.syncToken = data.sync.token;
           if (data.sync.gist) S.syncGist = data.sync.gist;
           if (data.sync.auto !== undefined) S.syncAuto = !!data.sync.auto;
           syncUrlInput.value = S.syncUrl || '';
@@ -13403,7 +13405,8 @@
           (mg.folders + mg.items ? `已导入并合并：${mg.folders} 个文件夹 / ${mg.items} 个角色` : '已导入同步码，收藏数据已是最新') +
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
             (bm.added ? ` · 置底 +${bm.added}` : '') +
-            (sm ? ' · 设置已同步' : '')
+            (sm ? ' · 设置已同步' : '') +
+            (ignoredToken ? ' · 已忽略旧同步码里的 Token，请重新填写' : '')
         );
       } catch (e) {
         syncSuppress = false;

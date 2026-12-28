@@ -167,7 +167,8 @@
  *   9) 收藏夹快选：道具页炮塔 / 目标、一键冲星角色、星光碎片目标 / 燃料、幻想乡角色栏
  *      右侧的「★」按钮，点开浮层可按收藏夹筛选、搜索并单选角色直接填入
  *      （一键冲星 / 幻想乡支持连续点多个）；浮层里的角色等级会自动补拉，不必先去收藏页刷新
- *  10) 跨设备同步：收藏数据默认存本机，可导出 / 导入「同步码」（含收藏夹 / 置顶名单 / 云配置）；
+ *  10) 跨设备同步：收藏数据默认存本机，可导出 / 导入「同步码」（含收藏夹 / 置顶名单 / 常用设置 / 云同步方式，不含 Token；
+ *      ICO 自动注资计划只存本机、不参与任何同步）；
  *      也可选自动云同步（GitHub 私密 Gist，或任意支持 GET 读 / PUT 写 JSON 的自定义接口）。
  *      两边都能用（Bangumi 组件 + 配了 Gist/接口）时双向镜像：收藏按项 at 取新、单边独有保留、
  *      只有墓碑才删，置顶/每行个数与常用设置按快照时间取新；每次上传先拉目标通道合并，
@@ -657,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.17（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.18（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -740,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.17';
+  const TGTK_VERSION = '2.10.18';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -1713,12 +1714,16 @@
     for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
     return new TextDecoder().decode(bytes);
   }
-  /** 「常用设置」跨设备同步的范围：S 里除设备相关/同步凭据/当前界面位置以外的功能配置，
-   *  外加 TUI 的每行个数与置顶/置底开关。凭据（url/token/gist）只走导出同步码的可选 sync 段。 */
+  /** 「常用设置」跨设备同步的范围：S 里除设备相关/同步凭据/当前界面位置/自动执行计划以外的功能配置，
+   *  外加 TUI 的每行个数与置顶/置底开关。
+   *  · 凭据（url/token/gist）不进设置；Token 也不进同步码（同步码只带云同步方式，换设备需重填 Token）。
+   *  · icoCfg / icoAdvance 是「ICO 自动注资计划」：只存本机，任何同步通道（设置 / 云设置 / Gist / 同步码）
+   *    都不导出、不导入、不应用——避免别人分享的同步码或云端数据把自己的账号带进自动扣款操作。 */
   const SYNC_SKIP_KEYS = {
     syncMode: 1, syncUrl: 1, syncToken: 1, syncGist: 1, syncAuto: 1, syncLast: 1, setAt: 1,
     panelPos: 1, fabPos: 1, fabHidden: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
     templePins: 1, templePinOn: 1, templeCols: 1,
+    icoCfg: 1, icoAdvance: 1,
   };
   function syncSettingsData() {
     const out = {};
@@ -1799,8 +1804,9 @@
       settings: syncSettingsData(),
     };
     if (includeCloud) {
+      // 安全：同步码不携带 GitHub Token / 凭据，只带云同步方式与公开定位信息（gist id 无 token 无法访问）
       p.sync = {
-        mode: S.syncMode || 'code', url: S.syncUrl || '', token: S.syncToken || '',
+        mode: S.syncMode || 'code', url: S.syncUrl || '',
         gist: S.syncGist || '', auto: !!S.syncAuto,
       };
     }
@@ -13520,7 +13526,8 @@
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
-        '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        '同步码含收藏、置顶/置底名单、常用设置与云同步方式（不含 GitHub Token / 凭据，换设备后请重新填写 Token；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        'ICO 自动注资计划（含「提前多少分钟」）只保存在本机，不随同步码 / 云设置 / Gist 导出或导入，也不会被同步打开。' +
         '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
         '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
         '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
@@ -16296,11 +16303,12 @@
       readSyncFields();
       const code = exportSyncCode(true);
       syncCode.value = code;
-      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制，粘到另一台设备点「导入」`));
+      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制（不含 Token，换设备后需重新填写）`));
     });
     bSyncImport.addEventListener('click', () => {
       try {
         const data = parseSyncCode(syncCode.value);
+        const ignoredToken = !!(data.sync && data.sync.token);
         syncSuppress = true;
         const mg = mergeFavData(data);
         const pm = mergePinList(data.pins);
@@ -16309,7 +16317,7 @@
         if (data.sync) {
           if (data.sync.mode) S.syncMode = data.sync.mode;
           if (data.sync.url) S.syncUrl = data.sync.url;
-          if (data.sync.token) S.syncToken = data.sync.token;
+          // Token 不随同步码导入（旧同步码里带有的也忽略），需在新设备手动填写
           if (data.sync.gist) S.syncGist = data.sync.gist;
           if (data.sync.auto !== undefined) S.syncAuto = !!data.sync.auto;
           syncUrlInput.value = S.syncUrl || '';
@@ -16338,7 +16346,8 @@
           (mg.folders + mg.items ? `已导入并合并：${mg.folders} 个文件夹 / ${mg.items} 个角色` : '已导入同步码，收藏数据已是最新') +
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
             (bm.added ? ` · 置底 +${bm.added}` : '') +
-            (sm ? ' · 设置已同步' : '')
+            (sm ? ' · 设置已同步' : '') +
+            (ignoredToken ? ' · 已忽略旧同步码里的 Token，请重新填写' : '')
         );
       } catch (e) {
         syncSuppress = false;

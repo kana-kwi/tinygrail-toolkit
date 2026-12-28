@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.15
+// @version      2.10.16
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.15';
+  const TGTK_VERSION = '2.10.16';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -668,10 +668,14 @@
     for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
     return new TextDecoder().decode(bytes);
   }
+  /** 跨设备同步的「常用设置」范围：除设备相关 / 同步凭据 / 自动执行计划以外的功能配置 + 每行个数与开关。
+   *  · Token 不进设置也不进同步码（同步码只带云同步方式，换设备需重填 Token）。
+   *  · icoCfg / icoAdvance 是「ICO 自动注资计划」：只存本机，所有同步通道都不导出、不导入、不应用。 */
   const SYNC_SKIP_KEYS = {
     syncMode: 1, syncUrl: 1, syncToken: 1, syncGist: 1, syncAuto: 1, syncLast: 1, setAt: 1,
     panelPos: 1, fabPos: 1, panelOpen: 1, favFolder: 1, favPopFolder: 1, tab: 1,
     templePins: 1, templePinOn: 1, templeCols: 1,
+    icoCfg: 1, icoAdvance: 1,
   };
   function syncSettingsData() {
     const out = {};
@@ -748,8 +752,9 @@
       settings: syncSettingsData(),
     };
     if (includeCloud) {
+      // 安全：同步码不携带 GitHub Token / 凭据，只带云同步方式与公开定位信息（gist id 无 token 无法访问）
       p.sync = {
-        mode: S.syncMode || 'code', url: S.syncUrl || '', token: S.syncToken || '',
+        mode: S.syncMode || 'code', url: S.syncUrl || '',
         gist: S.syncGist || '', auto: !!S.syncAuto,
       };
     }
@@ -10677,7 +10682,8 @@
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
-        '同步码含收藏、置顶/置底名单、常用设置与云配置 / token，只走自己的渠道、别公开；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        '同步码含收藏、置顶/置底名单、常用设置与云同步方式（不含 GitHub Token / 凭据，换设备后请重新填写 Token；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        'ICO 自动注资计划（含「提前多少分钟」）只保存在本机，不随同步码 / 云设置 / Gist 导出或导入，也不会被同步打开。' +
         '油猴版没有 Bangumi 云设置，收藏只通过 Gist / 接口同步（或在浏览器里用同步码手动带）：每次上传前先拉该通道合并进本机，再把条目时间刷成当前时间上传（最后上传为准，单边独有保留、只有删除墓碑才删）；打开 / 切回页面时自动下载合并。' +
         '「以 Gist 覆盖本机」会丢弃本机独有收藏 / 置顶 / 设置，点两次确认后才执行。')));
     /* 并入新版小圣杯收藏夹（工具箱 → 站点）：按钮在「跨设备同步」里「导入小圣杯收藏」右边，点开预览差异再确认；旧版小圣杯隐藏按钮 */
@@ -13221,11 +13227,12 @@
       readSyncFields();
       const code = exportSyncCode(true);
       syncCode.value = code;
-      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制，粘到另一台设备点「导入」`));
+      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制（不含 Token，换设备后需重新填写）`));
     });
     bSyncImport.addEventListener('click', () => {
       try {
         const data = parseSyncCode(syncCode.value);
+        const ignoredToken = !!(data.sync && data.sync.token);
         syncSuppress = true;
         const mg = mergeFavData(data);
         const pm = mergePinList(data.pins);
@@ -13234,7 +13241,7 @@
         if (data.sync) {
           if (data.sync.mode) S.syncMode = data.sync.mode;
           if (data.sync.url) S.syncUrl = data.sync.url;
-          if (data.sync.token) S.syncToken = data.sync.token;
+          // Token 不随同步码导入（旧同步码里带有的也忽略），需在新设备手动填写
           if (data.sync.gist) S.syncGist = data.sync.gist;
           if (data.sync.auto !== undefined) S.syncAuto = !!data.sync.auto;
           syncUrlInput.value = S.syncUrl || '';
@@ -13259,7 +13266,8 @@
           (mg.folders + mg.items ? `已导入并合并：${mg.folders} 个文件夹 / ${mg.items} 个角色` : '已导入同步码，收藏数据已是最新') +
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
             (bm.added ? ` · 置底 +${bm.added}` : '') +
-            (sm ? ' · 设置已同步' : '')
+            (sm ? ' · 设置已同步' : '') +
+            (ignoredToken ? ' · 已忽略旧同步码里的 Token，请重新填写' : '')
         );
       } catch (e) {
         syncSuppress = false;
