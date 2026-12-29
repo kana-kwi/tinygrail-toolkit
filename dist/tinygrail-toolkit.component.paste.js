@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.19
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.20
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.19';
+  const TGTK_VERSION = '2.10.20';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -934,18 +934,13 @@
     } catch (e) { return false; }
   }
   function syncPayload(includeCloud) {
+    void includeCloud;
     const p = {
       v: 3, app: 'tgtk', ts: nowMs(),
       folders: favRaw.folders, items: favRaw.items,
       pins: pinList(), bots: botList(),
       settings: syncSettingsData(),
     };
-    if (includeCloud) {
-      p.sync = {
-        mode: S.syncMode || 'code', url: S.syncUrl || '',
-        gist: S.syncGist || '', auto: !!S.syncAuto,
-      };
-    }
     return p;
   }
   function syncPayloadForCloud() {
@@ -8783,6 +8778,36 @@
     const me = icoDeviceId();
     return !me || owner === me;
   }
+  function icoAccountKey() {
+    try {
+      const m = (typeof TGT !== 'undefined' && TGT.me) || null;
+      if (m && m.id) return 'id:' + String(m.id);
+      if (m && m.name) return 'name:' + String(m.name).toLowerCase();
+    } catch (e) {}
+    try {
+      const c = (typeof tgCachedMe === 'function' ? tgCachedMe() : null) || {};
+      if (c.id) return 'id:' + String(c.id);
+      if (c.name) return 'name:' + String(c.name).toLowerCase();
+    } catch (e) {}
+    try {
+      const g = (typeof guessedUsername === 'function' ? guessedUsername() : '') || '';
+      if (g) return 'name:' + String(g).toLowerCase();
+    } catch (e) {}
+    return '';
+  }
+  function icoAcctMatch(bound, acct) {
+    const u = String(bound || '');
+    if (!u || !acct) return false;
+    if (acct.id && u === 'id:' + String(acct.id)) return true;
+    if (acct.name && u === 'name:' + String(acct.name).toLowerCase()) return true;
+    return false;
+  }
+  function icoAcctKeyOf(acct) {
+    if (!acct) return '';
+    if (acct.id) return 'id:' + String(acct.id);
+    if (acct.name) return 'name:' + String(acct.name).toLowerCase();
+    return '';
+  }
   function setIcoStatus(msg) {
     if (els && els.icoStat) els.icoStat.textContent = msg;
   }
@@ -8988,6 +9013,7 @@
       cid: String((r && r.cid) || cfg.cid || ''),
       name: (r && r.name) || cfg.name || '',
       end: (r && r.end) || cfg.end || '',
+      uid: icoAccountKey(),
       res: '',
       at: Date.now(),
     };
@@ -9001,7 +9027,9 @@
   async function icoBalance() {
     try {
       const v = await api('chara/user/assets/0/true');
-      return num(v && v.Balance);
+      const id = String((v && (v.Id || v.id)) || '');
+      const name = String((v && (v.Name || v.name)) || '');
+      return { bal: num(v && v.Balance), id: id, name: name };
     } catch (e) {
       return null;
     }
@@ -9128,15 +9156,40 @@
         }
       }
       if (!due.length) return;
-      const bal = await icoBalance();
-      if (bal === null) {
+      const balInfo = await icoBalance();
+      if (balInfo === null) {
         pushIcoLog('warn', '读不到账户余额，本轮先跳过自动注资');
         due.forEach((p) => icoCool.set(p.id, Date.now() + 10000));
         return;
       }
-      let leftBal = bal;
+      let acct = null;
+      if (balInfo.id || balInfo.name) acct = { id: balInfo.id, name: balInfo.name };
+      else {
+        const k = icoAccountKey();
+        if (k.indexOf('id:') === 0) acct = { id: k.slice(3), name: '' };
+        else if (k.indexOf('name:') === 0) acct = { id: '', name: k.slice(5) };
+      }
+      const acctKey = icoAcctKeyOf(acct);
+      let leftBal = balInfo.bal;
       for (const p of due) {
         if (icoDone.has(p.id)) continue;
+        const pcfg = icoCfgOf(p.id) || {};
+        if (pcfg.on) {
+          if (pcfg.uid) {
+            if (!acctKey || !icoAcctMatch(pcfg.uid, acct)) {
+              S.icoCfg[p.id] = Object.assign({}, pcfg, {
+                on: false, claimAt: 0,
+                res: '当前登录的游戏账号与开启自动注资时不一致，已暂停（请在本机重新开启）',
+              });
+              persist();
+              pushIcoLog('warn', `「${p.name}」自动注资已暂停：当前登录的游戏账号与开启时不一致`);
+              continue;
+            }
+          } else if (acctKey) {
+            S.icoCfg[p.id] = Object.assign({}, pcfg, { uid: acctKey });
+            persist();
+          }
+        }
         const v = live.get(p.id);
         if (!v || v.listed) {
           if (v && v.listed) icoFinish(p.id, 'warn', `「${p.name}」ICO 已结束，没能自动补款`);
@@ -9166,6 +9219,7 @@
         const locked = await icoWithLock(p.id, async () => {
           const cur2 = icoCfgOf(p.id) || {};
           if (!cur2.on || icoDone.has(p.id)) return { skip: true };
+          if (cur2.uid && !icoAcctMatch(cur2.uid, acct)) return { skip: true };
           S.icoCfg[p.id] = Object.assign({}, cur2, { claimAt: Date.now() });
           persist();
           try {
@@ -10940,8 +10994,8 @@
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
-        '同步码含收藏、置顶/置底名单、常用设置与云同步方式（不含 GitHub Token / 凭据，换设备后请重新填写 Token；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
-        'ICO 自动注资：只同步「目标等级 / 角色 / 结束时间」的计划模板（不含开启状态），导入后默认关闭，必须在本机手动点「自动注资」才会执行；「结束前多少分钟」只存本机。多设备时只有一台执行设备真正补款（可在 ICO 页切换），另一台同步后自动停用本机计划。' +
+        '同步码含收藏、置顶/置底名单、常用设置（不含 GitHub Token，也不含云同步方式 / 接口地址 / Gist ID / 自动开关；导入同步码不会改动本机云同步设置，换设备后请手动填写；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
+        'ICO 自动注资：只同步「目标等级 / 角色 / 结束时间」的计划模板（不含开启状态），导入后默认关闭，必须在本机手动点「自动注资」才会执行；「结束前多少分钟」只存本机。多设备时只有一台执行设备真正补款（可在 ICO 页切换），另一台同步后自动停用本机计划。每条计划绑定开启时的游戏账号，每次注资前会重新核验当前登录账号，不一致即暂停并关闭计划。' +
         '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
         '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
         '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
@@ -13488,36 +13542,24 @@
     });
     bSyncExport.addEventListener('click', () => {
       readSyncFields();
-      const code = exportSyncCode(true);
+      const code = exportSyncCode(false);
       syncCode.value = code;
-      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制（不含 Token，换设备后需重新填写）`));
+      copyText(code, (m) => setSyncStatus(`${m} · 同步码已复制（不含 Token 与云同步配置，换设备后请手动填写）`));
     });
     bSyncImport.addEventListener('click', () => {
       try {
         const data = parseSyncCode(syncCode.value);
-        const ignoredToken = !!(data.sync && data.sync.token);
+        const ignoredCloud = !!(data.sync && typeof data.sync === 'object' && Object.keys(data.sync).length);
+        const ignoredToken = ignoredCloud && !!(data.sync.token);
         syncSuppress = true;
         const mg = mergeFavData(data);
         const pm = mergePinList(data.pins);
         const bm = mergeBotList(data.bots);
         const sm = applySyncedSettings(data.settings);
-        if (data.sync) {
-          if (data.sync.mode) S.syncMode = data.sync.mode;
-          if (data.sync.url) S.syncUrl = data.sync.url;
-          if (data.sync.gist) S.syncGist = data.sync.gist;
-          if (data.sync.auto !== undefined) S.syncAuto = !!data.sync.auto;
-          syncUrlInput.value = S.syncUrl || '';
-          syncTokenInput.value = S.syncToken || '';
-          syncGistInput.value = S.syncGist || '';
-          syncModeSel.value = S.syncMode;
-          syncAutoChk.checked = !!S.syncAuto;
-          refreshSyncFields();
-        }
         favRaw.ts = nowMs();
         try { localStorage.setItem(LS_FAV2, JSON.stringify(favRaw)); } catch (e) {}
         syncSuppress = false;
         persist();
-        try { cldModeRefresh(); } catch (e) {}
         try { cldPushSoon(); } catch (e) {}
         refreshFolderUI();
         favFolderSel.value = folderOptions(true, false).some(([v]) => v === S.favFolder) ? S.favFolder : 'all';
@@ -13531,7 +13573,11 @@
             (pm.added ? ` · 置顶 +${pm.added}` : '') +
             (bm.added ? ` · 置底 +${bm.added}` : '') +
             (sm ? ' · 设置已同步' : '') +
-            (ignoredToken ? ' · 已忽略旧同步码里的 Token，请重新填写' : '')
+            (ignoredCloud
+              ? (ignoredToken
+                ? ' · 已忽略旧同步码里的 Token 与云同步配置（本机同步设置不变）'
+                : ' · 已忽略同步码里的云同步配置（本机同步设置不变）')
+              : '')
         );
       } catch (e) {
         syncSuppress = false;
