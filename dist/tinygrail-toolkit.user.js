@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.22
+// @version      2.10.23
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.22';
+  const TGTK_VERSION = '2.10.23';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -8919,7 +8919,7 @@
           h(
             'div',
             { class: 'tgtk-icosub' },
-            `Lv${lv} · ₵${fmt(r.total)} · ${fmt(r.users)} 人${r.mine ? ` · 我 ₵${fmt(r.mine)}` : ''}`
+            `Lv${lv} · ₵${fmt(r.total)} · ${fmt(r.users)} 人 · 我已注 ₵${fmt(r.mine || 0)}`
           ),
           !on && cfg.res ? h('div', { class: 'tgtk-icores' }, cfg.res) : null,
           h(
@@ -9079,7 +9079,7 @@
       const lvEl = els.icoBatchList.querySelector(`.tgtk-batchlv[data-bico="${row.id}"]`);
       const amtEl = els.icoBatchList.querySelector(`.tgtk-batchamt[data-bico="${row.id}"]`);
       const mode = modeEl && modeEl.value === 'manual' ? 'manual' : 'target';
-      const base = { id: row.id, cid: row.cid, icoId: row.icoId, name: row.name, curLv: row.curLv, mode: mode, users: row.users };
+      const base = { id: row.id, cid: row.cid, icoId: row.icoId, name: row.name, curLv: row.curLv, mode: mode, users: row.users, mine: num(row.mine) };
       if (mode === 'manual') {
         const amt = Math.floor(num(amtEl && amtEl.value));
         if (!(amt >= ICO_MIN_JOIN)) { out.skipped.push({ name: row.name, why: `手动金额需 ≥ ₵${fmt(ICO_MIN_JOIN)}` }); return; }
@@ -9144,6 +9144,7 @@
           { class: 'tgtk-batchrow1' },
           cb,
           h('span', { class: 'tgtk-batchname', title: `#${row.cid}` }, row.name),
+          h('span', { class: 'tgtk-batchmine', title: '你在这个 ICO 已投入的金额，注意别多注' }, '已注 ₵' + fmt(row.mine || 0)),
           stat
         ),
         h(
@@ -9237,9 +9238,18 @@
           try { liveMap.set(String(r.icoId), await icoLive(r.cid)); } catch (e) {}
         })
       );
-      const balInfo = await icoBalance();
+      const pBal = icoBalance();
+      const pAssets = api('chara/user/assets/0/true').catch(() => null);
+      const balInfo = await pBal;
+      const assetInfo = await pAssets;
       if (seq !== icoBatchSeq || !icoBatchOpen) return;
       icoBatchBal = balInfo ? balInfo.bal : null;
+      const mineMap = new Map();
+      try {
+        ((assetInfo && assetInfo.Initials) || []).forEach((x) => {
+          if (x && x.Id !== undefined && x.Id !== null) mineMap.set(String(x.Id), num(x.Amount || x.UserAmount || 0));
+        });
+      } catch (e) {}
       icoBatchRows = rows.map((r) => {
         const id = String(r.icoId);
         const live = liveMap.get(id) || null;
@@ -9254,6 +9264,7 @@
           id: id, cid: r.cid, icoId: liveOk && live.icoId ? String(live.icoId) : id,
           name: r.name || charaName(r.cid) || '#' + r.cid,
           curLv: curLv, total: total, users: users,
+          mine: mineMap.has(id) ? mineMap.get(id) : num(r.mine),
           live: !!live, listed: !!(live && live.listed), target: target,
         };
       });
@@ -9318,7 +9329,7 @@
         sel.items.forEach((x) => {
           pv.appendChild(
             h('div', { class: 'tgtk-batchpvrow' },
-              `「${x.name}」${x.manual ? '手动' : '补到 Lv' + x.target}：₵${fmt(x.need)}`,
+              `「${x.name}」${x.manual ? '手动' : '补到 Lv' + x.target}：₵${fmt(x.need)}（已注 ₵${fmt(x.mine || 0)}）`,
               x.usersShort
                 ? h('span', { class: 'tgtk-batchwarn' }, `（人数不足：当前 ${fmt(x.users)} 人，升 Lv${x.target} 需 ${fmt(x.needUsers)} 人，仍可先注资）`)
                 : null)
@@ -23565,6 +23576,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 .tgtk-batchcb{flex:none;margin:0}
 .tgtk-batchname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--tg-fg)}
 .tgtk-batchstat{flex:none;margin-left:auto;color:var(--tg-mute);font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tgtk-batchmine{flex:none;font-size:10px;line-height:1.5;color:var(--tg-accent-fg);white-space:nowrap;font-variant-numeric:tabular-nums}
 .tgtk-batchoff .tgtk-batchstat,.tgtk-batchstat.tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchrow2{display:flex;align-items:center;gap:5px}
