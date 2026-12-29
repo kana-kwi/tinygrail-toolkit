@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.26
+// @version      2.10.27
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.26';
+  const TGTK_VERSION = '2.10.27';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -9144,7 +9144,7 @@
       const base = { id: row.id, cid: row.cid, icoId: row.icoId, name: row.name, curLv: row.curLv, mode: mode, users: row.users, mine: num(row.mine) };
       if (mode === 'manual') {
         const amt = Math.floor(num(amtEl && amtEl.value));
-        if (!(amt >= ICO_MIN_JOIN)) { out.skipped.push({ name: row.name, why: `额外注资需 ≥ ₵${fmt(ICO_MIN_JOIN)}` }); return; }
+        if (!(amt >= ICO_MIN_JOIN)) { out.skipped.push({ name: row.name, why: `手动注资需 ≥ ₵${fmt(ICO_MIN_JOIN)}` }); return; }
         out.items.push(Object.assign({}, base, { need: amt, manual: true, target: 0 }));
       } else {
         const lv = Math.floor(num(lvEl && lvEl.value)) || row.target;
@@ -9183,7 +9183,7 @@
       const mode = h(
         'select', { class: 'tgtk-batchmode', 'data-bico': row.id },
         h('option', { value: 'target' }, '补到目标等级'),
-        h('option', { value: 'manual' }, '额外注资')
+        h('option', { value: 'manual' }, '手动注资')
       );
       const lvSel = h('select', { class: 'tgtk-batchlv', 'data-bico': row.id, title: '要补到的目标等级（可直接在这里改）' });
       for (let n = 1; n <= 20; n++) lvSel.appendChild(h('option', { value: String(n) }, `Lv${n}`));
@@ -9191,8 +9191,7 @@
       const amt = h('input', {
         type: 'number', class: 'tgtk-batchamt', 'data-bico': row.id,
         min: '5000', step: '1000', inputmode: 'numeric',
-        placeholder: '额外注资（≥5000）',
-        title: '在已注金额之外额外注入的金额，不是总注资额',
+        placeholder: '手动注资（≥5000）',
       });
       amt.hidden = true;
       const wan = h('span', { class: 'tgtk-batchwan', 'data-bico': row.id, title: '折算为万（w）' }, '');
@@ -9418,7 +9417,7 @@
         sel.items.forEach((x) => {
           pv.appendChild(
             h('div', { class: 'tgtk-batchpvrow' },
-              `「${x.name}」${x.manual ? `额外注资：₵${fmt(x.need)}（已注 ₵${fmt(x.mine || 0)} → 注后 ₵${fmt(num(x.mine) + x.need)}）` : `补到 Lv${x.target}：₵${fmt(x.need)}（已注 ₵${fmt(x.mine || 0)}）`}`,
+              `「${x.name}」${x.manual ? `注资：₵${fmt(x.need)}（已注 ₵${fmt(x.mine || 0)} → 注后 ₵${fmt(num(x.mine) + x.need)}）` : `补到 Lv${x.target}：₵${fmt(x.need)}（已注 ₵${fmt(x.mine || 0)}）`}`,
               x.usersShort
                 ? h('span', { class: 'tgtk-batchwarn' }, `（人数不足：当前 ${fmt(x.users)} 人，升 Lv${x.target} 需 ${fmt(x.needUsers)} 人，仍可先注资）`)
                 : null)
@@ -9443,7 +9442,7 @@
             (shortN ? `，${shortN} 只人数不足（仍可注资）` : '') +
             (sel.skipped.length ? `，${sel.skipped.length} 只跳过` : '') +
             '；点「确认注资」后再点一次确认才会实际扣款。'
-          : '没有可执行的注资（请检查勾选与额外注资）';
+          : '没有可执行的注资（请检查勾选与手动注资）';
       }
     } catch (e) {
       icoBatchPlan = null;
@@ -9480,7 +9479,7 @@
           okN++;
           okSum += it.need;
           details.push(`「${it.name}」₵${fmt(it.need)}${it.usersShort ? '（人数不足，先注资）' : ''}`);
-          pushIcoLog('ok', `「${it.name}」一键注资 ₵${fmt(it.need)}${it.manual ? '（额外注资）' : ' → 目标 Lv' + it.target}` + (it.usersShort ? '（人数不足，先注资再凑人数）' : ''));
+          pushIcoLog('ok', `「${it.name}」一键注资 ₵${fmt(it.need)}${it.manual ? '（手动）' : ' → 目标 Lv' + it.target}` + (it.usersShort ? '（人数不足，先注资再凑人数）' : ''));
         } catch (e) {
           failN++;
           const em = e && e.message ? e.message : String(e);
@@ -11957,7 +11956,7 @@
         h('br'),
         '· 结束前 N 分钟内没到目标等级，按缺口补一次',
         h('br'),
-        '· 自动注资遇到人数不够（需 10+5×等级）会跳过；手动「一键注资」只提示不拦截',
+        '· 自动注资遇到人数不够（需 10+5×等级）会跳过',
       ]),
       icoLog
     );
@@ -23678,7 +23677,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 .tgtk-batchrow2 .tgtk-mute{color:var(--tg-mute);font-size:11px}
 .tgtk-batchmode{max-width:118px}
 .tgtk-batchlv{width:60px}
-#tgtk-panel input.tgtk-batchamt[type=number]{width:128px;padding:3px 6px;-moz-appearance:textfield;appearance:textfield}
+#tgtk-panel input.tgtk-batchamt[type=number]{width:96px;padding:3px 6px;font-size:11px;-moz-appearance:textfield;appearance:textfield}
 #tgtk-panel input.tgtk-batchamt[type=number]::-webkit-outer-spin-button,#tgtk-panel input.tgtk-batchamt[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .tgtk-batchwan{flex:none;font-size:10px;line-height:1.5;color:#c9457d;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tgtk-batchbigwarn{font-size:11px;line-height:1.45;color:var(--tg-warn)}
