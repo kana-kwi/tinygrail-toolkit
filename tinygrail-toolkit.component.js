@@ -658,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.29（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.30（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -741,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.29';
+  const TGTK_VERSION = '2.10.30';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -11545,11 +11545,13 @@
   let icoBatchArmed = false;
   let icoBatchArmTimer = null;
 
-  function icoBatchWanText(v) {
-    const n = Math.floor(num(v));
-    if (!(n > 0)) return '';
+  function icoBatchWan(v) {
+    const n = Math.max(0, Math.floor(num(v)));
     const w = Math.round((n / 10000) * 100) / 100;
     return (Math.round(w) === w ? String(w) : w.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + 'w';
+  }
+  function icoBatchWanText(v) {
+    return Math.floor(num(v)) > 0 ? icoBatchWan(v) : '';
   }
   function icoBatchDisarm() {
     icoBatchArmed = false;
@@ -11691,7 +11693,7 @@
       const amt = h('input', {
         type: 'number', class: 'tgtk-batchamt', 'data-bico': row.id,
         min: '5000', step: '1000', inputmode: 'numeric',
-        placeholder: '手动注资（≥5000）',
+        placeholder: '≥5000',
       });
       amt.hidden = true;
       const wan = h('span', { class: 'tgtk-batchwan', 'data-bico': row.id, title: '折算为万（w）' }, '');
@@ -11909,7 +11911,7 @@
         pv.textContent = '';
         pv.appendChild(
           h('div', { class: 'tgtk-batchpvtitle' },
-            `注资预览（${sel.items.length} 只，合计 ₵${fmt(total)} · 余额 ₵${fmt(balInfo.bal)}）`)
+            `注资预览（${sel.items.length} 只，合计 ${icoBatchWan(total)} · 余额 ${icoBatchWan(balInfo.bal)}）`)
         );
         if (balInfo.bal < total) {
           pv.appendChild(h('div', { class: 'tgtk-batchpvskip' }, '余额不足：执行时按下面顺序补到余额用完为止'));
@@ -31701,9 +31703,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchrow2{display:flex;align-items:center;gap:5px}
 .tgtk-batchrow2 .tgtk-mute{color:var(--tg-mute);font-size:11px}
+#tgtk-panel .tgtk-batchrow2 select{height:26px;padding:0 4px;font-size:11px;box-sizing:border-box}
 .tgtk-batchmode{max-width:118px}
 .tgtk-batchlv{width:60px}
-#tgtk-panel input.tgtk-batchamt[type=number]{width:96px;padding:3px 6px;font-size:11px;-moz-appearance:textfield;appearance:textfield}
+#tgtk-panel input.tgtk-batchamt[type=number]{width:78px;height:26px;padding:0 6px;font-size:11px;line-height:24px;box-sizing:border-box;-moz-appearance:textfield;appearance:textfield}
 #tgtk-panel input.tgtk-batchamt[type=number]::-webkit-outer-spin-button,#tgtk-panel input.tgtk-batchamt[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .tgtk-batchwan{flex:none;font-size:10px;line-height:1.5;color:#c9457d;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tgtk-batchbigwarn{font-size:11px;line-height:1.45;color:var(--tg-warn)}

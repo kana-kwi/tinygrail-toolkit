@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.29
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.30
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.29';
+  const TGTK_VERSION = '2.10.30';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -9154,11 +9154,13 @@
   let icoBatchSeq = 0;
   let icoBatchArmed = false;
   let icoBatchArmTimer = null;
-  function icoBatchWanText(v) {
-    const n = Math.floor(num(v));
-    if (!(n > 0)) return '';
+  function icoBatchWan(v) {
+    const n = Math.max(0, Math.floor(num(v)));
     const w = Math.round((n / 10000) * 100) / 100;
     return (Math.round(w) === w ? String(w) : w.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + 'w';
+  }
+  function icoBatchWanText(v) {
+    return Math.floor(num(v)) > 0 ? icoBatchWan(v) : '';
   }
   function icoBatchDisarm() {
     icoBatchArmed = false;
@@ -9299,7 +9301,7 @@
       const amt = h('input', {
         type: 'number', class: 'tgtk-batchamt', 'data-bico': row.id,
         min: '5000', step: '1000', inputmode: 'numeric',
-        placeholder: '手动注资（≥5000）',
+        placeholder: '≥5000',
       });
       amt.hidden = true;
       const wan = h('span', { class: 'tgtk-batchwan', 'data-bico': row.id, title: '折算为万（w）' }, '');
@@ -9517,7 +9519,7 @@
         pv.textContent = '';
         pv.appendChild(
           h('div', { class: 'tgtk-batchpvtitle' },
-            `注资预览（${sel.items.length} 只，合计 ₵${fmt(total)} · 余额 ₵${fmt(balInfo.bal)}）`)
+            `注资预览（${sel.items.length} 只，合计 ${icoBatchWan(total)} · 余额 ${icoBatchWan(balInfo.bal)}）`)
         );
         if (balInfo.bal < total) {
           pv.appendChild(h('div', { class: 'tgtk-batchpvskip' }, '余额不足：执行时按下面顺序补到余额用完为止'));
@@ -26645,9 +26647,10 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchrow2{display:flex;align-items:center;gap:5px}
 .tgtk-batchrow2 .tgtk-mute{color:var(--tg-mute);font-size:11px}
+#tgtk-panel .tgtk-batchrow2 select{height:26px;padding:0 4px;font-size:11px;box-sizing:border-box}
 .tgtk-batchmode{max-width:118px}
 .tgtk-batchlv{width:60px}
-#tgtk-panel input.tgtk-batchamt[type=number]{width:96px;padding:3px 6px;font-size:11px;-moz-appearance:textfield;appearance:textfield}
+#tgtk-panel input.tgtk-batchamt[type=number]{width:78px;height:26px;padding:0 6px;font-size:11px;line-height:24px;box-sizing:border-box;-moz-appearance:textfield;appearance:textfield}
 #tgtk-panel input.tgtk-batchamt[type=number]::-webkit-outer-spin-button,#tgtk-panel input.tgtk-batchamt[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .tgtk-batchwan{flex:none;font-size:10px;line-height:1.5;color:#c9457d;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tgtk-batchbigwarn{font-size:11px;line-height:1.45;color:var(--tg-warn)}
