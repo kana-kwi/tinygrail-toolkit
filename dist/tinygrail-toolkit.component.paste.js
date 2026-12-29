@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.20
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.21
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.20';
+  const TGTK_VERSION = '2.10.21';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -176,7 +176,7 @@
     sdAmount: '', // 数量（'' = 不设上限，把队列里的燃料全部用完）
     sdQuery: '',
     sdSortAsc: false, // 燃料候选排序：false = 持股从多到少，true = 从少到多
-    icoCfg: {}, // { [icoId]: { lv, on, cid, name, end, res, at } } 自动注资计划（只存本机，不参与任何同步）
+    icoCfg: {}, // 自动注资计划按游戏账号分桶：{ [uid]: { [icoId]: { lv, on, cid, name, end, uid, res, at } } }（只存本机，不参与任何同步；旧扁平结构首次访问自动迁移）
     icoAdvance: 1, // 结束前多少分钟开始自动补款（只存本机，提前设大一点，关机也不怕）
     icoOwner: '', // 自动注资执行设备 id：只让一台设备真正补款（计划模板可同步，执行权只归 owner；空 = 兼容旧版/未指定）
     gxAuction: true, // 角色页显示拍卖底价 / 数量 / 我的出价
@@ -901,13 +901,17 @@
         if (S.icoOwner) {
           const me = icoDeviceId();
           if (me && S.icoOwner !== me) {
-            const cfg = S.icoCfg || {};
-            Object.keys(cfg).forEach((id) => {
-              const c = cfg[id];
-              if (c && c.on) {
-                cfg[id] = Object.assign({}, c, { on: false, claimAt: 0, res: '自动注资已切换到另一台设备执行' });
-                icoOff = true;
-              }
+            const root = icoCfgRoot();
+            Object.keys(root).forEach((uk) => {
+              const b = root[uk];
+              if (!b || typeof b !== 'object' || Array.isArray(b)) return;
+              Object.keys(b).forEach((id) => {
+                const c = b[id];
+                if (c && c.on) {
+                  b[id] = Object.assign({}, c, { on: false, claimAt: 0, res: '自动注资已切换到另一台设备执行' });
+                  icoOff = true;
+                }
+              });
             });
           }
         }
@@ -8711,9 +8715,91 @@
     const hms = `${p(Math.floor((s % 86400) / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
     return d ? `${d}天 ${hms}` : hms;
   }
+  function icoCfgSaveRaw() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {}
+  }
+  function icoAcctAliases() {
+    const out = [];
+    const add = (k) => { if (k && out.indexOf(k) < 0) out.push(k); };
+    try {
+      const m = (typeof TGT !== 'undefined' && TGT.me) || null;
+      if (m) {
+        if (m.id) add('id:' + String(m.id));
+        if (m.name) add('name:' + String(m.name).toLowerCase());
+      }
+    } catch (e) {}
+    try {
+      const c = (typeof tgCachedMe === 'function' ? tgCachedMe() : null) || {};
+      if (c.id) add('id:' + String(c.id));
+      if (c.name) add('name:' + String(c.name).toLowerCase());
+    } catch (e) {}
+    try {
+      const g = (typeof guessedUsername === 'function' ? guessedUsername() : '') || '';
+      if (g) add('name:' + String(g).toLowerCase());
+    } catch (e) {}
+    return out;
+  }
+  function icoCfgRoot() {
+    if (!S.icoCfg || typeof S.icoCfg !== 'object' || Array.isArray(S.icoCfg)) S.icoCfg = {};
+    const root = S.icoCfg;
+    let dirty = false;
+    const legacy = Object.keys(root).filter((k) => /^\d+$/.test(k) && root[k] && typeof root[k] === 'object' && !Array.isArray(root[k]));
+    if (legacy.length) {
+      const keys = icoAcctAliases();
+      const cur = keys[0] || '_';
+      legacy.forEach((id) => {
+        const c = root[id];
+        const uid = String(c.uid || '') || cur;
+        let bucket = root[uid];
+        if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) bucket = root[uid] = {};
+        if (!bucket[id]) bucket[id] = c;
+        delete root[id];
+      });
+      dirty = true;
+    }
+    Object.keys(root).forEach((k) => {
+      if (!root[k] || typeof root[k] !== 'object' || Array.isArray(root[k])) { delete root[k]; dirty = true; }
+    });
+    if (dirty) icoCfgSaveRaw();
+    return root;
+  }
+  function icoBucket() {
+    const root = icoCfgRoot();
+    const realKeys = icoAcctAliases();
+    let use = '';
+    for (const k of realKeys) {
+      if (root[k] && typeof root[k] === 'object' && !Array.isArray(root[k])) { use = k; break; }
+    }
+    if (!use) use = realKeys[0] || '_';
+    const merge = realKeys.filter((k) => k !== use);
+    if (use !== '_') merge.push('_');
+    let bucket = root[use];
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) bucket = root[use] = {};
+    let dirty = false;
+    merge.forEach((k) => {
+      const b = root[k];
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return;
+      Object.keys(b).forEach((id) => {
+        const inc = b[id];
+        if (!inc || typeof inc !== 'object') return;
+        const cur = bucket[id];
+        if (!cur) bucket[id] = inc;
+        else if ((Number(inc.at) || 0) > (Number(cur.at) || 0)) bucket[id] = Object.assign({}, cur, inc);
+      });
+      delete root[k];
+      dirty = true;
+    });
+    if (dirty) icoCfgSaveRaw();
+    return bucket;
+  }
   function icoCfgOf(id) {
-    const c = (S.icoCfg || {})[String(id)];
+    const c = icoBucket()[String(id)];
     return c && typeof c === 'object' ? c : null;
+  }
+  function icoSetCfg(id, cfg) {
+    const b = icoBucket();
+    if (cfg) b[String(id)] = cfg;
+    else delete b[String(id)];
   }
   const ICO_DEV_KEY = 'tgtk:device:v1';
   function icoDeviceId() {
@@ -8745,7 +8831,7 @@
   }
   function icoTemplates() {
     const src = {};
-    const cfg = (S && S.icoCfg) || {};
+    const cfg = icoBucket();
     Object.keys(cfg).forEach((id) => { if (cfg[id] && typeof cfg[id] === 'object') src[String(id)] = cfg[id]; });
     return icoTplClean(src);
   }
@@ -8753,13 +8839,14 @@
     const tpl = icoTplClean(raw);
     const ids = Object.keys(tpl);
     if (!ids.length) return false;
-    const cfg = (S.icoCfg = (S.icoCfg && typeof S.icoCfg === 'object' && !Array.isArray(S.icoCfg)) ? S.icoCfg : {});
+    const cfg = icoBucket();
+    const uid = icoAccountKey();
     let changed = false;
     ids.forEach((id) => {
       const t = tpl[id];
       const cur = cfg[id];
       if (!cur || typeof cur !== 'object') {
-        cfg[id] = { lv: t.lv, on: false, cid: t.cid, name: t.name, end: t.end, res: '同步来的计划模板（未开启，点「自动注资」手动启用）', at: t.at };
+        cfg[id] = { lv: t.lv, on: false, cid: t.cid, name: t.name, end: t.end, uid: uid, res: '同步来的计划模板（未开启，点「自动注资」手动启用）', at: t.at };
         changed = true;
         return;
       }
@@ -8871,12 +8958,13 @@
       icoRows = buildRows(market);
       icoLoaded = true;
       let patched = false;
-      Object.keys(S.icoCfg || {}).forEach((id) => {
-        const c = S.icoCfg[id] || {};
+      const curIcoCfg = icoBucket();
+      Object.keys(curIcoCfg).forEach((id) => {
+        const c = curIcoCfg[id] || {};
         const r = icoRows.find((x) => x.icoId === String(id));
         if (!r) return;
         if (c.cid === r.cid && c.end === r.end && c.name === (r.name || c.name)) return;
-        S.icoCfg[id] = Object.assign({}, c, { cid: r.cid, end: r.end, name: r.name || c.name || '', at: Date.now() });
+        curIcoCfg[id] = Object.assign({}, c, { cid: r.cid, end: r.end, name: r.name || c.name || '', at: Date.now() });
         patched = true;
       });
       if (patched) persist();
@@ -8922,6 +9010,11 @@
             'div',
             { class: 'tgtk-icotop' },
             h('span', { class: 'tgtk-name', title: `#${r.cid}` }, r.name || charaName(r.cid)),
+            h(
+              'span',
+              { class: 'tgtk-icohint', title: '按官方对照表推算：这是该 ICO 等级上市后的角色等级' },
+              `上市 Lv${icoListedLevel(target)}`
+            ),
             h('span', { class: 'tgtk-ico-left', 'data-end': r.end }, icoLeftText(r.end))
           ),
           h(
@@ -8935,11 +9028,6 @@
             { class: 'tgtk-icoline' },
             h('span', { class: 'tgtk-mute' }, '目标'),
             sel,
-            h(
-              'span',
-              { class: 'tgtk-icohint', title: '按官方对照表推算：这是该 ICO 等级上市后的角色等级' },
-              `上市 Lv${icoListedLevel(target)}`
-            ),
             h(
               'button',
               {
@@ -8962,7 +9050,7 @@
   function icoPlans() {
     const out = [];
     if (!icoCanExec()) return out;
-    const cfg = S.icoCfg || {};
+    const cfg = icoBucket();
     Object.keys(cfg).forEach((id) => {
       const c = cfg[id];
       if (!c || !c.on) return;
@@ -8982,7 +9070,7 @@
   }
   function icoFinish(id, level, msg) {
     const cfg = icoCfgOf(id) || {};
-    S.icoCfg[String(id)] = Object.assign({}, cfg, { on: false, res: msg, doneAt: Date.now(), claimAt: 0 });
+    icoSetCfg(String(id), Object.assign({}, cfg, { on: false, res: msg, doneAt: Date.now(), claimAt: 0 }));
     icoDone.add(String(id));
     persist();
     pushIcoLog(level, msg);
@@ -8993,7 +9081,7 @@
     const cfg = icoCfgOf(id) || {};
     const name = (r && (r.name || charaName(r.cid))) || cfg.name || '#' + id;
     if (cfg.on) {
-      S.icoCfg[String(id)] = Object.assign({}, cfg, { on: false, res: '' });
+      icoSetCfg(String(id), Object.assign({}, cfg, { on: false, res: '' }));
       persist();
       renderIco();
       pushIcoLog('warn', `已停止「${name}」的自动注资`);
@@ -9007,7 +9095,7 @@
       S.icoOwner = me;
       pushIcoLog('info', '自动注资执行已切换到本机；另一台设备同步后会自动停止');
     }
-    S.icoCfg[String(id)] = {
+    icoSetCfg(String(id), {
       lv: lv,
       on: true,
       cid: String((r && r.cid) || cfg.cid || ''),
@@ -9016,7 +9104,7 @@
       uid: icoAccountKey(),
       res: '',
       at: Date.now(),
-    };
+    });
     persist();
     icoDone.delete(String(id));
     renderIco();
@@ -9032,6 +9120,200 @@
       return { bal: num(v && v.Balance), id: id, name: name };
     } catch (e) {
       return null;
+    }
+  }
+  let icoBatchPending = null; // { items, skipped, bal, total } 首次点击后的报价，8 秒内再点确认
+  let icoBatchArmTimer = 0;
+  let icoBatchBusy = false;
+  function icoBatchResetBtn() {
+    if (icoBatchArmTimer) { clearTimeout(icoBatchArmTimer); icoBatchArmTimer = 0; }
+    if (els && els.icoBatch) {
+      els.icoBatch.disabled = false;
+      els.icoBatch.textContent = '一键注资';
+    }
+  }
+  async function icoBatchQuote() {
+    const rows = (icoRows || []).filter((r) => r && r.icoId && r.cid);
+    const liveMap = new Map();
+    await Promise.all(
+      rows.map(async (r) => {
+        try { liveMap.set(String(r.icoId), await icoLive(r.cid)); } catch (e) {}
+      })
+    );
+    const items = [];
+    const skipped = [];
+    rows.forEach((r) => {
+      const id = String(r.icoId);
+      const nm = r.name || charaName(r.cid) || '#' + r.cid;
+      const live = liveMap.get(id);
+      const cfg = icoCfgOf(id) || {};
+      const curLv = icoLevel(r.total, r.users);
+      const sel = els && els.icoList ? els.icoList.querySelector(`.tgtk-icosel[data-ico="${id}"]`) : null;
+      const target = Math.max(1, Math.min(20, num(sel && sel.value) || num(cfg.lv) || curLv + 1));
+      if (!live) { skipped.push({ name: nm, why: '状态读取失败' }); return; }
+      if (live.listed) { skipped.push({ name: nm, why: '已结束' }); return; }
+      const lv = icoLevel(live.total, live.users);
+      if (lv >= target) { skipped.push({ name: nm, why: '已达 Lv' + lv }); return; }
+      if (live.users < icoNeedUsers(target)) {
+        skipped.push({ name: nm, why: `人数不足（${fmt(live.users)} < ${icoNeedUsers(target)}）` });
+        return;
+      }
+      let need = Math.ceil(icoNeedTotal(target) - live.total);
+      if (need <= 0) { skipped.push({ name: nm, why: '资金已够' }); return; }
+      need = Math.max(need, ICO_MIN_JOIN);
+      items.push({ id: id, cid: r.cid, target: target, need: need, name: nm });
+    });
+    const balInfo = await icoBalance();
+    return {
+      items: items,
+      skipped: skipped,
+      bal: balInfo ? balInfo.bal : null,
+      total: items.reduce((s, x) => s + x.need, 0),
+    };
+  }
+  async function icoBatchClick() {
+    if (icoBatchBusy) return;
+    if (icoBatchPending) {
+      const p = icoBatchPending;
+      icoBatchPending = null;
+      if (icoBatchArmTimer) { clearTimeout(icoBatchArmTimer); icoBatchArmTimer = 0; }
+      await icoBatchExecute(p);
+      return;
+    }
+    if (!icoRows.length) {
+      setIcoStatus('先点「读取 ICO」');
+      return;
+    }
+    icoBatchBusy = true;
+    if (els && els.icoBatch) {
+      els.icoBatch.disabled = true;
+      els.icoBatch.textContent = '计算中…';
+    }
+    setIcoStatus('正在核对各 ICO 当前进度…');
+    try {
+      const q = await icoBatchQuote();
+      if (!q.items.length) {
+        icoBatchResetBtn();
+        const why = q.skipped.slice(0, 3).map((x) => `「${x.name}」${x.why}`).join('；');
+        const msg = '没有需要注资的 ICO（都已达到目标等级）' + (why ? '：' + why : '');
+        setIcoStatus(msg);
+        pushIcoLog('info', msg);
+        return;
+      }
+      icoBatchPending = q;
+      const lack =
+        q.bal === null
+          ? '；余额读取失败'
+          : q.bal < q.total
+            ? `；余额 ₵${fmt(q.bal)} 不足，将按列表顺序补到余额用完`
+            : `；余额 ₵${fmt(q.bal)}`;
+      const msg = `一键注资：${q.items.length} 只未达目标，合计约 ₵${fmt(q.total)}${lack}。再点一次「确认注资」开始（8 秒内有效）`;
+      setIcoStatus(msg);
+      pushIcoLog('info', '一键注资待确认：' + q.items.map((x) => `「${x.name}」→Lv${x.target} 约₵${fmt(x.need)}`).join('，'));
+      if (els && els.icoBatch) {
+        els.icoBatch.disabled = false;
+        els.icoBatch.textContent = '确认注资';
+      }
+      icoBatchArmTimer = setTimeout(() => {
+        if (!icoBatchPending) return;
+        icoBatchPending = null;
+        icoBatchResetBtn();
+        setIcoStatus('一键注资已取消（超过 8 秒未确认）');
+      }, 8000);
+    } catch (e) {
+      icoBatchResetBtn();
+      setIcoStatus('一键注资计算失败：' + (e && e.message ? e.message : e));
+    } finally {
+      icoBatchBusy = false;
+    }
+  }
+  async function icoBatchExecute(p) {
+    if (icoBatchBusy) return;
+    icoBatchBusy = true;
+    if (els && els.icoBatch) {
+      els.icoBatch.disabled = true;
+      els.icoBatch.textContent = '注资中…';
+    }
+    let okN = 0, okSum = 0, failN = 0, skipN = 0;
+    const details = [];
+    try {
+      const balInfo = await icoBalance();
+      if (!balInfo) {
+        icoBatchResetBtn();
+        setIcoStatus('一键注资失败：读不到账户余额');
+        return;
+      }
+      let leftBal = balInfo.bal;
+      for (const it of p.items) {
+        let live = null;
+        try { live = await icoLive(it.cid); } catch (e) {}
+        if (!live) {
+          skipN++;
+          details.push(`「${it.name}」状态读取失败`);
+          pushIcoLog('warn', `「${it.name}」跳过：状态读取失败`);
+          continue;
+        }
+        if (live.listed) {
+          skipN++;
+          details.push(`「${it.name}」已结束`);
+          pushIcoLog('warn', `「${it.name}」跳过：ICO 已结束`);
+          continue;
+        }
+        const lv = icoLevel(live.total, live.users);
+        if (lv >= it.target) {
+          skipN++;
+          pushIcoLog('info', `「${it.name}」已达 Lv${lv}，跳过`);
+          continue;
+        }
+        if (live.users < icoNeedUsers(it.target)) {
+          skipN++;
+          details.push(`「${it.name}」人数不足`);
+          pushIcoLog('warn', `「${it.name}」跳过：人数 ${fmt(live.users)} < ${icoNeedUsers(it.target)}，补钱也升不上 Lv${it.target}`);
+          continue;
+        }
+        let need = Math.ceil(icoNeedTotal(it.target) - live.total);
+        if (need <= 0) {
+          skipN++;
+          pushIcoLog('info', `「${it.name}」资金已够 Lv${it.target}，跳过`);
+          continue;
+        }
+        need = Math.max(need, ICO_MIN_JOIN);
+        if (leftBal < need) {
+          skipN++;
+          details.push(`「${it.name}」余额不足`);
+          pushIcoLog('warn', `「${it.name}」需 ₵${fmt(need)}，余额只剩 ₵${fmt(leftBal)}，跳过`);
+          continue;
+        }
+        try {
+          await api(`chara/join/${live.icoId || it.id}/${need}`, { method: 'POST', body: '{}' });
+          leftBal -= need;
+          okN++;
+          okSum += need;
+          details.push(`「${it.name}」₵${fmt(need)}→Lv${it.target}`);
+          pushIcoLog('ok', `「${it.name}」一键注资 ₵${fmt(need)} → 目标 Lv${it.target}`);
+        } catch (e) {
+          failN++;
+          const em = e && e.message ? e.message : String(e);
+          details.push(`「${it.name}」失败：${em}`);
+          pushIcoLog('fail', `「${it.name}」注资失败：${em}`);
+        }
+      }
+      const msg =
+        `一键注资完成：成功 ${okN} 只` +
+        (okN ? ' ₵' + fmt(okSum) : '') +
+        (skipN ? ` · 跳过 ${skipN} 只` : '') +
+        (failN ? ` · 失败 ${failN} 只` : '');
+      setIcoStatus(msg);
+      pushIcoLog(okN ? 'ok' : 'warn', msg + (details.length ? '：' + details.join('；') : ''));
+      if (S.tab === 'ico') await loadIco(true);
+      setIcoStatus(msg); // 静默刷新会把状态行改成「进行中 N 个」，这里恢复汇总
+    } catch (e) {
+      setIcoStatus('一键注资出错：' + (e && e.message ? e.message : e));
+      pushIcoLog('fail', '一键注资出错：' + (e && e.message ? e.message : e));
+    } finally {
+      icoBatchPending = null;
+      icoBatchBusy = false;
+      icoBatchResetBtn();
     }
   }
   let icoTimer = null;
@@ -9144,7 +9426,7 @@
           continue;
         }
         const cfg = icoCfgOf(p.id) || {};
-        S.icoCfg[p.id] = Object.assign({}, cfg, { end: v.end, at: Date.now() });
+        icoSetCfg(p.id, Object.assign({}, cfg, { end: v.end, at: Date.now() }));
         persist();
         if (icoEndMs({ end: v.end }) - Date.now() <= adv) {
           const i = due.findIndex((x) => x.id === p.id);
@@ -9177,16 +9459,16 @@
         if (pcfg.on) {
           if (pcfg.uid) {
             if (!acctKey || !icoAcctMatch(pcfg.uid, acct)) {
-              S.icoCfg[p.id] = Object.assign({}, pcfg, {
+              icoSetCfg(p.id, Object.assign({}, pcfg, {
                 on: false, claimAt: 0,
                 res: '当前登录的游戏账号与开启自动注资时不一致，已暂停（请在本机重新开启）',
-              });
+              }));
               persist();
               pushIcoLog('warn', `「${p.name}」自动注资已暂停：当前登录的游戏账号与开启时不一致`);
               continue;
             }
           } else if (acctKey) {
-            S.icoCfg[p.id] = Object.assign({}, pcfg, { uid: acctKey });
+            icoSetCfg(p.id, Object.assign({}, pcfg, { uid: acctKey }));
             persist();
           }
         }
@@ -9220,7 +9502,7 @@
           const cur2 = icoCfgOf(p.id) || {};
           if (!cur2.on || icoDone.has(p.id)) return { skip: true };
           if (cur2.uid && !icoAcctMatch(cur2.uid, acct)) return { skip: true };
-          S.icoCfg[p.id] = Object.assign({}, cur2, { claimAt: Date.now() });
+          icoSetCfg(p.id, Object.assign({}, cur2, { claimAt: Date.now() }));
           persist();
           try {
             await api(`chara/join/${v.icoId || p.id}/${need}`, { method: 'POST', body: '{}' });
@@ -10994,12 +11276,11 @@
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
       h('div', { class: 'tgtk-note' },
-        '同步码含收藏、置顶/置底名单、常用设置（不含 GitHub Token，也不含云同步方式 / 接口地址 / Gist ID / 自动开关；导入同步码不会改动本机云同步设置，换设备后请手动填写；同步码只导自己的设备，别公开）；Gist / 自定义接口需自备只勾 gist 权限的 GitHub token（或支持 GET 读 / PUT 写的地址）。' +
-        'ICO 自动注资：只同步「目标等级 / 角色 / 结束时间」的计划模板（不含开启状态），导入后默认关闭，必须在本机手动点「自动注资」才会执行；「结束前多少分钟」只存本机。多设备时只有一台执行设备真正补款（可在 ICO 页切换），另一台同步后自动停用本机计划。每条计划绑定开启时的游戏账号，每次注资前会重新核验当前登录账号，不一致即暂停并关闭计划。' +
-        '两边都能用时（Bangumi 组件 + 已配 Gist / 接口）双向镜像：收藏按项时间取新、单边独有保留（只有删除墓碑才删），置顶 / 置底 / 每行个数与常用设置按快照时间取新；每次上传前先拉该通道合并，再把条目时间刷成当前时间上传（最后上传的设备为准）。' +
-        '只配了 Gist / 接口（或油猴版）就只走那条通道；只配了组件云设置（仅同步码方式）就只走云设置。' +
-        '在任一设备删除收藏会经墓碑同步到其它设备，被云端删除同步删掉时这里会出现提示条，可点「撤销上次云端删除」恢复。' +
-        '「以 Gist 覆盖本机」会丢弃本机独有收藏 / 置顶 / 设置，点两次确认后才执行；覆盖后会把这份回写到另一端。')));
+        '· 同步码：只带收藏、置顶/置底、常用设置；不含 Token 和云同步配置（方式 / 地址 / Gist ID / 自动开关），换设备时请手动填写。',
+        h('br'),
+        '· 云同步：Gist / 接口与 Bangumi 云设置自动双向同步（改完稍等片刻或打开面板）。删除会同步到所有设备，删错了可点「撤销上次云端删除」；「以 Gist 覆盖本机」会丢弃本机独有项。',
+        h('br'),
+        '· ICO：自动注资计划按游戏账号分开存在本机，只同步模板（导入默认关闭，需本机点「自动注资」）；多设备只一台执行；也可用「一键注资」手动批量补款。')));
     const favSiteInfo = h('div', { class: 'tgtk-favsiteinfo' });
     const bFavSiteMerge = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button' }, '并入（只增不减）');
     const bFavSiteOver = h('button', { class: 'tgtk-btn tgtk-danger', type: 'button' }, '以工具箱为准覆盖');
@@ -11423,6 +11704,10 @@
       sdBox
     );
     const icoLoad = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button', style: 'margin-left:auto' }, '读取 ICO');
+    const icoBatch = h('button', {
+      class: 'tgtk-btn', type: 'button',
+      title: '按每行选中的目标等级，一次给所有未达标的 ICO 补款（点两次确认）',
+    }, '一键注资');
     const icoAdv = h('input', {
       id: 'tgtk-icoadv',
       type: 'number',
@@ -11449,7 +11734,8 @@
         { class: 'tgtk-line' },
         h('span', { class: 'tgtk-label' }, '补款'),
         h('span', { class: 'tgtk-inline' }, h('i', null, '结束前'), icoAdv, h('i', null, '分钟')),
-        icoLoad
+        icoLoad,
+        icoBatch
       ),
       icoOwnerRow,
       icoStat,
@@ -12721,6 +13007,7 @@
       sdEst,
       sdLog,
       icoLoad,
+      icoBatch,
       icoStat,
       icoList,
       icoLog,
@@ -14002,6 +14289,7 @@
       runStardust();
     });
     icoLoad.addEventListener('click', () => loadIco());
+    icoBatch.addEventListener('click', () => { icoBatchClick().catch(() => {}); });
     icoOwnerBtnEl2.addEventListener('click', () => {
       const me = icoDeviceId();
       if (!me) return;
@@ -14029,7 +14317,7 @@
       const id = String(sel.getAttribute('data-ico'));
       const cfg = icoCfgOf(id) || {};
       const lv = Math.max(1, Math.min(20, num(sel.value) || 1));
-      S.icoCfg[id] = Object.assign({}, cfg, { lv: lv, at: Date.now() });
+      icoSetCfg(id, Object.assign({}, cfg, { lv: lv, at: Date.now() }));
       persist();
       if (cfg.on) {
         pushIcoLog('info', `目标等级改为 Lv${lv}`);
@@ -26007,6 +26295,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-icoline .tgtk-mute{color:var(--tg-mute);font-size:11px}
 .tgtk-icosel{width:74px;padding:3px 6px;font-size:11px}
 .tgtk-icohint{flex:none;font-size:11px;line-height:1.6;color:var(--tg-accent-fg);white-space:nowrap}
+.tgtk-icotop .tgtk-icohint{margin-right:auto}
 .tgtk-icolv{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;
   background:rgba(228,111,161,.16);border:1px solid rgba(228,111,161,.45);
   color:#c9457d;font-size:11px;line-height:16px;vertical-align:1px;white-space:nowrap}
