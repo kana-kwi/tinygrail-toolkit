@@ -658,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.26（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.27（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -741,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.26';
+  const TGTK_VERSION = '2.10.27';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -11403,7 +11403,7 @@
           h(
             'div',
             { class: 'tgtk-icotop' },
-            h('span', { class: 'tgtk-name', title: `#${r.cid}` }, r.name || charaName(r.cid)),
+            charaLink(r.cid, r.name || charaName(r.cid)),
             h(
               'span',
               { class: 'tgtk-icohint', title: '按官方对照表推算：这是该 ICO 等级上市后的角色等级' },

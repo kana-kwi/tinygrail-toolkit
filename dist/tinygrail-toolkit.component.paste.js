@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.26
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.27
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.26';
+  const TGTK_VERSION = '2.10.27';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -9032,7 +9032,7 @@
           h(
             'div',
             { class: 'tgtk-icotop' },
-            h('span', { class: 'tgtk-name', title: `#${r.cid}` }, r.name || charaName(r.cid)),
+            charaLink(r.cid, r.name || charaName(r.cid)),
             h(
               'span',
               { class: 'tgtk-icohint', title: '按官方对照表推算：这是该 ICO 等级上市后的角色等级' },
