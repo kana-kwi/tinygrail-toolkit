@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.23
+// @version      2.10.24
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.23';
+  const TGTK_VERSION = '2.10.24';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -8808,7 +8808,7 @@
           }
         } catch (e) {}
       }
-      const buildRows = (market) => {
+      const buildRows = (market, mineMap) => {
         const byId = new Map();
         market.forEach((x) => {
           if (x && x.Id !== undefined && x.Id !== null) byId.set(String(x.Id), x);
@@ -8824,14 +8824,21 @@
               end: x.End || m.End || '',
               total: num(m.Total) || num(x.Total),
               users: num(m.Users) || num(x.Users),
-              mine: num(x.Amount || x.UserAmount || 0),
+              mine: mineMap && mineMap.has(String(x.Id || m.Id || '')) ? mineMap.get(String(x.Id || m.Id || '')) : num(x.State || x.Amount || x.UserAmount || 0),
             };
           })
           .filter((r) => r.icoId && r.cid && icoEndMs(r) > now)
           .sort((a, b) => icoEndMs(a) - icoEndMs(b));
       };
       // 资产接口先回来就先画（不等 200 条榜单）：募集额 / 人数先用手上的，榜单回来再校准
-      const early = buildRows([]);
+      const pMine = Promise.all(
+        arr.map(async (x) => {
+          const id = String((x && x.Id) || '');
+          if (!id) return null;
+          try { const v = await api('chara/initial/' + id); return [id, num(v && v.Amount)]; } catch (e) { return null; }
+        })
+      ).catch(() => []);
+      const early = buildRows([], null);
       if (early.length) {
         icoRows = early;
         icoLoaded = true;
@@ -8839,7 +8846,9 @@
         if (!silent) setIcoStatus('已读到 ' + early.length + ' 个进行中的 ICO，正在校准募集额 / 人数…');
       }
       const market = await pMarket;
-      icoRows = buildRows(market);
+      let mineMap = null;
+      try { mineMap = new Map((await pMine).filter(Boolean)); } catch (e) {}
+      icoRows = buildRows(market, mineMap);
       icoLoaded = true;
       // 老版本的计划只存了 { lv, on }，顺手把 cid / 结束时间 / 名字补进去，
       // 之后即使不打开 ICO 页也能独立判断该不该补款。
@@ -8919,7 +8928,8 @@
           h(
             'div',
             { class: 'tgtk-icosub' },
-            `Lv${lv} · ₵${fmt(r.total)} · ${fmt(r.users)} 人 · 我已注 ₵${fmt(r.mine || 0)}`
+            `Lv${lv} · ₵${fmt(r.total)} · ${fmt(r.users)} 人 · `,
+            h('span', { class: 'tgtk-icomine', title: '你在这个 ICO 已投入的金额，注意别多注' }, `已注 ₵${fmt(r.mine || 0)}`)
           ),
           !on && cfg.res ? h('div', { class: 'tgtk-icores' }, cfg.res) : null,
           h(
@@ -9233,13 +9243,22 @@
     try {
       const rows = (icoRows || []).filter((r) => r && r.icoId && r.cid);
       const liveMap = new Map();
-      await Promise.all(
-        rows.map(async (r) => {
-          try { liveMap.set(String(r.icoId), await icoLive(r.cid)); } catch (e) {}
-        })
-      );
+      const mineLive = new Map();
       const pBal = icoBalance();
       const pAssets = api('chara/user/assets/0/true').catch(() => null);
+      await Promise.all(
+        rows.map(async (r) => {
+          const id = String(r.icoId);
+          try {
+            const [live, inv] = await Promise.all([
+              icoLive(r.cid),
+              api('chara/initial/' + id).catch(() => null),
+            ]);
+            liveMap.set(id, live);
+            if (inv && inv.Amount !== undefined && inv.Amount !== null) mineLive.set(id, num(inv.Amount));
+          } catch (e) {}
+        })
+      );
       const balInfo = await pBal;
       const assetInfo = await pAssets;
       if (seq !== icoBatchSeq || !icoBatchOpen) return;
@@ -9247,7 +9266,7 @@
       const mineMap = new Map();
       try {
         ((assetInfo && assetInfo.Initials) || []).forEach((x) => {
-          if (x && x.Id !== undefined && x.Id !== null) mineMap.set(String(x.Id), num(x.Amount || x.UserAmount || 0));
+          if (x && x.Id !== undefined && x.Id !== null) mineMap.set(String(x.Id), num(x.State || x.Amount || x.UserAmount || 0));
         });
       } catch (e) {}
       icoBatchRows = rows.map((r) => {
@@ -9264,7 +9283,7 @@
           id: id, cid: r.cid, icoId: liveOk && live.icoId ? String(live.icoId) : id,
           name: r.name || charaName(r.cid) || '#' + r.cid,
           curLv: curLv, total: total, users: users,
-          mine: mineMap.has(id) ? mineMap.get(id) : num(r.mine),
+          mine: mineLive.has(id) ? mineLive.get(id) : (mineMap.has(id) ? mineMap.get(id) : num(r.mine)),
           live: !!live, listed: !!(live && live.listed), target: target,
         };
       });
@@ -23576,7 +23595,8 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
 .tgtk-batchcb{flex:none;margin:0}
 .tgtk-batchname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--tg-fg)}
 .tgtk-batchstat{flex:none;margin-left:auto;color:var(--tg-mute);font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.tgtk-batchmine{flex:none;font-size:10px;line-height:1.5;color:var(--tg-accent-fg);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tgtk-batchmine{flex:none;font-size:10px;line-height:1.5;color:var(--tg-link);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tgtk-icomine{color:var(--tg-link)}
 .tgtk-batchoff .tgtk-batchstat,.tgtk-batchstat.tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchrow2{display:flex;align-items:center;gap:5px}
