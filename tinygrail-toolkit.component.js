@@ -658,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.22（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.24（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -741,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.22';
+  const TGTK_VERSION = '2.10.24';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -1261,6 +1261,7 @@
     if (!els.panel.hidden) els.panel.hidden = true;
     try { hideCharaSuggest(); hideFavPop(); hideMovePop(); setNoteMode(false); } catch (e) {}
     try { hsacSuspend(); } catch (e) {}
+    try { icoBatchClosePanel(); } catch (e) {}
   }
   function showPanelLocal(opts) {
     if (!els) buildUI();
@@ -11525,10 +11526,10 @@
     }
   }
 
-  /* ---- 一键注资（手动批量）：先勾选 + 设方式（补到目标等级 / 手动金额）→ 预览 → 确认执行 ---- */
+  /* ---- 一键注资（手动批量）：独立二级面板；勾选 + 每行可调目标等级 + 模式（补到等级 / 手动金额）→ 预览 → 确认执行 ---- */
   let icoBatchOpen = false;
   let icoBatchBusy = false;
-  let icoBatchRows = []; // 打开面板时核对的最新状态：[{ id, cid, icoId, name, curLv, target, need, ok, why }]
+  let icoBatchRows = []; // 打开面板时核对的最新状态：[{ id, cid, icoId, name, curLv, total, users, live, listed, target }]
   let icoBatchBal = null;
   let icoBatchPlan = null; // 预览通过后的执行计划：{ items: [...], skipped: [...], total, bal }
   let icoBatchSeq = 0;
@@ -11540,6 +11541,7 @@
     icoBatchBal = null;
     icoBatchSeq++;
     if (els && els.icoBatchBox) els.icoBatchBox.hidden = true;
+    if (els && els.views && els.views.ico) els.views.ico.classList.remove("tgtk-icobatch-on");
     if (els && els.icoBatch) els.icoBatch.textContent = '一键注资';
     if (els && els.icoBatchList) els.icoBatchList.textContent = '';
     if (els && els.icoBatchSum) els.icoBatchSum.textContent = '';
@@ -11551,6 +11553,23 @@
     if (els && els.icoBatchPreview) { els.icoBatchPreview.hidden = true; els.icoBatchPreview.textContent = ''; }
     if (els && els.icoBatchRun) els.icoBatchRun.textContent = '预览注资';
   }
+  /** 某一行在指定目标等级下的可执行状态：人数不足只作提示，不拦注资（可以先注资再凑人数） */
+  function icoBatchRowState(row, target) {
+    const t = Math.max(1, Math.min(20, Math.floor(num(target)) || row.target || 1));
+    if (!row.live) return { target: t, ok: false, why: '状态读取失败', need: 0 };
+    if (row.listed) return { target: t, ok: false, why: '已结束', need: 0 };
+    if (row.curLv >= t) return { target: t, ok: false, why: `已达 Lv${row.curLv}`, need: 0 };
+    let need = Math.ceil(icoNeedTotal(t) - num(row.total));
+    if (need <= 0) return { target: t, ok: false, why: '资金已够', need: 0 };
+    need = Math.max(need, ICO_MIN_JOIN);
+    const needUsers = icoNeedUsers(t);
+    const usersShort = num(row.users) < needUsers;
+    return { target: t, ok: true, need: need, usersShort: usersShort, needUsers: needUsers };
+  }
+  function icoBatchStatText(row, st) {
+    if (!st.ok) return `Lv${row.curLv} · ${st.why}`;
+    return `Lv${row.curLv} · 还差 ₵${fmt(st.need)}` + (st.usersShort ? ` · 人数不足 ${fmt(row.users)}/${fmt(st.needUsers)}` : '');
+  }
   function icoBatchSelection() {
     const out = { items: [], skipped: [] };
     if (!els || !els.icoBatchList) return out;
@@ -11558,16 +11577,19 @@
       const cb = els.icoBatchList.querySelector(`.tgtk-batchcb[data-bico="${row.id}"]`);
       if (!cb || !cb.checked) return;
       const modeEl = els.icoBatchList.querySelector(`.tgtk-batchmode[data-bico="${row.id}"]`);
+      const lvEl = els.icoBatchList.querySelector(`.tgtk-batchlv[data-bico="${row.id}"]`);
       const amtEl = els.icoBatchList.querySelector(`.tgtk-batchamt[data-bico="${row.id}"]`);
       const mode = modeEl && modeEl.value === 'manual' ? 'manual' : 'target';
-      const base = { id: row.id, cid: row.cid, icoId: row.icoId, name: row.name, curLv: row.curLv, target: row.target, mode: mode };
+      const base = { id: row.id, cid: row.cid, icoId: row.icoId, name: row.name, curLv: row.curLv, mode: mode, users: row.users };
       if (mode === 'manual') {
         const amt = Math.floor(num(amtEl && amtEl.value));
         if (!(amt >= ICO_MIN_JOIN)) { out.skipped.push({ name: row.name, why: `手动金额需 ≥ ₵${fmt(ICO_MIN_JOIN)}` }); return; }
-        out.items.push(Object.assign({}, base, { need: amt, manual: true }));
+        out.items.push(Object.assign({}, base, { need: amt, manual: true, target: 0 }));
       } else {
-        if (!row.ok) { out.skipped.push({ name: row.name, why: row.why }); return; }
-        out.items.push(Object.assign({}, base, { need: row.need, manual: false }));
+        const lv = Math.floor(num(lvEl && lvEl.value)) || row.target;
+        const st = icoBatchRowState(row, lv);
+        if (!st.ok) { out.skipped.push({ name: row.name, why: st.why }); return; }
+        out.items.push(Object.assign({}, base, { target: st.target, need: st.need, manual: false, usersShort: st.usersShort, needUsers: st.needUsers }));
       }
     });
     return out;
@@ -11577,10 +11599,12 @@
     const sel = icoBatchSelection();
     const checkedN = sel.items.length + sel.skipped.length;
     const total = sel.items.reduce((s, x) => s + x.need, 0);
+    const shortN = sel.items.filter((x) => x.usersShort).length;
     if (els.icoBatchSum) {
-      if (!checkedN) els.icoBatchSum.textContent = '勾选要注资的 ICO；可用「全选 / 清空」或逐只勾选。';
+      if (!checkedN) els.icoBatchSum.textContent = '';
       else {
         let msg = `已选 ${checkedN} 只：` + (sel.items.length ? `预计 ₵${fmt(total)}` : '暂无有效项');
+        if (shortN) msg += ` · ${shortN} 只人数不足（可先注资）`;
         if (sel.skipped.length) msg += ` · ${sel.skipped.length} 项待修正/跳过`;
         if (icoBatchBal !== null) msg += ` · 余额 ₵${fmt(icoBatchBal)}`;
         els.icoBatchSum.textContent = msg;
@@ -11593,38 +11617,61 @@
     const list = els.icoBatchList;
     list.textContent = '';
     icoBatchRows.forEach((row) => {
+      const st0 = icoBatchRowState(row, row.target);
       const cb = h('input', { type: 'checkbox', class: 'tgtk-batchcb', 'data-bico': row.id });
       const mode = h(
         'select', { class: 'tgtk-batchmode', 'data-bico': row.id },
-        h('option', { value: 'target' }, `补到目标 Lv${row.target}`),
+        h('option', { value: 'target' }, '补到目标等级'),
         h('option', { value: 'manual' }, '手动金额')
       );
+      const lvSel = h('select', { class: 'tgtk-batchlv', 'data-bico': row.id, title: '要补到的目标等级（可直接在这里改）' });
+      for (let n = 1; n <= 20; n++) lvSel.appendChild(h('option', { value: String(n) }, `Lv${n}`));
+      lvSel.value = String(row.target);
       const amt = h('input', {
         type: 'number', class: 'tgtk-batchamt', 'data-bico': row.id,
         min: '5000', step: '1000', placeholder: '金额（≥5000）',
       });
       amt.hidden = true;
-      const statText = row.ok ? `Lv${row.curLv} · 还差 ₵${fmt(row.need)}` : `Lv${row.curLv} · ${row.why}`;
+      const stat = h(
+        'span',
+        { class: 'tgtk-batchstat' + (st0.ok && st0.usersShort ? ' tgtk-batchwarn' : ''), 'data-bico': row.id },
+        icoBatchStatText(row, st0)
+      );
       const item = h(
         'div',
-        { class: 'tgtk-batchitem' + (row.ok ? '' : ' tgtk-batchoff'), 'data-bico': row.id },
+        { class: 'tgtk-batchitem' + (st0.ok ? '' : ' tgtk-batchoff'), 'data-bico': row.id },
         h(
           'label',
           { class: 'tgtk-batchrow1' },
           cb,
           h('span', { class: 'tgtk-batchname', title: `#${row.cid}` }, row.name),
-          h('span', { class: 'tgtk-batchstat' }, statText)
+          stat
         ),
         h(
           'div',
           { class: 'tgtk-batchrow2' },
           h('span', { class: 'tgtk-mute' }, '方式'),
           mode,
+          h('span', { class: 'tgtk-mute tgtk-batchlvlab' }, '目标'),
+          lvSel,
           amt
         )
       );
       list.appendChild(item);
     });
+    const refreshRow = (row) => {
+      if (!row) return;
+      const item = list.querySelector(`.tgtk-batchitem[data-bico="${row.id}"]`);
+      if (!item) return;
+      const lvEl = item.querySelector('.tgtk-batchlv');
+      const st = icoBatchRowState(row, lvEl ? lvEl.value : row.target);
+      const statEl = item.querySelector('.tgtk-batchstat');
+      if (statEl) {
+        statEl.textContent = icoBatchStatText(row, st);
+        statEl.classList.toggle('tgtk-batchwarn', st.ok && !!st.usersShort);
+      }
+      item.classList.toggle('tgtk-batchoff', !st.ok);
+    };
     list.querySelectorAll('.tgtk-batchcb').forEach((cb) => {
       cb.addEventListener('change', () => { icoBatchInvalidatePreview(); icoBatchSyncUi(); });
     });
@@ -11633,7 +11680,22 @@
         const id = sel.getAttribute('data-bico');
         const item = list.querySelector(`.tgtk-batchitem[data-bico="${id}"]`);
         const amt = item && item.querySelector('.tgtk-batchamt');
-        if (amt) amt.hidden = sel.value !== 'manual';
+        const lvEl = item && item.querySelector('.tgtk-batchlv');
+        const lvLab = item && item.querySelector('.tgtk-batchlvlab');
+        const manual = sel.value === 'manual';
+        if (amt) amt.hidden = !manual;
+        if (lvEl) lvEl.hidden = manual;
+        if (lvLab) lvLab.hidden = manual;
+        icoBatchInvalidatePreview();
+        icoBatchSyncUi();
+      });
+    });
+    list.querySelectorAll('.tgtk-batchlv').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const id = sel.getAttribute('data-bico');
+        const row = icoBatchRows.find((r) => r.id === id);
+        if (row) row.target = Math.max(1, Math.min(20, Math.floor(num(sel.value)) || row.target));
+        refreshRow(row);
         icoBatchInvalidatePreview();
         icoBatchSyncUi();
       });
@@ -11662,6 +11724,7 @@
     const seq = ++icoBatchSeq;
     if (els.icoBatch) els.icoBatch.textContent = '收起一键注资';
     if (els.icoBatchBox) els.icoBatchBox.hidden = false;
+    if (els.views && els.views.ico) els.views.ico.classList.add("tgtk-icobatch-on");
     if (els.icoBatchList) els.icoBatchList.textContent = '';
     if (els.icoBatchPreview) { els.icoBatchPreview.hidden = true; els.icoBatchPreview.textContent = ''; }
     if (els.icoBatchSum) els.icoBatchSum.textContent = '正在读取各 ICO 最新进度…';
@@ -11681,24 +11744,18 @@
       icoBatchRows = rows.map((r) => {
         const id = String(r.icoId);
         const live = liveMap.get(id) || null;
-        const curLv = live ? icoLevel(live.total, live.users) : icoLevel(r.total, r.users);
-        const total = live ? live.total : num(r.total);
-        const users = live ? live.users : num(r.users);
+        const liveOk = !!(live && !live.listed);
+        const curLv = liveOk ? icoLevel(live.total, live.users) : icoLevel(r.total, r.users);
+        const total = liveOk ? live.total : num(r.total);
+        const users = liveOk ? live.users : num(r.users);
         const sel = els.icoList ? els.icoList.querySelector(`.tgtk-icosel[data-ico="${id}"]`) : null;
         const cfg = icoCfgOf(id) || {};
         const target = Math.max(1, Math.min(20, num(sel && sel.value) || num(cfg.lv) || curLv + 1));
-        let need = Math.ceil(icoNeedTotal(target) - total);
-        if (need > 0) need = Math.max(need, ICO_MIN_JOIN);
-        let ok = true, why = '';
-        if (!live) { ok = false; why = '状态读取失败'; }
-        else if (live.listed) { ok = false; why = '已结束'; }
-        else if (curLv >= target) { ok = false; why = `已达 Lv${curLv}`; }
-        else if (users < icoNeedUsers(target)) { ok = false; why = `人数不足（${fmt(users)} < ${icoNeedUsers(target)}）`; }
-        else if (need <= 0) { ok = false; why = '资金已够'; }
         return {
-          id: id, cid: r.cid, icoId: live && live.icoId ? String(live.icoId) : id,
+          id: id, cid: r.cid, icoId: liveOk && live.icoId ? String(live.icoId) : id,
           name: r.name || charaName(r.cid) || '#' + r.cid,
-          curLv: curLv, target: target, need: need > 0 ? need : 0, ok: ok, why: why,
+          curLv: curLv, total: total, users: users,
+          live: !!live, listed: !!(live && live.listed), target: target,
         };
       });
       if (!icoBatchRows.length) {
@@ -11747,6 +11804,7 @@
         return;
       }
       const total = sel.items.reduce((s, x) => s + x.need, 0);
+      const shortN = sel.items.filter((x) => x.usersShort).length;
       icoBatchPlan = sel.items.length ? { items: sel.items, skipped: sel.skipped, total: total, bal: balInfo.bal } : null;
       const pv = els.icoBatchPreview;
       if (pv) {
@@ -11761,7 +11819,10 @@
         sel.items.forEach((x) => {
           pv.appendChild(
             h('div', { class: 'tgtk-batchpvrow' },
-              `「${x.name}」${x.manual ? '手动' : '补到 Lv' + x.target}：₵${fmt(x.need)}`)
+              `「${x.name}」${x.manual ? '手动' : '补到 Lv' + x.target}：₵${fmt(x.need)}`,
+              x.usersShort
+                ? h('span', { class: 'tgtk-batchwarn' }, `（人数不足：当前 ${fmt(x.users)} 人，升 Lv${x.target} 需 ${fmt(x.needUsers)} 人，仍可先注资）`)
+                : null)
           );
         });
         sel.skipped.forEach((x) => {
@@ -11775,7 +11836,10 @@
       }
       if (els.icoBatchSum) {
         els.icoBatchSum.textContent = sel.items.length
-          ? `预览：${sel.items.length} 只，合计 ₵${fmt(total)}` + (sel.skipped.length ? `，${sel.skipped.length} 只跳过` : '') + '；点「确认注资」才会实际扣款。'
+          ? `预览：${sel.items.length} 只，合计 ₵${fmt(total)}` +
+            (shortN ? `，${shortN} 只人数不足（仍可注资）` : '') +
+            (sel.skipped.length ? `，${sel.skipped.length} 只跳过` : '') +
+            '；点「确认注资」才会实际扣款。'
           : '没有可执行的注资（请检查勾选与手动金额）';
       }
     } catch (e) {
@@ -11812,8 +11876,8 @@
           leftBal -= it.need;
           okN++;
           okSum += it.need;
-          details.push(`「${it.name}」₵${fmt(it.need)}`);
-          pushIcoLog('ok', `「${it.name}」一键注资 ₵${fmt(it.need)}${it.manual ? '（手动）' : ' → 目标 Lv' + it.target}`);
+          details.push(`「${it.name}」₵${fmt(it.need)}${it.usersShort ? '（人数不足，先注资）' : ''}`);
+          pushIcoLog('ok', `「${it.name}」一键注资 ₵${fmt(it.need)}${it.manual ? '（手动）' : ' → 目标 Lv' + it.target}` + (it.usersShort ? '（人数不足，先注资再凑人数）' : ''));
         } catch (e) {
           failN++;
           const em = e && e.message ? e.message : String(e);
@@ -14135,14 +14199,11 @@
     syncBox.appendChild(cldUndoRow);
     syncBox.appendChild(h('details', { class: 'tgtk-syncnote' },
       h('summary', null, '同步说明（点开看）'),
-      h('div', { class: 'tgtk-note' },
-        '· 同步码：只带收藏、置顶/置底、常用设置；不含 Token 和云同步配置（方式 / 地址 / Gist ID / 自动开关），换设备时请手动填写。',
-        h('br'),
-        '· 云同步：Gist / 接口与 Bangumi 云设置自动双向同步（改完稍等片刻或打开面板）。删除会同步到所有设备，删错了可点「撤销上次云端删除」；「以 Gist 覆盖本机」会丢弃本机独有项。',
-        h('br'),
-        '· 忘了 Gist ID：登录 GitHub 后打开 gist.github.com，在 Your gists 里找描述含「tinygrail toolkit favorites」或文件 tinygrail-favs.json 的私密 Gist，地址末尾就是 ID；也可在另一台已配的设备看 Gist ID。',
-        h('br'),
-        '· ICO：自动注资计划按游戏账号分开存在本机，只同步模板（导入默认关闭，需本机点「自动注资」）；多设备只一台执行；也可用「一键注资」勾选后预览再批量补款。')));
+      h('div', { class: 'tgtk-note tgtk-syncitems' },
+        h('div', { class: 'tgtk-syncitem' }, "· 同步码：只带收藏、置顶/置底、常用设置；不含 Token 和云同步配置（方式 / 地址 / Gist ID / 自动开关），换设备时请手动填写。"),
+        h('div', { class: 'tgtk-syncitem' }, "· 云同步：Gist / 接口与 Bangumi 云设置自动双向同步（改完稍等片刻或打开面板）。删除会同步到所有设备，删错了可点「撤销上次云端删除」；「以 Gist 覆盖本机」会丢弃本机独有项。"),
+        h('div', { class: 'tgtk-syncitem' }, "· 忘了 Gist ID：登录 GitHub 后打开 gist.github.com，在 Your gists 里找描述含「tinygrail toolkit favorites」或文件 tinygrail-favs.json 的私密 Gist，地址末尾就是 ID；也可在另一台已配的设备看 Gist ID。"),
+        h('div', { class: 'tgtk-syncitem' }, "· ICO：自动注资计划按游戏账号分开存在本机，只同步模板（导入默认关闭，需本机点「自动注资」）；多设备只一台执行；也可用「一键注资」勾选后预览再批量补款。"))));
 
     /* 并入新版小圣杯收藏夹（工具箱 → 站点）：按钮在「跨设备同步」里「导入小圣杯收藏」右边，点开预览差异再确认；旧版小圣杯隐藏按钮 */
     const favSiteInfo = h('div', { class: 'tgtk-favsiteinfo' });
@@ -14629,21 +14690,20 @@
     const icoBatchAll = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button' }, '全选');
     const icoBatchNone = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button' }, '清空');
     const icoBatchRun = h('button', { class: 'tgtk-btn tgtk-primary', type: 'button', disabled: 'disabled' }, '预览注资');
-    const icoBatchCancel = h('button', { class: 'tgtk-btn', type: 'button' }, '关闭');
+    const icoBatchCancel = h('button', { class: 'tgtk-btn tgtk-mini', type: 'button', title: '返回 ICO 列表' }, '← 返回');
     const icoBatchBox = h(
       'div',
-      { class: 'tgtk-batchbox', hidden: 'hidden' },
+      { class: 'tgtk-batchpanel', hidden: 'hidden' },
       h(
         'div',
         { class: 'tgtk-batchhead' },
+        icoBatchCancel,
         h('span', { class: 'tgtk-batchtitle' }, '一键注资'),
         h('span', { class: 'tgtk-batchtools' }, icoBatchAll, icoBatchNone)
       ),
-      h('div', { class: 'tgtk-note' }, '勾选要注资的 ICO，选「补到目标 LvN」或「手动金额」（单次最少 ₵5,000）；先点「预览注资」核对，再点「确认注资」执行。'),
+      h('div', { class: 'tgtk-note tgtk-batchnote' }, '勾选要注资的 ICO；每行可直接调整目标等级，或改「手动金额」。'),
       icoBatchList,
-      icoBatchSum,
-      icoBatchPreview,
-      h('div', { class: 'tgtk-line tgtk-actions' }, icoBatchRun, icoBatchCancel)
+      h('div', { class: 'tgtk-batchfoot' }, icoBatchSum, icoBatchPreview, h('div', { class: 'tgtk-line tgtk-actions' }, icoBatchRun))
     );
     const icoView = h(
       'div',
@@ -14661,13 +14721,13 @@
       icoStat,
       icoList,
       h('div', { class: 'tgtk-note' }, [
-        '· 只在浏览器里跑：得有一个 bgm 页面开着（不必开小圣杯）',
+        '· 自动注资只在浏览器里跑：得有一个 bgm 页面开着（不必开小圣杯）',
         h('br'),
         '· 关电脑、关浏览器就停，不会补款',
         h('br'),
         '· 结束前 N 分钟内没到目标等级，按缺口补一次',
         h('br'),
-        '· 人数不够（需 10+5×等级）时补钱也升不上，会跳过',
+        '· 自动注资遇到人数不够（需 10+5×等级）会跳过；手动「一键注资」只提示不拦截',
       ]),
       icoLog
     );
@@ -16085,6 +16145,9 @@
       });
       if (S.tab !== 'hold' && HSAC.preview) {
         try { hsacHidePreview(); } catch (e) {}
+      }
+      if (S.tab !== 'ico' && icoBatchOpen) {
+        try { icoBatchClosePanel(); } catch (e) {}
       }
       if (els.dailyView) els.dailyView.hidden = !dailyOpen;
       // 筛塔页：用户名空着就自动填自己（换页 / 清空过之后回来也会补上）
@@ -31513,28 +31576,35 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-icotop .tgtk-icohint{margin-right:auto}
 /* 目标框右侧的粉色「还差 ₵X」 */
 .tgtk-icodiff{flex:none;font-size:11px;line-height:1.6;color:#c9457d;white-space:nowrap;font-variant-numeric:tabular-nums}
-/* 一键注资面板（勾选 + 模式 + 金额 + 预览） */
-.tgtk-batchbox{margin:4px 0 2px;padding:7px 8px;border-radius:6px;border:1px solid var(--tg-line);background:var(--tg-sunken2);display:flex;flex-direction:column;gap:5px}
-.tgtk-batchhead{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.tgtk-batchtitle{font-size:12px;font-weight:600;color:var(--tg-fg)}
+/* 一键注资二级面板（工具箱内独立一页：点「一键注资」切到本页，返回回到 ICO 列表） */
+#tgtk-panel .tgtk-icobatch-on > :not(.tgtk-batchpanel){display:none!important}
+.tgtk-batchpanel{display:flex;flex-direction:column;gap:7px}
+.tgtk-batchpanel[hidden]{display:none!important}
+.tgtk-batchhead{display:flex;align-items:center;gap:6px}
+.tgtk-batchtitle{font-size:13px;font-weight:600;color:var(--tg-accent-fg);margin-right:auto}
 .tgtk-batchtools{display:flex;gap:4px}
-.tgtk-batchbox .tgtk-note{font-size:11px;line-height:1.45;margin:0;color:var(--tg-mute)}
-.tgtk-batchlist{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}
+.tgtk-batchnote{font-size:11px;line-height:1.45;margin:0;color:var(--tg-mute)}
+.tgtk-batchlist{display:flex;flex-direction:column;gap:4px}
 .tgtk-batchitem{display:flex;flex-direction:column;gap:2px;padding:4px 5px;border-radius:5px;background:var(--tg-surface, rgba(127,127,127,.08))}
 .tgtk-batchoff{opacity:.68}
 .tgtk-batchrow1{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;cursor:pointer}
 .tgtk-batchcb{flex:none;margin:0}
 .tgtk-batchname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--tg-fg)}
 .tgtk-batchstat{flex:none;margin-left:auto;color:var(--tg-mute);font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.tgtk-batchoff .tgtk-batchstat{color:#b45309}
+.tgtk-batchoff .tgtk-batchstat,.tgtk-batchstat.tgtk-batchwarn{color:var(--tg-warn)}
+.tgtk-batchwarn{color:var(--tg-warn)}
 .tgtk-batchrow2{display:flex;align-items:center;gap:5px}
-.tgtk-batchmode{max-width:130px;padding:2px 4px;font-size:11px}
-.tgtk-batchamt{width:110px;padding:2px 5px;font-size:11px}
+.tgtk-batchrow2 .tgtk-mute{color:var(--tg-mute);font-size:11px}
+.tgtk-batchmode{max-width:118px}
+.tgtk-batchlv{width:60px}
+.tgtk-batchamt{width:110px}
 .tgtk-batchsum{font-size:11px;line-height:1.45;color:var(--tg-dim);word-break:break-all}
-.tgtk-batchprev{padding:5px 6px;border-radius:5px;background:var(--tg-hit);font-size:11px;line-height:1.5}
+.tgtk-batchprev{padding:5px 6px;border-radius:5px;background:var(--tg-hit);font-size:11px;line-height:1.5;max-height:30vh;overflow-y:auto}
 .tgtk-batchpvtitle{font-weight:600;color:var(--tg-fg);margin-bottom:2px}
 .tgtk-batchpvrow{color:var(--tg-fg)}
-.tgtk-batchpvskip{color:#b45309}
+.tgtk-batchpvskip{color:var(--tg-warn)}
+.tgtk-batchfoot{display:flex;flex-direction:column;gap:5px}
+.tgtk-batchpanel .tgtk-actions{justify-content:flex-end}
 /* 旧版 ICO 页：发行价后面的「上市 LvN」小胶囊 */
 .tgtk-icolv{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;
   background:rgba(228,111,161,.16);border:1px solid rgba(228,111,161,.45);
@@ -31862,6 +31932,7 @@ html[data-theme="dark"] .tgtk-div-msg{color:#727b8d}
 .tgtk-syncnote summary{color:var(--tg-mute);font-size:11px;font-weight:400;outline:none}
 .tgtk-syncnote[open] summary{margin-bottom:4px}
 .tgtk-syncnote .tgtk-note{margin:0}
+.tgtk-syncnote .tgtk-syncitem+.tgtk-syncitem{margin-top:6px}
 .tgtk-syncbox .tgtk-line{margin:3px 0}
 /* 只管右下角那颗固定圆标：内嵌到角色页/浮窗里的星标带 .tgtk-star-inline（有自己的圆角方形样式），
    必须 :not 排除掉——否则这里经 tgBoostCss 提权后（2 个 ID）会压过 #tgtk-star.tgtk-star-inline 的 border-radius:5px，
