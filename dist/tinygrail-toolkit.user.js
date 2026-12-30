@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.29
+// @version      2.10.30
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.29';
+  const TGTK_VERSION = '2.10.30';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -8763,20 +8763,6 @@
     } catch (e) {}
     return '';
   }
-  /** 计划的 uid 与当前登录账号是否一致（id 优先，其次用户名） */
-  function icoAcctMatch(bound, acct) {
-    const u = String(bound || '');
-    if (!u || !acct) return false;
-    if (acct.id && u === 'id:' + String(acct.id)) return true;
-    if (acct.name && u === 'name:' + String(acct.name).toLowerCase()) return true;
-    return false;
-  }
-  function icoAcctKeyOf(acct) {
-    if (!acct) return '';
-    if (acct.id) return 'id:' + String(acct.id);
-    if (acct.name) return 'name:' + String(acct.name).toLowerCase();
-    return '';
-  }
   function setIcoStatus(msg) {
     if (els && els.icoStat) els.icoStat.textContent = msg;
   }
@@ -8986,43 +8972,62 @@
     pushIcoLog(level, msg);
     if (S.tab === 'ico') renderIco();
   }
-  function toggleIcoAuto(id) {
-    const r = icoRows.find((x) => x.icoId === String(id));
+  let icoToggleBusy = '';
+  async function toggleIcoAuto(id) {
+    id = String(id);
+    if (icoToggleBusy) return;
+    const r = icoRows.find((x) => x.icoId === id);
     const cfg = icoCfgOf(id) || {};
     const name = (r && (r.name || charaName(r.cid))) || cfg.name || '#' + id;
     if (cfg.on) {
-      icoSetCfg(String(id), Object.assign({}, cfg, { on: false, res: '' }));
+      icoSetCfg(id, Object.assign({}, cfg, { on: false, res: '' }));
       persist();
       renderIco();
       pushIcoLog('warn', `已停止「${name}」的自动注资`);
       return;
     }
-    const sel = els.icoList.querySelector(`.tgtk-icosel[data-ico="${id}"]`);
-    const fallback = r ? icoLevel(r.total, r.users) + 1 : 1;
-    const lv = Math.max(1, Math.min(20, num(sel && sel.value) || fallback));
-    // 多设备只让一台执行：在本机点开启，执行权切到本机（另一台同步后会自动关它的计划）
-    const me = icoDeviceId();
-    if (me && S.icoOwner !== me) {
-      S.icoOwner = me;
-      pushIcoLog('info', '自动注资执行已切换到本机；另一台设备同步后会自动停止');
+    // 开启前先用余额接口核实当前登录的游戏账号（返回 Id / Name）；识别不到账号 Id 不允许开启
+    icoToggleBusy = id;
+    try {
+      const acctInfo = await icoBalance();
+      if (!acctInfo || !acctInfo.id) {
+        pushIcoLog('warn', `无法核实当前游戏账号 ID，未开启「${name}」的自动注资`);
+        setIcoStatus('无法核实当前游戏账号 ID，未开启自动注资');
+        return;
+      }
+      const curCfg = icoCfgOf(id) || {};
+      if (curCfg.on) return;
+      const curRow = icoRows.find((x) => x.icoId === id) || r;
+      const sel = els.icoList ? els.icoList.querySelector(`.tgtk-icosel[data-ico="${id}"]`) : null;
+      const fallback = curRow ? icoLevel(curRow.total, curRow.users) + 1 : 1;
+      const lv = Math.max(1, Math.min(20, num(sel && sel.value) || fallback));
+      // 多设备只让一台执行：在本机点开启，执行权切到本机（另一台同步后会自动关它的计划）
+      const me = icoDeviceId();
+      if (me && S.icoOwner !== me) {
+        S.icoOwner = me;
+        pushIcoLog('info', '自动注资执行已切换到本机；另一台设备同步后会自动停止');
+      }
+      icoSetCfg(id, {
+        lv: lv,
+        on: true,
+        cid: String((curRow && curRow.cid) || curCfg.cid || cfg.cid || ''),
+        name: (curRow && curRow.name) || curCfg.name || cfg.name || '',
+        end: (curRow && curRow.end) || curCfg.end || cfg.end || '',
+        // 绑定经过核实的游戏账号 ID（id:数字）：同一浏览器切换 bgm 账号后，旧计划不能在新账号上自动扣款
+        uid: 'id:' + String(acctInfo.id),
+        uidName: acctInfo.name || '',
+        res: '',
+        at: Date.now(),
+      });
+      persist();
+      icoDone.delete(id);
+      renderIco();
+      startIcoTicker();
+      pushIcoLog('ok', `「${name}」自动注资已开启：结束前 ${Math.round(icoAdvMs() / 60000)} 分钟若未达 Lv${lv}，自动补到该等级`);
+      icoAutoCheck(); // 「提前」设得比较久时，刚开启可能就已经在窗口里了
+    } finally {
+      if (icoToggleBusy === id) icoToggleBusy = '';
     }
-    icoSetCfg(String(id), {
-      lv: lv,
-      on: true,
-      cid: String((r && r.cid) || cfg.cid || ''),
-      name: (r && r.name) || cfg.name || '',
-      end: (r && r.end) || cfg.end || '',
-      // 绑定创建计划时的游戏账号：同一浏览器切换 bgm 账号后，旧计划不能在新账号上自动扣款
-      uid: icoAccountKey(),
-      res: '',
-      at: Date.now(),
-    });
-    persist();
-    icoDone.delete(String(id));
-    renderIco();
-    startIcoTicker();
-    pushIcoLog('ok', `「${name}」自动注资已开启：结束前 ${Math.round(icoAdvMs() / 60000)} 分钟若未达 Lv${lv}，自动补到该等级`);
-    icoAutoCheck(); // 「提前」设得比较久时，刚开启可能就已经在窗口里了
   }
   /** 我的可用余额 + 当前登录账号信息（余额接口按当前登录会话返回 Id / Name，用来在注资前核验账号） */
   async function icoBalance() {
@@ -9057,7 +9062,8 @@
     if (!cur || !cur.id) return false;
     return String(cur.id) === String(plan.acctId);
   }
-  function icoBatchWan(v) {    const n = Math.max(0, Math.floor(num(v)));
+  function icoBatchWan(v) {
+    const n = Math.max(0, Math.floor(num(v)));
     const w = Math.round((n / 10000) * 100) / 100;
     return (Math.round(w) === w ? String(w) : w.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + 'w';
   }
@@ -9691,34 +9697,39 @@
         due.forEach((p) => icoCool.set(p.id, Date.now() + 10000));
         return;
       }
-      // 当前登录账号（余额接口按登录会话返回 Id / Name）：注资前核验计划绑定的账号，避免同一设备切换账号后继续沿用旧计划
-      let acct = null;
-      if (balInfo.id || balInfo.name) acct = { id: balInfo.id, name: balInfo.name };
-      else {
-        const k = icoAccountKey();
-        if (k.indexOf('id:') === 0) acct = { id: k.slice(3), name: '' };
-        else if (k.indexOf('name:') === 0) acct = { id: '', name: k.slice(5) };
-      }
-      const acctKey = icoAcctKeyOf(acct);
+      // 当前登录游戏账号 ID（余额接口按登录会话返回）；每笔提交前还会在锁内再次核验
+      const acctId = String(balInfo.id || '');
+      const wantUid = acctId ? 'id:' + acctId : '';
       let leftBal = balInfo.bal;
+      const pausePlan = (p, pcfg, reason) => {
+        icoSetCfg(p.id, Object.assign({}, pcfg, { on: false, claimAt: 0, res: reason }));
+        persist();
+        pushIcoLog('warn', `「${p.name}」${reason}`);
+        if (S.tab === 'ico') { try { renderIco(); } catch (e) {} }
+      };
+      // 无法识别当前游戏账号 ID：本轮不执行任何自动注资，并把待执行计划暂停，要求玩家在本机重新确认
+      if (!acctId) {
+        due.forEach((p) => {
+          const pcfg = icoCfgOf(p.id) || {};
+          if (!pcfg.on) return;
+          pausePlan(p, pcfg, '无法核实当前登录的游戏账号 ID，已暂停（请在本机重新开启）');
+        });
+        setIcoStatus('无法核实当前游戏账号 ID，自动注资已暂停');
+        return;
+      }
+      let stopRound = false;
       for (const p of due) {
         if (icoDone.has(p.id)) continue;
         const pcfg = icoCfgOf(p.id) || {};
         if (pcfg.on) {
-          if (pcfg.uid) {
-            if (!acctKey || !icoAcctMatch(pcfg.uid, acct)) {
-              icoSetCfg(p.id, Object.assign({}, pcfg, {
-                on: false, claimAt: 0,
-                res: '当前登录的游戏账号与开启自动注资时不一致，已暂停（请在本机重新开启）',
-              }));
-              persist();
-              pushIcoLog('warn', `「${p.name}」自动注资已暂停：当前登录的游戏账号与开启时不一致`);
-              continue;
-            }
-          } else if (acctKey) {
-            // 兼容旧版本计划（没有绑定账号）：首次核验时绑定到当前账号
-            icoSetCfg(p.id, Object.assign({}, pcfg, { uid: acctKey }));
-            persist();
+          // 只认经过核实的游戏账号 ID（id:数字）；未绑定或只绑了用户名的旧计划暂停，请玩家重新开启
+          if (!pcfg.uid || String(pcfg.uid).indexOf('id:') !== 0) {
+            pausePlan(p, pcfg, '旧计划未绑定游戏账号 ID，已暂停（请在本机重新开启）');
+            continue;
+          }
+          if (String(pcfg.uid) !== wantUid) {
+            pausePlan(p, pcfg, '当前登录的游戏账号与开启自动注资时不一致，已暂停（请在本机重新开启）');
+            continue;
           }
         }
         const v = live.get(p.id);
@@ -9750,7 +9761,27 @@
         const locked = await icoWithLock(p.id, async () => {
           const cur2 = icoCfgOf(p.id) || {};
           if (!cur2.on || icoDone.has(p.id)) return { skip: true };
-          if (cur2.uid && !icoAcctMatch(cur2.uid, acct)) return { skip: true };
+          // 每笔提交前在锁内重新读取余额接口核实当前登录账号（按当前会话返回 Id）；
+          // 无法识别或不一致立即停止，不提交这笔，也不再执行本轮剩余计划
+          if (!cur2.uid || String(cur2.uid).indexOf('id:') !== 0) {
+            icoSetCfg(p.id, Object.assign({}, cur2, { on: false, claimAt: 0, res: '旧计划未绑定游戏账号 ID，已暂停（请在本机重新开启）' }));
+            persist();
+            pushIcoLog('warn', `「${p.name}」自动注资已暂停：旧计划未绑定游戏账号 ID`);
+            return { acctStop: true };
+          }
+          const chk = await icoBalance();
+          if (!chk || !chk.id) {
+            icoSetCfg(p.id, Object.assign({}, cur2, { on: false, claimAt: 0, res: '无法核实当前登录的游戏账号 ID，已暂停（请在本机重新开启）' }));
+            persist();
+            pushIcoLog('warn', `「${p.name}」自动注资已暂停：无法核实当前登录的游戏账号 ID`);
+            return { acctStop: true };
+          }
+          if (String(cur2.uid) !== 'id:' + String(chk.id)) {
+            icoSetCfg(p.id, Object.assign({}, cur2, { on: false, claimAt: 0, res: '当前登录的游戏账号与开启自动注资时不一致，已暂停（请在本机重新开启）' }));
+            persist();
+            pushIcoLog('warn', `「${p.name}」自动注资已暂停：提交前核验账号不一致`);
+            return { acctStop: true };
+          }
           icoSetCfg(p.id, Object.assign({}, cur2, { claimAt: Date.now() }));
           persist();
           try {
@@ -9764,6 +9795,7 @@
         });
         if (locked && locked.paid) leftBal -= need;
         else if (locked && locked.busy) icoCool.set(p.id, Date.now() + 6000);
+        else if (locked && locked.acctStop) { stopRound = true; break; }
       }
       if (S.tab === 'ico') await loadIco(true);
     } catch (e) {
@@ -14565,7 +14597,7 @@
     icoList.addEventListener('click', (e) => {
       const b = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
       if (!b) return;
-      toggleIcoAuto(b.getAttribute('data-ico'));
+      toggleIcoAuto(b.getAttribute('data-ico')).catch(() => {});
     });
     icoList.addEventListener('change', (e) => {
       const sel = e.target && e.target.closest ? e.target.closest('.tgtk-icosel') : null;
