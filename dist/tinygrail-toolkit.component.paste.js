@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.30
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.31
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.30';
+  const TGTK_VERSION = '2.10.31';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -9154,8 +9154,19 @@
   let icoBatchSeq = 0;
   let icoBatchArmed = false;
   let icoBatchArmTimer = null;
-  function icoBatchWan(v) {
-    const n = Math.max(0, Math.floor(num(v)));
+  function icoBatchAcctLabel(a) {
+    if (!a) return '';
+    const id = String(a.id || '');
+    const nm = String(a.name || '');
+    if (id && nm) return `${nm} #${id}`;
+    return id ? '#' + id : (nm || '');
+  }
+  function icoBatchAcctOk(plan, cur) {
+    if (!plan || !plan.acctId) return false;
+    if (!cur || !cur.id) return false;
+    return String(cur.id) === String(plan.acctId);
+  }
+  function icoBatchWan(v) {    const n = Math.max(0, Math.floor(num(v)));
     const w = Math.round((n / 10000) * 100) / 100;
     return (Math.round(w) === w ? String(w) : w.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + 'w';
   }
@@ -9511,15 +9522,22 @@
         if (els.icoBatchRun) { els.icoBatchRun.textContent = '预览注资'; els.icoBatchRun.disabled = false; }
         return;
       }
+      if (!balInfo.id) {
+        if (els.icoBatchSum) els.icoBatchSum.textContent = '无法核实当前游戏账号，请稍后重试';
+        if (els.icoBatchPreview) { els.icoBatchPreview.hidden = true; els.icoBatchPreview.textContent = ''; }
+        icoBatchPlan = null;
+        if (els.icoBatchRun) { els.icoBatchRun.textContent = '预览注资'; els.icoBatchRun.disabled = false; }
+        return;
+      }
       const total = sel.items.reduce((s, x) => s + x.need, 0);
       const shortN = sel.items.filter((x) => x.usersShort).length;
-      icoBatchPlan = sel.items.length ? { items: sel.items, skipped: sel.skipped, total: total, bal: balInfo.bal } : null;
+      icoBatchPlan = sel.items.length ? { items: sel.items, skipped: sel.skipped, total: total, bal: balInfo.bal, acctId: String(balInfo.id), acctName: String(balInfo.name || '') } : null;
       const pv = els.icoBatchPreview;
       if (pv) {
         pv.textContent = '';
         pv.appendChild(
           h('div', { class: 'tgtk-batchpvtitle' },
-            `注资预览（${sel.items.length} 只，合计 ${icoBatchWan(total)} · 余额 ${icoBatchWan(balInfo.bal)}）`)
+            `注资预览（${sel.items.length} 只，合计 ${icoBatchWan(total)} · 余额 ${icoBatchWan(balInfo.bal)}${icoBatchAcctLabel(balInfo) ? ' · 账号 ' + icoBatchAcctLabel(balInfo) : ''}）`)
         );
         if (balInfo.bal < total) {
           pv.appendChild(h('div', { class: 'tgtk-batchpvskip' }, '余额不足：执行时按下面顺序补到余额用完为止'));
@@ -9573,10 +9591,34 @@
     }
     let okN = 0, okSum = 0, failN = 0;
     let skipN = plan.skipped.length;
+    let aborted = false;
+    let abortMsg = '';
+    let abortLeft = 0;
     const details = plan.skipped.map((x) => `「${x.name}」${x.why}`);
+    const checkAcct = async () => {
+      const cur = await icoBalance();
+      if (!cur || !cur.id) return '无法核实当前登录的游戏账号';
+      if (!icoBatchAcctOk(plan, cur)) return `当前登录账号已变化（预览时 ${icoBatchAcctLabel({ id: plan.acctId, name: plan.acctName })}，现在 ${icoBatchAcctLabel(cur)}）`;
+      return '';
+    };
     try {
       let leftBal = plan.bal;
-      for (const it of plan.items) {
+      const preErr = await checkAcct();
+      if (preErr) {
+        aborted = true;
+        abortMsg = preErr;
+        abortLeft = plan.items.length;
+      }
+      for (let idx = 0; idx < plan.items.length && !aborted; idx++) {
+        const it = plan.items[idx];
+        const acctErr = await checkAcct();
+        if (acctErr) {
+          aborted = true;
+          abortMsg = acctErr;
+          abortLeft = plan.items.length - idx;
+          pushIcoLog('warn', `一键注资已停止：${acctErr}，剩余 ${abortLeft} 只未执行，请重新预览`);
+          break;
+        }
         if (leftBal < it.need) {
           skipN++;
           details.push(`「${it.name}」余额不足`);
@@ -9599,6 +9641,21 @@
       }
     } finally {
       icoBatchBusy = false;
+    }
+    if (aborted) {
+      icoBatchInvalidatePreview();
+      const tail = `已成功 ${okN} 只` + (okN ? ' ₵' + fmt(okSum) : '') + (abortLeft ? `，剩余 ${abortLeft} 只未执行` : '');
+      if (els.icoBatchWarn) {
+        els.icoBatchWarn.textContent = `已停止注资：${abortMsg}。${tail}；请重新预览后再确认。`;
+        els.icoBatchWarn.classList.add('tgtk-dangerwarn');
+        els.icoBatchWarn.hidden = false;
+      }
+      if (els.icoBatchSum) els.icoBatchSum.textContent = `已停止注资：${abortMsg}；请重新预览后再确认。`;
+      if (els.icoBatchRun) { els.icoBatchRun.disabled = false; els.icoBatchRun.textContent = '预览注资'; els.icoBatchRun.classList.remove('tgtk-danger'); }
+      const amsg = `一键注资已停止（${abortMsg}）：成功 ${okN} 只` + (okN ? ' ₵' + fmt(okSum) : '') + (abortLeft ? ` · 未执行 ${abortLeft} 只` : '');
+      setIcoStatus(amsg);
+      pushIcoLog('warn', amsg + (details.length ? '：' + details.join('；') : ''));
+      return;
     }
     icoBatchClosePanel();
     const msg =
