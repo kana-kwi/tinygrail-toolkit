@@ -658,7 +658,7 @@
  *
  * 安装（组件方式）：
  *   https://bgm.tv/dev/app/create → 应用名随意 → 类型选「组件」→ 创建
- *   → 添加新版本 → 版本号填 2.10.32（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
+ *   → 添加新版本 → 版本号填 2.10.33（版本号不能重复，没把握就往上加）→ 把本文件全部内容粘进「脚本」框 → 创建
  *   → 个人设置 - 超合金组件 - 启用
  *
  * 说明：
@@ -741,7 +741,7 @@
 
   /** 版本号单一来源：FAB 悬停文案和测试钩子 `ver` 都引用它，改版本只改这一处。
    *  （文件头注释里那行是给人看的说明，构建时由 build.js 一起同步。） */
-  const TGTK_VERSION = '2.10.32';
+  const TGTK_VERSION = '2.10.33';
   // 第三方 API（TinyGrail 小圣杯）：详见文件头第三方服务声明；请求带 tinygrail.com 自己的 Cookie。
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
@@ -37600,7 +37600,17 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         border:2px solid rgba(255,255,255,.95)!important;box-sizing:border-box!important;
         box-shadow:0 0 0 1px rgba(108,97,175,.16),0 2px 6px rgba(97,80,150,.10)!important;
         background:linear-gradient(135deg,#F3D7E4 0%,#D9D4F2 55%,#C9E1F4 100%)!important;
-        overflow:hidden!important;position:relative!important;
+        overflow:visible!important;position:relative!important;
+      }
+      /* 总资产前 100 的排名角标（站点在头像里放了一个绝对定位的 div）：头像不再裁剪，角标贴到左上角内侧，避免被圆形头像/卡片圆角切掉 */
+      #tg-rakuen-home-user-info-box #tg-user-avatar > div:not(.tg-avatar){
+        position:absolute!important;left:-5px!important;top:-5px!important;
+        transform:none!important;translate:none!important;right:auto!important;bottom:auto!important;
+        z-index:2!important;margin:0!important;
+        padding:0 3px!important;border-radius:5px!important;box-sizing:border-box!important;
+        font-size:10px!important;line-height:14px!important;font-weight:700!important;letter-spacing:0!important;
+        white-space:nowrap!important;text-align:center!important;text-shadow:none!important;
+        box-shadow:0 1px 2px rgba(120,85,0,.28)!important;
       }
       #tg-rakuen-home-user-info-box #tg-user-avatar .tg-avatar{
         display:block!important;width:36px!important;height:36px!important;border-radius:50%!important;margin:0!important;

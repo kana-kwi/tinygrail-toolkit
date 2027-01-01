@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小圣杯工具箱（油猴版）
 // @namespace    https://github.com/kana-kwi/tinygrail-toolkit
-// @version      2.10.31
+// @version      2.10.32
 // @description  小圣杯独立站 tinygrail.com 专用工具箱：筛塔 / 持股 / 收藏 / 道具 / ICO / 账本 / 圣殿置顶置底 / 无缝 LINK / 跨设备同步；Bangumi 站内请使用超合金组件版
 // @author       kana-kwi
 // @homepageURL  https://github.com/kana-kwi/tinygrail-toolkit
@@ -22,7 +22,7 @@
   if (window.__TGTK__) return;
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-  const TGTK_VERSION = '2.10.31';
+  const TGTK_VERSION = '2.10.32';
   const API = 'https://tinygrail.com/api/';
   /** 独立站（tinygrail.com）登录凭据：站点脚本把 OAuth token 存进 localStorage['tinygrail:access-token']，
    *  接口要用 x-access-token 头（创意工坊直接加载组件脚本时没有 Bangumi 组件环境/Cookie）。
@@ -29304,7 +29304,17 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         border:2px solid rgba(255,255,255,.95)!important;box-sizing:border-box!important;
         box-shadow:0 0 0 1px rgba(108,97,175,.16),0 2px 6px rgba(97,80,150,.10)!important;
         background:linear-gradient(135deg,#F3D7E4 0%,#D9D4F2 55%,#C9E1F4 100%)!important;
-        overflow:hidden!important;position:relative!important;
+        overflow:visible!important;position:relative!important;
+      }
+      /* 总资产前 100 的排名角标（站点在头像里放了一个绝对定位的 div）：头像不再裁剪，角标贴到左上角内侧，避免被圆形头像/卡片圆角切掉 */
+      #tg-rakuen-home-user-info-box #tg-user-avatar > div:not(.tg-avatar){
+        position:absolute!important;left:-5px!important;top:-5px!important;
+        transform:none!important;translate:none!important;right:auto!important;bottom:auto!important;
+        z-index:2!important;margin:0!important;
+        padding:0 3px!important;border-radius:5px!important;box-sizing:border-box!important;
+        font-size:10px!important;line-height:14px!important;font-weight:700!important;letter-spacing:0!important;
+        white-space:nowrap!important;text-align:center!important;text-shadow:none!important;
+        box-shadow:0 1px 2px rgba(120,85,0,.28)!important;
       }
       #tg-rakuen-home-user-info-box #tg-user-avatar .tg-avatar{
         display:block!important;width:36px!important;height:36px!important;border-radius:50%!important;margin:0!important;

@@ -1,5 +1,5 @@
 /**
- * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.32
+ * 小圣杯工具箱 · Bangumi 超合金组件 v2.10.33
  * 说明与更新记录：https://github.com/kana-kwi/tinygrail-toolkit
  */
 (function () {
@@ -21,7 +21,7 @@
   window.__TGTK__ = true;
   const HOST_TOKEN = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
   const TAB_ID = HOST_TOKEN;
-  const TGTK_VERSION = '2.10.32';
+  const TGTK_VERSION = '2.10.33';
   const API = 'https://tinygrail.com/api/';
   function tgAuthHeaders(extra) {
     const out = { ...(extra || {}) };
@@ -32045,7 +32045,16 @@ html[data-theme="dark"] #tgtk-bidpanel .tgtk-logmini.noimg::after{background:rgb
         border:2px solid rgba(255,255,255,.95)!important;box-sizing:border-box!important;
         box-shadow:0 0 0 1px rgba(108,97,175,.16),0 2px 6px rgba(97,80,150,.10)!important;
         background:linear-gradient(135deg,#F3D7E4 0%,#D9D4F2 55%,#C9E1F4 100%)!important;
-        overflow:hidden!important;position:relative!important;
+        overflow:visible!important;position:relative!important;
+      }
+      #tg-rakuen-home-user-info-box #tg-user-avatar > div:not(.tg-avatar){
+        position:absolute!important;left:-5px!important;top:-5px!important;
+        transform:none!important;translate:none!important;right:auto!important;bottom:auto!important;
+        z-index:2!important;margin:0!important;
+        padding:0 3px!important;border-radius:5px!important;box-sizing:border-box!important;
+        font-size:10px!important;line-height:14px!important;font-weight:700!important;letter-spacing:0!important;
+        white-space:nowrap!important;text-align:center!important;text-shadow:none!important;
+        box-shadow:0 1px 2px rgba(120,85,0,.28)!important;
       }
       #tg-rakuen-home-user-info-box #tg-user-avatar .tg-avatar{
         display:block!important;width:36px!important;height:36px!important;border-radius:50%!important;margin:0!important;
