@@ -22311,11 +22311,147 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     running: false, stop: false, confirming: false, target: 0, targetStr: '',
     spent: 0, hammers: 0, status: '', last: '', done: false,
     log: [], summary: null, startLv: 0, startPrev: null,
-    cap: 0, capStr: '', policyView: false, polOpen: '' };
+    cap: 0, capStr: '', policyView: false, polOpen: '', pendingCid: '' };
   const RF_MODES = ['普通', '稳固', '极限'];
   const RF_RESULTS = ['奇迹', '成功', '停滞', '受损', '崩坏'];
   const RF_GEAR_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01A1.7 1.7 0 0 0 10.05 3V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"/></svg>';
+  /* 每座圣殿的精炼记录（按角色 cid 分开，保留 10 分钟，存本机 localStorage；刷新后仍能看到） */
+  const RF_REC_KEY = 'tgtk:rfrec:v1';
+  const RF_REC_TTL = 10 * 60 * 1000;
+  const RF_REC_MAX = 40;
+  function rfLS() {
+    try { return (HWIN && HWIN.localStorage) || localStorage; } catch (e) { try { return localStorage; } catch (e2) { return null; } }
+  }
+  function rfReadRecs() {
+    const out = {};
+    try {
+      const ls = rfLS();
+      const raw = ls && ls.getItem(RF_REC_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+      const now = Date.now();
+      Object.keys(obj).forEach((k) => {
+        const r = obj[k];
+        if (!r || typeof r !== 'object') return;
+        const ts = num(r.ts);
+        if (!ts || now - ts > RF_REC_TTL) return;
+        out[String(k)] = r;
+      });
+    } catch (e) {}
+    return out;
+  }
+  function rfWriteRecs(all) {
+    try {
+      const ls = rfLS();
+      if (!ls) return;
+      const now = Date.now();
+      const keep = [];
+      Object.keys(all || {}).forEach((k) => {
+        const r = all[k];
+        if (!r || typeof r !== 'object' || !num(r.ts) || now - num(r.ts) > RF_REC_TTL) return;
+        keep.push([k, r]);
+      });
+      keep.sort((a, b) => num(b[1].ts) - num(a[1].ts));
+      const out = {};
+      keep.slice(0, RF_REC_MAX).forEach(([k, r]) => { out[k] = r; });
+      ls.setItem(RF_REC_KEY, JSON.stringify(out));
+    } catch (e) {}
+  }
+  function rfRecSnapshot() {
+    return {
+      ts: Date.now(),
+      running: !!RFA.running,
+      log: Array.isArray(RFA.log) ? RFA.log.slice(-300) : [],
+      summary: RFA.summary || null,
+      status: RFA.status || '',
+      done: !!RFA.done,
+      stop: !!RFA.stop,
+      spent: num(RFA.spent),
+      hammers: num(RFA.hammers),
+      last: RFA.last || '',
+      target: num(RFA.target),
+      targetStr: RFA.targetStr == null ? '' : String(RFA.targetStr),
+      cap: num(RFA.cap),
+      capStr: RFA.capStr == null ? '' : String(RFA.capStr),
+      startLv: num(RFA.startLv),
+      startPrev: RFA.startPrev === undefined ? null : RFA.startPrev,
+      panel: RFA.panel ? { Refine: RFA.panel.Refine, Previous: RFA.panel.Previous } : null,
+    };
+  }
+  function rfSaveActive() {
+    try {
+      if (!RFA.cid) return;
+      const all = rfReadRecs();
+      all[String(RFA.cid)] = rfRecSnapshot();
+      rfWriteRecs(all);
+    } catch (e) {}
+  }
+  function rfApplyRec(rec) {
+    const r = rec && typeof rec === 'object' ? rec : null;
+    RFA.log = r && Array.isArray(r.log) ? r.log : [];
+    RFA.summary = r && r.summary && typeof r.summary === 'object' ? r.summary : null;
+    RFA.status = r && typeof r.status === 'string' ? r.status : '';
+    RFA.done = !!(r && r.done);
+    RFA.stop = !!(r && r.stop);
+    RFA.spent = r ? num(r.spent) : 0;
+    RFA.hammers = r ? num(r.hammers) : 0;
+    RFA.last = r && r.last ? String(r.last) : '';
+    RFA.target = r ? num(r.target) : 0;
+    RFA.targetStr = r && r.targetStr != null ? String(r.targetStr) : '';
+    RFA.cap = r ? num(r.cap) : 0;
+    RFA.capStr = r && r.capStr != null && String(r.capStr) !== '' ? String(r.capStr) : (Number(S.refineCap) > 0 ? String(S.refineCap) : '');
+    RFA.startLv = r ? num(r.startLv) : 0;
+    RFA.startPrev = r && r.startPrev !== undefined ? r.startPrev : null;
+    RFA.panel = r && r.panel && typeof r.panel === 'object' ? { Refine: r.panel.Refine, Previous: r.panel.Previous } : null;
+    RFA.running = false;
+    if (r && r.running) {
+      const lastTo = RFA.log.length ? RFA.log[RFA.log.length - 1].to : null;
+      RFA.done = false;
+      RFA.stop = true;
+      RFA.status = '上次精炼被中断（页面刷新或关闭）' + (lastTo != null ? '，停在 +' + lastTo : '');
+    } else if (/^(二次确认|读取精炼面板|正在精炼)/.test(RFA.status || '')) {
+      RFA.status = '';
+    }
+  }
+  function rfResetActive() {
+    RFA.cid = '';
+    RFA.running = false;
+    RFA.confirming = false;
+    RFA.log = [];
+    RFA.summary = null;
+    RFA.status = '';
+    RFA.done = false;
+    RFA.stop = false;
+    RFA.spent = 0;
+    RFA.hammers = 0;
+    RFA.last = '';
+    RFA.target = 0;
+    RFA.targetStr = '';
+    RFA.cap = 0;
+    RFA.capStr = Number(S.refineCap) > 0 ? String(S.refineCap) : '';
+    RFA.startLv = 0;
+    RFA.startPrev = null;
+    RFA.panel = null;
+  }
+  /** 切换当前操作的圣殿：各自取自己的 10 分钟记录；正在运行时先止住旧的一轮，等它结束再切 */
+  function rfActivate(cid) {
+    cid = String(cid || '');
+    if (!cid) return;
+    if (RFA.cid === cid) return;
+    if (RFA.running) { RFA.pendingCid = cid; RFA.stop = true; return; }
+    if (RFA.cid) rfSaveActive();
+    RFA.cid = cid;
+    rfApplyRec(rfReadRecs()[cid] || null);
+    RFA.confirming = false;
+    RFA.policyView = false;
+    RFA.polOpen = '';
+    if (RFA.pop && RFA.pop.isConnected) {
+      rfRenderPop();
+      rfLoadPanel(cid);
+    }
+    rfSaveActive();
+  }
   function rfRefineRoot() {
     for (const d of allDocs()) {
       let r = null;
@@ -22325,10 +22461,47 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     return null;
   }
   function rfNoteUrl(u) {
-    try { const m = String(u || '').match(/magic\/refine\/v2\/(\d+)/); if (m) RFA.cid = m[1]; } catch (e) {}
+    try {
+      const m = String(u || '').match(/magic\/refine\/v2\/(\d+)/);
+      if (m && m[1] && String(m[1]) !== RFA.cid) rfActivate(m[1]);
+    } catch (e) {}
   }
-  /** 认当前精炼的角色 ID：钩子没抓到就从 performance 资源条目里翻最后一次 magic/refine/v2/{id} */
+  /** 从当前精炼面板所在 DOM 认角色 ID（切换圣殿后要立刻跟着变，不能只认缓存） */
+  function rfCidFromDom() {
+    const f = rfRefineRoot();
+    if (f) {
+      try {
+        const holder = f.root.closest ? f.root.closest('[data-character-id]') : null;
+        const hv = holder && holder.getAttribute('data-character-id');
+        if (/^\d+$/.test(String(hv || ''))) return String(hv);
+      } catch (e) {}
+      try {
+        let p = f.root;
+        for (let i = 0; i < 8 && p; i++, p = p.parentElement) {
+          const v = p.getAttribute && p.getAttribute('data-character-id');
+          if (/^\d+$/.test(String(v || ''))) return String(v);
+        }
+      } catch (e) {}
+      try {
+        const modal = f.root.closest ? f.root.closest('#tg-modal, #tg-modal-body, [id^="tg-modal-body"], dialog, .modal, [class*="modal"]') : null;
+        if (modal) {
+          const a = modal.querySelector('a[href*="/character/"]');
+          if (a) { const m = String(a.getAttribute('href') || '').match(/\/character\/(\d+)/); if (m) return m[1]; }
+          const mm = String(modal.textContent || '').slice(0, 600).match(/#\s*(\d{2,7})/);
+          if (mm) return mm[1];
+        }
+      } catch (e) {}
+    }
+    try { const c = currentCharacterId(); if (/^\d+$/.test(String(c || ''))) return String(c); } catch (e) {}
+    return '';
+  }
+  /** 认当前精炼的角色 ID：优先当前 DOM（切圣殿后立刻跟着变），其次缓存，最后翻 performance 里最后一次 refine 资源 */
   function rfCid() {
+    const dom = rfCidFromDom();
+    if (dom) {
+      if (RFA.cid !== dom) rfActivate(dom);
+      return dom;
+    }
     if (RFA.cid) return RFA.cid;
     try {
       for (const d of allDocs()) {
@@ -22337,11 +22510,10 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         try { es = (w.performance && w.performance.getEntriesByType && w.performance.getEntriesByType('resource')) || []; } catch (e) {}
         for (let i = es.length - 1; i >= 0; i--) {
           const m = String((es[i] && es[i].name) || '').match(/magic\/refine\/v2\/(\d+)/);
-          if (m) { RFA.cid = m[1]; return RFA.cid; }
+          if (m) { const cid = m[1]; if (RFA.cid !== cid) rfActivate(cid); return cid; }
         }
       }
     } catch (e) {}
-    try { const c = currentCharacterId(); if (/^\d+$/.test(String(c || ''))) RFA.cid = String(c); } catch (e) {}
     return RFA.cid || '';
   }
   /* 期望花费：与服务端一致的 BaseOdds 分档 + 上次结果转移 + 费用，价值迭代求最优策略的期望 cc */
@@ -22486,10 +22658,25 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     const pct = (opt > 0 && e > opt) ? Math.round((e / opt - 1) * 1000) / 10 : 0;
     return { e, opt, pct };
   }
-  function rfLoadPanel() {
-    const cid = rfCid();
+  function rfLoadPanel(cid) {
+    cid = String(cid || rfCid() || '');
     if (!cid) return;
-    api('magic/refine/v2/' + cid, { timeout: 25000 }).then((p) => { RFA.panel = p; if (RFA.pop) rfRenderPop(); }).catch(() => {});
+    api('magic/refine/v2/' + cid, { timeout: 25000 }).then((p) => {
+      if (!p) return;
+      try {
+        const all = rfReadRecs();
+        const rec = all[cid] || { ts: Date.now(), running: false, log: [], summary: null, status: '', done: false, stop: false, spent: 0, hammers: 0, last: '', target: 0, targetStr: '', cap: 0, capStr: '', startLv: 0, startPrev: null, panel: null };
+        const prev = rec.panel && typeof rec.panel === 'object' ? rec.panel : {};
+        rec.panel = { Refine: p.Refine !== undefined ? p.Refine : prev.Refine, Previous: p.Previous !== undefined ? p.Previous : prev.Previous };
+        rec.ts = Date.now();
+        all[cid] = rec;
+        rfWriteRecs(all);
+        if (RFA.cid === cid && !RFA.running) {
+          RFA.panel = p;
+          if (RFA.pop) rfRenderPop();
+        }
+      } catch (e) {}
+    }).catch(() => {});
   }
   /** 期望最优策略：上次结果「受损」(Previous=3)→极限；否则 ≤+2 极限、+3~+9 普通、≥+10 稳固 */
   function rfModeFor(level, prev) {
@@ -22661,6 +22848,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     try { host.appendChild(btn); } catch (e) {}
   }
   function rfClosePop() {
+    try { rfSaveActive(); } catch (e) {}
     try { if (RFA.off) { RFA.off.d(); RFA.off = null; } } catch (e) {}
     try { if (RFA.pop && RFA.pop.parentElement) RFA.pop.remove(); } catch (e) {}
     RFA.pop = null;
@@ -22674,13 +22862,14 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     let dlg = null;
     try { dlg = f.root.closest('dialog') || f.root.parentElement || f.doc.body; } catch (e) { dlg = f.doc.body; }
     if (!dlg) return;
+    // 先按当前 DOM 认圣殿（切换圣殿后不会带上一座的记录），再建浮层，避免 rfActivate 重复拉一次
+    const cid = RFA.running ? RFA.cid : rfCid();
     const pop = h('div', { class: 'tgtk-rfpop', 'data-tgtk': '1' });
     dlg.appendChild(pop);
     RFA.pop = pop;
     RFA.confirming = false;
     RFA.policyView = false;
     RFA.polOpen = '';
-    if (!RFA.running) { RFA.status = ''; RFA.done = false; RFA.capStr = Number(S.refineCap) > 0 ? String(S.refineCap) : ''; }
     try {
       const doc = f.doc;
       const off = (e) => {
@@ -22694,9 +22883,10 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       doc.addEventListener('pointerdown', off, true);
       RFA.off = { d: () => { try { doc.removeEventListener('pointerdown', off, true); } catch (e) {} } };
     } catch (e) {}
-    try { rfLoadPanel(); } catch (e) {}
+    try { rfLoadPanel(cid || RFA.cid); } catch (e) {}
     rfRenderPop();
     rfPositionPop();
+    try { rfSaveActive(); } catch (e) {}
   }
   function rfPositionPop() {
     const p = RFA.pop;
@@ -22883,7 +23073,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     const inp = h('input', { class: 'tgtk-rfin', type: 'number', min: '1', max: '40', step: '1', placeholder: '目标等级' });
     inp.value = RFA.targetStr || '';
     inp.disabled = !!RFA.running;
-    inp.addEventListener('input', () => { RFA.targetStr = inp.value; expSet(); });
+    inp.addEventListener('input', () => { RFA.targetStr = inp.value; expSet(); rfSaveActive(); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; rfAskStart(); } });
     const rfCapW = (v) => {
       // 上限换算成「w」（万）：1234567 → 123.4567w；留空 / 0 / 非法 → 不显示
@@ -22903,7 +23093,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       title: '花费上限（cc）：本次一键精炼累计花费达到上限前自动停止；留空或 0 = 不限' });
     capInp.value = RFA.capStr || '';
     capInp.disabled = !!RFA.running;
-    capInp.addEventListener('input', () => { RFA.capStr = capInp.value; capW.textContent = rfCapW(capInp.value); });
+    capInp.addEventListener('input', () => { RFA.capStr = capInp.value; capW.textContent = rfCapW(capInp.value); rfSaveActive(); });
     const capWrap = h('span', { class: 'tgtk-rfcapwrap' }, capW, capInp);
     capInp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !RFA.running) { RFA.targetStr = inp.value; RFA.capStr = capInp.value; rfAskStart(); } });
     const expEl = h('span', { class: 'tgtk-rfexp' }, '期望 —');
@@ -22975,6 +23165,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
     pop.appendChild(btns);
     RFA.popInput = inp;
     try { rfPositionPop(); } catch (e) {}
+    try { rfSaveActive(); } catch (e) {}
   }
   function rfAskStart() {
     if (RFA.running) return;
@@ -23049,6 +23240,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
           ruin: hOut === 4, cost: hCost,
         });
         panel = nextPanel;
+        try { rfSaveActive(); } catch (e) {}
         if (RFA.stop) continue; // 让下一轮走到「已停止」分支（保证面板数据已被下一锤返回更新）
         await new Promise((r) => setTimeout(r, 300));
       }
@@ -23065,6 +23257,12 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
         RFA.summary = { n: RFA.log.length, cost: RFA.spent, cnt, end, start: RFA.startLv, target, reached: end >= target, exp, cap };
       }
       rfRenderPop();
+      try { rfSaveActive(); } catch (e) {}
+      if (RFA.pendingCid) {
+        const pc = RFA.pendingCid;
+        RFA.pendingCid = '';
+        try { rfActivate(pc); } catch (e) {}
+      }
     }
   }
   function rfTick() {
@@ -23073,7 +23271,11 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       if (RFA.moRoot) { try { RFA.mo.disconnect(); } catch (e) {} RFA.moRoot = null; RFA.mo = null; }
       if (RFA.running) RFA.stop = true;
       if (RFA.pop) rfClosePop();
-      RFA.cid = ''; RFA.panel = null;
+      if (!RFA.running) {
+        if (RFA.cid) rfSaveActive();
+        rfResetActive();
+        RFA.pendingCid = '';
+      }
       return;
     }
     rfStyle(f.doc);
@@ -23085,6 +23287,7 @@ html.tgtk-gx-size-s [id^="tg-trade-box-temple"]:has(> [data-user-name]):not([dat
       try { RFA.mo.observe(f.root, { childList: true, subtree: true }); } catch (e) {}
     }
     rfEnsureBtn();
+    if (RFA.pop) { try { rfCid(); } catch (e) {} }
     if (RFA.pop) rfPositionPop();
   }
     let gxTickBusy = false;
